@@ -1,0 +1,53 @@
+{
+    "slug": "unify-provisioning",
+    "name": "Unify SIP Provisioning",
+    "version": "0.1.0",
+    "requires_aipbx": "1.82.6",
+    "author": "AiPBX community",
+    "type": "community",
+    "category": "integration",
+    "icon": "fas fa-phone",
+    "description": "Pilot WPI provisioning for Unify OpenStage and OpenScape Desk Phone IP SIP devices.",
+    "tables": [],
+    "scopes": [],
+    "hooks": {
+        "public_endpoints": true
+    },
+    "settings_schema": [
+        {
+            "key": "gateway_key",
+            "type": "password",
+            "label": "Provisioning gateway key",
+            "help": "Generate with openssl rand -hex 32 and configure the same value on the LAN gateway.",
+            "secret": true,
+            "default": ""
+        },
+        {
+            "key": "sip_server",
+            "type": "text",
+            "label": "SIP registrar",
+            "help": "IPv4 address or DNS name of the PBX as seen by phones.",
+            "default": ""
+        },
+        {
+            "key": "sip_port",
+            "type": "number",
+            "label": "SIP port",
+            "default": "5060"
+        },
+        {
+            "key": "sip_transport",
+            "type": "select",
+            "label": "SIP transport",
+            "default": "udp",
+            "options": {"udp": "UDP", "tcp": "TCP", "tls": "TLS"}
+        },
+        {
+            "key": "devices",
+            "type": "textarea",
+            "label": "Enrolled devices",
+            "help": "One line per phone: MAC address, reserved IPv4 address, device-only SIP extension.",
+            "default": ""
+        }
+    ]
+}

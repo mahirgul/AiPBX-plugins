@@ -27,6 +27,7 @@ Enable them on **Integrations → Plugins** in the portal.
 | **Microsoft Teams** | [`ms-teams`](https://github.com/mahirgul/AiPBX/tree/main/plugins/ms-teams) | `integration` | Official | Connect AiPBX as a Session Border Controller (SBC) for Microsoft Teams Direct Routing and send real-time call/fax/voicemail Adaptive Cards to Teams channels. |
 | **OIDC SSO** | [`oidc-auth`](https://github.com/mahirgul/AiPBX/tree/main/plugins/oidc-auth) | `integration` | Official | Enterprise Single Sign-On (SSO) via OpenID Connect (OIDC) with auto-provisioning for Keycloak, Microsoft Entra ID, Authentik, Okta, and Google Workspace. |
 | **PBX Assistant** | [`pbx-assistant`](https://github.com/mahirgul/AiPBX/tree/main/plugins/pbx-assistant) | `ai` | Official | Experimental. Chat with the PBX: plain-language changes with a preview and undo, read-only reports, shortcuts to pages and settings, and answers from the Knowledge Base. |
+| **PBX MCP Server** | [`pbx-mcp`](https://github.com/mahirgul/AiPBX/tree/main/plugins/pbx-mcp) | `integration` | Official | Allows authorized MCP clients to query the PBX and request permitted changes. |
 | **SAML 2.0 SSO** | [`saml-auth`](https://github.com/mahirgul/AiPBX/tree/main/plugins/saml-auth) | `integration` | Official | Enterprise Single Sign-On (SSO) via SAML 2.0 with JIT auto-provisioning for Microsoft Entra ID (Azure AD), Okta, Keycloak, Authentik, and ADFS. |
 | **Web Widgets** | [`web-widgets`](https://github.com/mahirgul/AiPBX/tree/main/plugins/web-widgets) | `integration` | Official | Embed click-to-call WebRTC audio buttons and callback forms on any website or WordPress site with origin allowlists and daily rate limits. |
 
@@ -36,10 +37,10 @@ Enable them on **Integrations → Plugins** in the portal.
 | :--- | :--- | :--- | :--- | :--- |
 | **Auto Dialer & AMD Campaigns** | [`auto-dialer`](plugins/community/auto-dialer/) | `integration` | AiPBX | Outbound campaigns, AMD and queue pacing. AiPBX 1.72.12+. |
 | **Caller Name (CNAM)** | [`cnam`](plugins/community/cnam/) | `integration` | Community | Inbound caller-name lookup with local contacts, provider lookup and caching. AiPBX 1.72.12+. |
-| **ClientFence SIP Orders** | [`clientfence-orders`](plugins/community/clientfence-orders/) | `integration` | AiPBX | Settings for the ClientFence SIP order adapter. AiPBX 1.82.8+. |
+| **ClientFence SIP Orders** | [`clientfence-orders`](plugins/community/clientfence-orders/) | `integration` | AiPBX | Settings for the ClientFence SIP order adapter. AiPBX 1.82.12+. |
 | **LDAP / Active Directory contacts** | [`ldap-sync`](plugins/community/ldap-sync/) | `integration` | AiPBX | People of your company directory in the PBX phonebook, for desk phones. AiPBX 1.77.1+. |
 | **SIP Provider Templates** | [`provider-templates`](plugins/community/provider-templates/) | `integration` | Community | Create a SIP trunk from a provider template. Adding a provider takes one small file, no code. |
-| **Unify SIP Provisioning** | [`unify-provisioning`](plugins/community/unify-provisioning/) | `integration` | AiPBX | WPI provisioning pilot for OpenStage and OpenScape Desk Phone IP SIP phones on a trusted LAN. AiPBX 1.82.6+. |
+| **Unify SIP Provisioning** | [`unify-provisioning`](plugins/community/unify-provisioning/) | `integration` | AiPBX | WPI provisioning pilot for OpenStage and OpenScape Desk Phone IP SIP phones on a trusted LAN. AiPBX 1.82.12+. |
 | **VoIP Billing** | [`voip-billing`](plugins/community/voip-billing/) | `integration` | AiPBX | Draft invoices from answered outbound calls through a billing provider (ClientFence first): customer mapping, prefix tariffs, CDR preview and sending. AiPBX 1.71+. |
 | **SMS / MMS** | [`sms`](plugins/community/sms/) | `integration` | Community | Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms or BulkVS; the users a number is given to answer them. AiPBX 1.71+. |
 
@@ -50,7 +51,10 @@ plugin's folder as a `.zip`.
 
 **Signed catalog:** CI signs `catalog.json` with an Ed25519 key that is in no repository (the
 Actions secret `CATALOG_SIGNING_KEY`) and publishes the signature as `catalog.json.sig`. AiPBX 1.74+
-uses no catalog without a valid signature, and none older than the one it already has. The public key
+uses no catalog without a valid signature, and none older than the one it already has.
+AiPBX 1.82.12+ reads `catalog.signed.json`, where the signature and catalog bytes are
+published in one asset. The catalog points to immutable ZIP names that include the full SHA-256.
+CI uploads those ZIPs before updating the signed catalog and retains earlier ZIPs for cached clients. The public key
 is `zHUKaO/y9dxwJhPqfYOXA+S0Apw4Fu4oUPN5Jpyd6Bc=`. To check by hand:
 
 ```bash

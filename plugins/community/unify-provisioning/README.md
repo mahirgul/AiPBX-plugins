@@ -8,20 +8,27 @@ Other OpenStage and Desk Phone IP models still need firmware-specific verificati
 
 ## Pilot setup
 
-1. In AiPBX 1.82.6 or newer, upload the plugin ZIP under **Integrations → Plugins**.
+1. In AiPBX 1.82.12 or newer, upload the plugin ZIP under **Integrations → Plugins**.
    Enable **Unify SIP Provisioning** and create a device-only SIP extension with digest
    authentication. Apply the pending PBX changes.
 2. Generate a gateway key with `openssl rand -hex 32`. Save it in the plugin settings.
-   Set the SIP server, port and transport that the handset will use.
+   Set **Trusted gateway IPs** to the gateway address that connects to AiPBX. Use
+   `127.0.0.1` for the same-host NGINX example. Set the SIP server, port and transport.
 3. Reserve the handset's IPv4 address in DHCP. Enroll it via **Enrolled devices**, one
    line per device. For example, `02:00:00:00:00:31, 192.168.50.31, 42031`.
    Each MAC, IPv4 address and extension may appear only once.
-4. Put the WPI listener on a dedicated, trusted phone VLAN. Use the
-   [NGINX example](examples/nginx-lan.conf) to forward the documented WPI path
+4. Put the WPI listener on a dedicated, trusted phone VLAN. On the PBX host, place
+   [nginx-origin-stream.conf](examples/nginx-origin-stream.conf) at
+   `/etc/nginx/aipbx-stream.d/unify-provisioning.conf` (included automatically inside
+   the `stream` context in AiPBX 1.82.12+) and load [nginx-lan.conf](examples/nginx-lan.conf)
+   in the `http` context. The loopback listener sends the PROXY protocol preface expected by the
+   Apache TLS backend. Forward the documented WPI path
    `/DeploymentService/LoginService` to the plugin. Set the same gateway key in the
    reverse proxy, restrict file access and permit only the reserved handset IPs.
    Set the TLS certificate chain the handset can validate. The proxy overwrites
    the key and client IP headers and verifies the upstream AiPBX certificate.
+   A separate gateway connecting to the public 443 listener must offer
+   `http/1.1` ALPN to the AiPBX TLS multiplexer and use its own configured source IP.
 5. Point the handset's DLS setting at the listener. For DHCP-based discovery, apply
    the vendor-specific option 43 DLS address suitable for the firmware. The OpenStage
    guide shows the `OptiIpPhone` vendor class and an address such as

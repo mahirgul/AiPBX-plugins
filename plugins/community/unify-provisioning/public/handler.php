@@ -15,26 +15,41 @@ return static function (string $path, array $settings): void {
         return;
     }
 
+    $gateway = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    if (!UnifyWpiProvisioning::allowsGateway($gateway, (string) ($settings['gateway_ips'] ?? ''))) {
+        http_response_code(404);
+        return;
+    }
+    ApiRequestContext::rateLimitClient('unify-gateway:' . $gateway, 120, false);
+    $device = (string) ($_SERVER['HTTP_X_AIPBX_UNIFY_DEVICE_IP'] ?? '');
+    $provisionedExtension = null;
     $body = (string) file_get_contents('php://input', false, null, 0, UnifyWpiProvisioning::MAX_BODY + 1);
     [$status, $xml] = UnifyWpiProvisioning::handle(
         $settings,
         (string) ($_SERVER['HTTP_X_AIPBX_UNIFY_KEY'] ?? ''),
-        (string) ($_SERVER['HTTP_X_AIPBX_UNIFY_DEVICE_IP'] ?? ''),
+        $device,
         $body,
-        static function (string $extension): ?string {
+        static function (string $extension) use (&$provisionedExtension): ?string {
             // A phone gets its own device credential. Portal accounts and shared extensions stay outside this pilot.
-            $stmt = getDB()->prepare('SELECT sip_password, is_device, is_active, extension_type, sip_auth_digest
-                                      FROM sys_users WHERE extension = ? LIMIT 2');
+            $stmt = getDB()->prepare("SELECT u.sip_password, u.is_device, u.is_active, u.extension_type, u.sip_auth_digest,
+                                             (SELECT data FROM sip WHERE id = u.extension AND keyword = 'secret' ORDER BY flags DESC LIMIT 1) AS sip_secret
+                                      FROM sys_users u WHERE u.extension = ? LIMIT 2");
             $stmt->execute([$extension]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
             $phone = $rows[0] ?? [];
-            return count($rows) === 1 && $phone['is_device'] && $phone['is_active']
-                && $phone['extension_type'] === 'sip' && $phone['sip_auth_digest']
-                ? (string) $phone['sip_password']
-                : null;
+            if (count($rows) !== 1 || !$phone['is_device'] || !$phone['is_active']
+                || $phone['extension_type'] !== 'sip' || !$phone['sip_auth_digest']) {
+                return null;
+            }
+            $provisionedExtension = $extension;
+            return !empty($phone['sip_secret']) ? (string) $phone['sip_secret'] : (string) $phone['sip_password'];
         }
     );
+    if ($status === 200 && $provisionedExtension !== null && $xml !== '') {
+        writeAuditLog('plugins', 'phone_provision', $provisionedExtension, 'Unify SIP provisioning via ' . $gateway, 'provision');
+    }
     http_response_code($status);
+    header('Cache-Control: no-store');
     if ($xml !== '') {
         header('Content-Type: text/xml; charset=UTF-8');
         header('Content-Length: ' . strlen($xml));

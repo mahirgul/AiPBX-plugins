@@ -85,4 +85,15 @@ foreach ($rejections as $i => [$expected, $config, $header, $address, $request])
 }
 same(1, $calls, 'database callback is only reached by an eligible startup');
 same([404, ''], UnifyWpiProvisioning::handle($settings, $key, $ip, $startup, static fn(): ?string => null), 'missing credential');
+same(true, UnifyWpiProvisioning::allowsGateway('127.0.0.1', '::1, 127.0.0.1'), 'trusted gateway address');
+same(false, UnifyWpiProvisioning::allowsGateway('192.168.50.31', '127.0.0.1, *'), 'gateway wildcard denied');
+same(true, UnifyWpiProvisioning::allowsGateway('192.168.50.31', '192.168.50.0/24'), 'trusted IPv4 CIDR');
+same(false, UnifyWpiProvisioning::allowsGateway('192.168.51.31', '192.168.50.0/24'), 'outside IPv4 CIDR');
+same(true, UnifyWpiProvisioning::allowsGateway('fd00:10::5', 'fd00:10::/64'), 'trusted IPv6 CIDR');
+same(false, UnifyWpiProvisioning::allowsGateway('fd00:11::5', 'fd00:10::/64'), 'outside IPv6 CIDR');
+same(false, UnifyWpiProvisioning::allowsGateway('192.168.50.31', '0.0.0.0/0, 192.168.50.0/33, 192.168.50.0/bad'), '/0 and malformed CIDRs denied');
+$someInvalid = array_replace($settings, ['gateway_key' => strtoupper($key), 'devices' => $settings['devices'] . "\nbad entry"]);
+[$status] = UnifyWpiProvisioning::handle($someInvalid, $key, $ip, $startup, $lookup);
+same(200, $status, 'uppercase key and an unrelated invalid device row');
+
 echo "Unify WPI protocol checks passed.\n";

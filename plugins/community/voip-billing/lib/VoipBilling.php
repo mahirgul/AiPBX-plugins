@@ -390,25 +390,44 @@ final class VoipBilling
         $isActive = !empty($data['is_active']) ? 1 : 0;
 
         $db = getDB();
-        if ($isActive === 1) {
-            $others = $db->prepare('SELECT id, customer_name, extensions_csv FROM plg_billing_customers WHERE provider_id = ? AND is_active = 1 AND id <> ?');
-            $others->execute([$providerId, $id]);
-            foreach ($others->fetchAll(PDO::FETCH_ASSOC) ?: [] as $other) {
-                $otherExts = explode(',', (string) $other['extensions_csv']);
-                $overlap = array_intersect($exts, $otherExts);
-                if ($overlap !== []) {
-                    throw new \InvalidArgumentException('Extension ' . reset($overlap) . ' is already assigned to "' . $other['customer_name'] . '".');
+        return self::withCustomerWriteLock($db, static function () use (
+            $db, $id, $providerId, $externalClientId, $customerName, $exts, $extensionsCsv, $ratePerMinute, $taxed, $isActive
+        ): int {
+            if ($isActive === 1) {
+                $others = $db->prepare('SELECT id, customer_name, extensions_csv FROM plg_billing_customers WHERE provider_id = ? AND is_active = 1 AND id <> ?');
+                $others->execute([$providerId, $id]);
+                foreach ($others->fetchAll(PDO::FETCH_ASSOC) ?: [] as $other) {
+                    $otherExts = explode(',', (string) $other['extensions_csv']);
+                    $overlap = array_intersect($exts, $otherExts);
+                    if ($overlap !== []) {
+                        throw new \InvalidArgumentException('Extension ' . reset($overlap) . ' is already assigned to "' . $other['customer_name'] . '".');
+                    }
                 }
             }
-        }
 
-        if ($id > 0) {
-            $st = $db->prepare(
-                'UPDATE plg_billing_customers
-                 SET provider_id = ?, external_client_id = ?, customer_name = ?, extensions_csv = ?, rate_per_minute = ?, taxed = ?, is_active = ?
-                 WHERE id = ?'
-            );
-            $st->execute([
+            if ($id > 0) {
+                $st = $db->prepare(
+                    'UPDATE plg_billing_customers
+                     SET provider_id = ?, external_client_id = ?, customer_name = ?, extensions_csv = ?, rate_per_minute = ?, taxed = ?, is_active = ?
+                     WHERE id = ?'
+                );
+                $st->execute([
+                    $providerId,
+                    $externalClientId,
+                    mb_substr($customerName, 0, 120),
+                    $extensionsCsv,
+                    $ratePerMinute,
+                    $taxed,
+                    $isActive,
+                    $id,
+                ]);
+                return $id;
+            }
+
+            $db->prepare(
+                'INSERT INTO plg_billing_customers (provider_id, external_client_id, customer_name, extensions_csv, rate_per_minute, taxed, is_active, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            )->execute([
                 $providerId,
                 $externalClientId,
                 mb_substr($customerName, 0, 120),
@@ -416,25 +435,10 @@ final class VoipBilling
                 $ratePerMinute,
                 $taxed,
                 $isActive,
-                $id,
+                date('Y-m-d H:i:s'),
             ]);
-            return $id;
-        }
-
-        $db->prepare(
-            'INSERT INTO plg_billing_customers (provider_id, external_client_id, customer_name, extensions_csv, rate_per_minute, taxed, is_active, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        )->execute([
-            $providerId,
-            $externalClientId,
-            mb_substr($customerName, 0, 120),
-            $extensionsCsv,
-            $ratePerMinute,
-            $taxed,
-            $isActive,
-            date('Y-m-d H:i:s'),
-        ]);
-        return (int) $db->lastInsertId();
+            return (int) $db->lastInsertId();
+        });
     }
 
     public static function deleteCustomer(int $id): void
@@ -442,7 +446,29 @@ final class VoipBilling
         if ($id <= 0) {
             return;
         }
-        getDB()->prepare('DELETE FROM plg_billing_customers WHERE id = ?')->execute([$id]);
+        $db = getDB();
+        self::withCustomerWriteLock($db, static function () use ($db, $id): void {
+            $pending = $db->prepare("SELECT COUNT(*) FROM plg_billing_invoices WHERE customer_id = ? AND status = 'pending'");
+            $pending->execute([$id]);
+            if ((int) $pending->fetchColumn() > 0) {
+                throw new \RuntimeException('Customer has pending invoice drafts. Reconcile or delete them first.');
+            }
+            $db->prepare('DELETE FROM plg_billing_customers WHERE id = ?')->execute([$id]);
+        });
+    }
+
+    private static function withCustomerWriteLock(PDO $db, callable $write): mixed
+    {
+        $lock = $db->prepare("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), ':aipbx:billing:customers'), 256), 5)");
+        $lock->execute();
+        if ((int) $lock->fetchColumn() !== 1) {
+            throw new \RuntimeException('Billing customers are being updated. Retry the operation.');
+        }
+        try {
+            return $write();
+        } finally {
+            $db->prepare("SELECT RELEASE_LOCK(SHA2(CONCAT(DATABASE(), ':aipbx:billing:customers'), 256))")->execute();
+        }
     }
 
     // --- Destination prefix rates ---
@@ -698,52 +724,36 @@ final class VoipBilling
                 (int) ($b['id'] ?? 0),
             ]);
 
-            $calldate = '';
-            foreach ($legs as $leg) {
-                $d = trim((string) ($leg['calldate'] ?? ''));
-                if ($d !== '' && ($calldate === '' || $d < $calldate)) {
-                    $calldate = $d;
-                }
-            }
-            if ($startTs !== '' && $calldate !== '' && $calldate < $startTs) {
-                continue;
-            }
-            if ($endTs !== '' && $calldate !== '' && $calldate > $endTs) {
-                continue;
-            }
-
             $flow = $analyzer->analyze($legs);
             if (($flow['direction'] ?? '') !== CdrCallAnalyzer::OUTBOUND) {
                 continue;
             }
 
-            // Identify originating extension via caller_number or originating channel endpoint.
-            $originExt = '';
-            $caller = trim((string) ($flow['caller_number'] ?? ''));
-            if ($caller !== '' && isset($extToCustomer[$caller])) {
-                $originExt = $caller;
-            } else {
-                $ep = $analyzer->endpoint((string) ($legs[0]['channel'] ?? ''));
-                if ($ep['kind'] === 'ext' && isset($extToCustomer[$ep['id']])) {
-                    $originExt = $ep['id'];
-                }
-            }
-            if ($originExt === '') {
+            // A real originating extension takes precedence over presented caller ID.
+            $ep = $analyzer->endpoint((string) ($legs[0]['channel'] ?? ''));
+            $originExt = $ep['kind'] === 'ext' ? $ep['id'] : trim((string) ($flow['caller_number'] ?? ''));
+            if (!isset($extToCustomer[$originExt])) {
                 continue;
             }
 
             // An answered internal leg (e.g. the first leg of click-to-call) is not billable.
             $billsec = 0;
+            $calldate = '';
             foreach ($legs as $leg) {
                 if (($leg['disposition'] ?? '') !== 'ANSWERED' || !in_array($leg['lastapp'] ?? '', ['Dial', 'Queue'], true)) {
                     continue;
                 }
                 $dst = $analyzer->endpoint((string) ($leg['dstchannel'] ?? ''));
-                if ($dst['kind'] === 'trunk' && $dst['id'] === $flow['out_trunk']) {
-                    $billsec = max($billsec, (int) ($leg['billsec'] ?? 0));
+                $seconds = (int) ($leg['billsec'] ?? 0);
+                if ($dst['kind'] === 'trunk' && $dst['id'] === $flow['out_trunk'] && $seconds > $billsec) {
+                    $billsec = $seconds;
+                    $calldate = trim((string) ($leg['calldate'] ?? ''));
                 }
             }
-            if ($billsec <= 0) {
+            // Assign the call to the period of the charged trunk leg. Failover
+            // can start that leg after midnight while the original leg is older.
+            if ($billsec <= 0 || ($calldate !== '' && (($startTs !== '' && $calldate < $startTs)
+                || ($endTs !== '' && $calldate > $endTs)))) {
                 continue;
             }
 

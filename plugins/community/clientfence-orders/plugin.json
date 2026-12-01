@@ -1,8 +1,8 @@
 {
     "slug": "clientfence-orders",
     "name": "ClientFence SIP Orders",
-    "version": "0.1.0",
-    "requires_aipbx": "1.82.8",
+    "version": "0.1.1",
+    "requires_aipbx": "1.82.12",
     "author": "AiPBX community",
     "type": "community",
     "category": "integration",
@@ -10,7 +10,10 @@
     "description": "Configure the extension range and calling permissions for ClientFence SIP orders from the AiPBX portal.",
     "tables": [],
     "scopes": [],
-    "hooks": {},
+    "hooks": {
+        "configures": "clientfence_sip_orders",
+        "settings_validate": true
+    },
     "settings_schema": [
         {
             "key": "extension_start",

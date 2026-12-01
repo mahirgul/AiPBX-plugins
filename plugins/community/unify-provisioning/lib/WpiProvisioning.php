@@ -7,11 +7,50 @@ final class UnifyWpiProvisioning
     public const MAX_BODY = 32768;
     private const NS = 'http://www.siemens.com/DLS';
 
+    public static function allowsGateway(string $ip, string $allowed): bool
+    {
+        $address = @inet_pton($ip);
+        if ($address === false) {
+            return false;
+        }
+        $bitsTotal = strlen($address) * 8;
+        foreach (explode(',', $allowed) as $entry) {
+            $entry = trim($entry);
+            if ($entry === '') {
+                continue;
+            }
+            if (!str_contains($entry, '/')) {
+                if (@inet_pton($entry) === $address) {
+                    return true;
+                }
+                continue;
+            }
+            $parts = explode('/', $entry, 3);
+            if (count($parts) !== 2 || !ctype_digit($parts[1])) {
+                continue;
+            }
+            $net = @inet_pton(trim($parts[0]));
+            $prefix = (int) $parts[1];
+            if ($net === false || strlen($net) !== strlen($address) || $prefix < 1 || $prefix > $bitsTotal) {
+                continue;
+            }
+            $fullBytes = intdiv($prefix, 8);
+            $remBits = $prefix % 8;
+            if (substr($address, 0, $fullBytes) !== substr($net, 0, $fullBytes)) {
+                continue;
+            }
+            if ($remBits === 0 || (((ord($address[$fullBytes]) ^ ord($net[$fullBytes])) & ((0xFF << (8 - $remBits)) & 0xFF)) === 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @return array{0: int, 1: string} HTTP status and optional WPI response */
     public static function handle(array $settings, string $key, string $ip, string $body, callable $password): array
     {
-        $expected = (string) ($settings['gateway_key'] ?? '');
-        if (!preg_match('/\A[0-9a-f]{64}\z/', $expected) || !hash_equals($expected, $key)) {
+        $expected = strtolower(trim((string) ($settings['gateway_key'] ?? '')));
+        if (!preg_match('/\A[0-9a-f]{64}\z/', $expected) || !hash_equals($expected, strtolower($key))) {
             return [404, ''];
         }
         $device = self::devices((string) ($settings['devices'] ?? ''))[$ip] ?? null;
@@ -54,23 +93,30 @@ final class UnifyWpiProvisioning
 
     private static function devices(string $source): array
     {
-        $devices = $macs = $extensions = [];
+        $rows = $ips = $macs = $extensions = [];
         foreach (preg_split('/\R/', $source) ?: [] as $line) {
             if (trim($line) === '') {
                 continue;
             }
             $parts = array_map('trim', explode(',', $line));
             if (count($parts) !== 3) {
-                return [];
+                continue;
             }
             [$mac, $ip, $extension] = $parts;
             $mac = self::mac($mac);
-            if ($mac === null || !self::privateAddress($ip) || !preg_match('/\A[0-9]{3,6}\z/', $extension)
-                || isset($devices[$ip]) || isset($macs[$mac]) || isset($extensions[$extension])) {
-                return [];
+            if ($mac === null || !self::privateAddress($ip) || !preg_match('/\A[0-9]{3,6}\z/', $extension)) {
+                continue;
             }
-            $macs[$mac] = $extensions[$extension] = true;
-            $devices[$ip] = ['mac' => $mac, 'extension' => $extension];
+            $ips[$ip] = ($ips[$ip] ?? 0) + 1;
+            $macs[$mac] = ($macs[$mac] ?? 0) + 1;
+            $extensions[$extension] = ($extensions[$extension] ?? 0) + 1;
+            $rows[] = [$ip, $mac, $extension];
+        }
+        $devices = [];
+        foreach ($rows as [$ip, $mac, $extension]) {
+            if ($ips[$ip] === 1 && $macs[$mac] === 1 && $extensions[$extension] === 1) {
+                $devices[$ip] = ['mac' => $mac, 'extension' => $extension];
+            }
         }
         return $devices;
     }

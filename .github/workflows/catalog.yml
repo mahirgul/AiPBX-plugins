@@ -11,6 +11,9 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: community-catalog
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -33,6 +36,12 @@ jobs:
       AUTODIAL_TEST_PASSWORD: test-only
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: mahirgul/AiPBX
+          ref: v1.82.12
+          path: .aipbx-core
+          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
@@ -51,6 +60,7 @@ jobs:
           php plugins/community/sms/tests/concurrent_receive.php
           php plugins/community/auto-dialer/tests/database.php
           php plugins/community/unify-provisioning/tests/wpi.php
+          AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
       - name: Build
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
@@ -62,9 +72,39 @@ jobs:
         run: |
           gh release view catalog >/dev/null 2>&1 || gh release create catalog --title "Community plugin catalog" \
             --notes "Built by CI from plugins/community: one .zip per plugin, catalog.json and its signature. AiPBX installs from here." --latest=false
-          gh release upload catalog dist/* --clobber
-          for asset in $(gh release view catalog --json assets --jq '.assets[].name'); do
-            if [ ! -f "dist/$asset" ]; then
-              gh release delete-asset catalog "$asset" --yes
+          assets=$(gh release view catalog --json assets --jq '.assets[].name')
+          while IFS= read -r asset; do
+            if ! grep -Fxq -- "$asset" <<< "$assets"; then
+              gh release upload catalog "dist/$asset"
             fi
-          done
+          done < <(jq -r '.plugins[].asset' dist/catalog.json)
+          gh release upload catalog dist/catalog.signed.json --clobber
+          # Keep the older catalog readers working as they migrate.
+          while IFS= read -r slug; do
+            gh release upload catalog "dist/$slug.zip" --clobber
+          done < <(jq -r '.plugins[].slug' dist/catalog.json)
+          gh release upload catalog dist/catalog.json.sig dist/catalog.json --clobber
+          keep_file=$(mktemp)
+          {
+            echo "catalog.json"
+            echo "catalog.json.sig"
+            echo "catalog.signed.json"
+            jq -r '.plugins[] | .asset, (.slug + ".zip")' dist/catalog.json
+          } > "$keep_file"
+          keep_json=$(jq -R . "$keep_file" | jq -s .)
+          while IFS= read -r old_asset; do
+            [ -n "$old_asset" ] && gh release delete-asset catalog "$old_asset" --yes
+          done < <(gh release view catalog --json assets --jq '.assets' | jq -r --argjson keep "$keep_json" '
+            [ .[] | select(.name as $n | ($keep | index($n)) | not) ] as $stale
+            | (
+                ( $stale | map(select((.name | test("^.+-[0-9a-f]{64}\\.zip$") | not)) | .name) )
+                + (
+                  $stale
+                  | map(select(.name | test("^.+-[0-9a-f]{64}\\.zip$")))
+                  | sort_by(.createdAt) | reverse
+                  | group_by(.name | sub("-[0-9a-f]{64}\\.zip$"; ""))
+                  | map(.[2:][].name)
+                )
+              ) | .[]
+          ')
+          rm -f "$keep_file"

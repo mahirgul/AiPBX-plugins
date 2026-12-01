@@ -34,10 +34,17 @@ foreach (glob($root . '/plugins/community/*/plugin.json') ?: [] as $manifestPath
     }
     ksort($names);
     foreach ($names as $rel => $path) {
-        $zip->addFile($path, "{$slug}/{$rel}");
+        $name = "{$slug}/{$rel}";
+        $zip->addFile($path, $name);
+        $zip->setMtimeName($name, 946684800); // Keep the content hash stable across clean checkouts.
     }
     $zip->close();
-    $plugins[] = array_intersect_key($m, array_flip($keys)) + ['sha256' => hash_file('sha256', $zipPath), 'size' => filesize($zipPath)];
+    $sha = hash_file('sha256', $zipPath);
+    $asset = $slug . '-' . $sha . '.zip';
+    if (!copy($zipPath, "{$out}/{$asset}")) {
+        throw new RuntimeException("Cannot save catalog asset {$asset}");
+    }
+    $plugins[] = array_intersect_key($m, array_flip($keys)) + ['sha256' => $sha, 'size' => filesize($zipPath), 'asset' => $asset];
     echo "{$slug} {$m['version']}\n";
 }
 // "generated" lets AiPBX refuse an older, once valid catalog offered again.
@@ -49,12 +56,17 @@ file_put_contents("{$out}/catalog.json", $json);
 // the SHA-256 of every .zip. The key is the Actions secret CATALOG_SIGNING_KEY.
 $key = base64_decode((string) getenv('CATALOG_SIGNING_KEY'), true);
 if (is_string($key) && strlen($key) === SODIUM_CRYPTO_SIGN_SECRETKEYBYTES) {
-    file_put_contents("{$out}/catalog.json.sig", base64_encode(sodium_crypto_sign_detached($json, $key)) . "\n");
+    $signature = base64_encode(sodium_crypto_sign_detached($json, $key));
+    file_put_contents("{$out}/catalog.json.sig", $signature . "\n");
+    file_put_contents("{$out}/catalog.signed.json", json_encode([
+        'payload' => base64_encode($json), 'signature' => $signature,
+    ], JSON_THROW_ON_ERROR));
     echo "signed, public key " . base64_encode(sodium_crypto_sign_publickey_from_secretkey($key)) . "\n";
 } elseif (getenv('CATALOG_REQUIRE_SIGNATURE') === '1') {
     fwrite(STDERR, "CATALOG_SIGNING_KEY is missing or not an Ed25519 secret key: the catalog would be published unsigned\n");
     exit(1);
 } else {
     @unlink("{$out}/catalog.json.sig");
+    @unlink("{$out}/catalog.signed.json");
     echo "not signed (no CATALOG_SIGNING_KEY)\n";
 }

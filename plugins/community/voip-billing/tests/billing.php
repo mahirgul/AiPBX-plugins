@@ -109,20 +109,10 @@ if (($argv[1] ?? '') === '--curl-child') {
 
 require_once dirname(__DIR__) . '/lib/VoipBilling.php';
 
-$secretBoxFile = '/mnt/data/projects/AiPBX/web/src/secret_box.php';
-if (is_file($secretBoxFile) && !class_exists('SecretBox')) {
-    require_once $secretBoxFile;
-    SecretBox::useKey(random_bytes(32));
-}
-
-if (!class_exists('CdrCallAnalyzer')) {
-    $coreAnalyzer = dirname(__DIR__, 5) . '/AiPBX/web/src/services/CdrCallAnalyzer.php';
-    if (is_file($coreAnalyzer)) {
-        require_once $coreAnalyzer;
-    } else {
-        require_once '/mnt/data/projects/AiPBX/web/src/services/CdrCallAnalyzer.php';
-    }
-}
+$core = getenv('AIPBX_CORE_DIR') ?: dirname(__DIR__, 5) . '/AiPBX';
+require_once $core . '/web/src/secret_box.php';
+SecretBox::useKey(random_bytes(32));
+require_once $core . '/web/src/services/CdrCallAnalyzer.php';
 
 // Lightweight in-memory PDO stub for testing VoipBilling CRUD, SecretBox masking, atomic claims, and rollback.
 final class MockBillingStmt extends PDOStatement
@@ -255,7 +245,7 @@ final class MockBillingPdo extends PDO
         $s = preg_replace('/\s+/', ' ', trim($sql)) ?? '';
 
         if (str_starts_with($s, 'SELECT GET_LOCK(')) {
-            $id = (int) $params[0];
+            $id = (int) ($params[0] ?? 0);
             $stmt->scalar = isset($this->submissionLocks[$id]) ? 0 : 1;
             if ($stmt->scalar === 1) {
                 $this->submissionLocks[$id] = true;
@@ -263,7 +253,7 @@ final class MockBillingPdo extends PDO
             return;
         }
         if (str_starts_with($s, 'SELECT RELEASE_LOCK(')) {
-            unset($this->submissionLocks[(int) $params[0]]);
+            unset($this->submissionLocks[(int) ($params[0] ?? 0)]);
             return;
         }
         if (str_contains($s, 'FROM asteriskcdr LIMIT 0')) {
@@ -332,6 +322,19 @@ final class MockBillingPdo extends PDO
             $stmt->rows = isset($params[0])
                 ? array_values(array_filter($this->customers, static fn(array $c): bool => (int) $c['provider_id'] === (int) $params[0]))
                 : array_values($this->customers);
+            return;
+        }
+        if (str_starts_with($s, "SELECT COUNT(*) FROM plg_billing_invoices WHERE customer_id = ? AND status = 'pending'")) {
+            $cid = (int) $params[0];
+            $stmt->scalar = count(array_filter(
+                $this->invoices,
+                static fn(array $inv): bool => (int) $inv['customer_id'] === $cid && $inv['status'] === 'pending'
+            ));
+            return;
+        }
+        if (str_starts_with($s, 'DELETE FROM plg_billing_customers WHERE id = ?')) {
+            unset($this->customers[(int) $params[0]]);
+            $stmt->affected = 1;
             return;
         }
         if (str_contains($s, 'FROM plg_billing_rates r')) {
@@ -717,6 +720,15 @@ $settings = [
 ];
 
 $analyzer = new CdrCallAnalyzer(['trk1' => 'Trunk 1', 'trk2' => 'Trunk 2']);
+$midnight = $legsByLinkedId['out-multileg-1'];
+$midnight[0]['calldate'] = '2026-11-10 23:59:58';
+$midnight[1]['calldate'] = '2026-11-11 00:00:03';
+$midnight[0]['src'] = '3003'; // Presented Caller ID differs from the real originating extension.
+$midnightOld = VoipBilling::analyzeAndPriceCalls(['midnight' => $midnight], $customers, $rates, [], $analyzer, [], '2026-11-10', '2026-11-10');
+$midnightNew = VoipBilling::analyzeAndPriceCalls(['midnight' => $midnight], $customers, $rates, [], $analyzer, [], '2026-11-11', '2026-11-11');
+$check($midnightOld['total_calls'] === 0 && $midnightNew['total_calls'] === 1,
+    'Midnight failover charges the answered trunk leg to the actual originating extension');
+
 $res60 = VoipBilling::analyzeAndPriceCalls(
     $legsByLinkedId,
     $customers,
@@ -884,6 +896,31 @@ VoipBilling::releasePendingDraft($releasedPending['id']);
 $check($mockDb->invoices[$releasedPending['id']]['status'] === 'failed' && count($mockDb->calls) === 3, 'Releasing a pending draft marks it failed and frees its claimed calls');
 $throws(static fn() => VoipBilling::releasePendingDraft($releasedPending['id']), 'Releasing a non-pending draft is rejected');
 
+// deleteCustomer() must refuse deletion while a pending draft exists, and succeed once released
+$mockDb->cdrs[] = [
+    'id' => 9801, 'uniqueid' => 'pend-del-cust-1', 'linkedid' => 'pend-del-cust-1',
+    'calldate' => '2026-11-12 10:00:00', 'src' => '3001', 'dst' => '15559997788', 'did' => '',
+    'channel' => 'PJSIP/3001-sip-9801', 'dstchannel' => 'PJSIP/trk1-9801',
+    'lastapp' => 'Dial', 'lastdata' => 'PJSIP/15559997788@trk1,60',
+    'billsec' => 60, 'duration' => 65, 'disposition' => 'ANSWERED',
+];
+VoipBilling::createDraftInvoices($providerId, '2026-11-01', '2026-11-30', $settings);
+$draftBeforeDelete = end($mockDb->invoices);
+$check($draftBeforeDelete['status'] === 'pending', 'Pending draft created before delete check');
+$throws(static fn() => VoipBilling::deleteCustomer($customerId), 'deleteCustomer blocks when a pending invoice draft exists');
+VoipBilling::releasePendingDraft($draftBeforeDelete['id']);
+$deletableId = VoipBilling::saveCustomer(0, [
+    'provider_id' => $providerId,
+    'external_client_id' => '999',
+    'customer_name' => 'Temp Customer',
+    'extensions_csv' => '3999',
+    'rate_per_minute' => '0.05',
+    'taxed' => '',
+    'is_active' => true,
+]);
+VoipBilling::deleteCustomer($deletableId);
+$check(!isset($mockDb->customers[$deletableId]), 'deleteCustomer removes customer when no pending drafts exist');
+
 // Simulate duplicate PK (SQLSTATE 23000) collision on a new CDR inserted between preview and claim
 $mockDb->cdrs[] = [
     'id' => 99, 'uniqueid' => 'race-call-99', 'linkedid' => 'race-call-99',
@@ -907,7 +944,7 @@ $check($dupThrew, 'Duplicate primary key (provider_id, linkedid) raises 23000');
 $manifest = json_decode((string) file_get_contents(dirname(__DIR__) . '/plugin.json'), true);
 $check(is_array($manifest) && ($manifest['slug'] ?? '') === 'voip-billing', 'plugin.json is valid JSON with voip-billing slug');
 
-$pluginManagerFile = '/mnt/data/projects/AiPBX/web/src/core/PluginManager.php';
+$pluginManagerFile = $core . '/web/src/core/PluginManager.php';
 if (is_file($pluginManagerFile)) {
     $pmSource = (string) file_get_contents($pluginManagerFile);
     if (preg_match('/public static function parseAndValidatePluginSchemaSql\(string \$rawSql\): array\s*\{(.*?)\n    \}/s', $pmSource, $m)) {

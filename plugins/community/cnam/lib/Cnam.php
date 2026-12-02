@@ -11,6 +11,7 @@ require_once __DIR__ . '/providers/Vonage.php';
 require_once __DIR__ . '/providers/Signalwire.php';
 require_once __DIR__ . '/providers/Numverify.php';
 require_once __DIR__ . '/providers/Abstractapi.php';
+require_once __DIR__ . '/providers/Openapi.php';
 require_once __DIR__ . '/providers/Custom.php';
 
 final class Cnam
@@ -31,6 +32,7 @@ final class Cnam
             'signalwire'  => new CnamSignalwire($settings),
             'numverify'   => new CnamNumverify($settings),
             'abstractapi' => new CnamAbstractapi($settings),
+            'openapi'     => new CnamOpenapi($settings),
             'custom'      => new CnamCustom($settings),
             default       => null,
         };

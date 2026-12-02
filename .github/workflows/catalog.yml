@@ -5,7 +5,7 @@ name: Community catalog
 on:
   push:
     branches: [main]
-    paths: ['plugins/community/**', 'scripts/build-catalog.php', '.github/workflows/catalog.yml']
+    paths: ['plugins/community/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,9 @@ jobs:
       SMS_TEST_DSN: mysql:host=127.0.0.1;dbname=plugins_test
       SMS_TEST_USER: root
       SMS_TEST_PASSWORD: test-only
+      CRM_TEST_DSN: mysql:host=127.0.0.1;dbname=plugins_test
+      CRM_TEST_USER: root
+      CRM_TEST_PASSWORD: test-only
       AUTODIAL_TEST_DSN: mysql:host=127.0.0.1;dbname=plugins_test
       AUTODIAL_TEST_USER: root
       AUTODIAL_TEST_PASSWORD: test-only
@@ -60,6 +63,7 @@ jobs:
           php plugins/community/sms/tests/concurrent_receive.php
           php plugins/community/auto-dialer/tests/database.php
           php plugins/community/unify-provisioning/tests/wpi.php
+          AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/crm-integrations.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
       - name: Build
         env:

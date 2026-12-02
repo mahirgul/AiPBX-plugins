@@ -12,6 +12,7 @@ Caller ID name resolution for inbound calls in AiPBX.
   - **SignalWire:** Relay REST Lookup API (`include=cnam`).
   - **NumVerify:** APILayer global number validation & carrier identification.
   - **AbstractAPI:** Global phone intelligence & carrier detection.
+  - **Openapi.com:** Global Phone Advanced verification, carrier/location lookup and spam/fraud scoring (`[Spam]` prefix).
   - **Custom URL:** Integrate any proprietary CRM, database, or internal HTTPS microservice.
   - **Local Phonebook Only:** Look up caller names from internal extensions, PBX contacts, and SMS address books for free.
 - **Cost Reduction (Caching):** Configurable local cache (default 30 days) to prevent paying twice for frequent callers.

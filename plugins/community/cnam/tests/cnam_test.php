@@ -233,8 +233,38 @@ $assert(Cnam::provider('vonage', []) instanceof CnamVonage, 'Factory creates Von
 $assert(Cnam::provider('signalwire', []) instanceof CnamSignalwire, 'Factory creates SignalWire');
 $assert(Cnam::provider('numverify', []) instanceof CnamNumverify, 'Factory creates NumVerify');
 $assert(Cnam::provider('abstractapi', []) instanceof CnamAbstractapi, 'Factory creates AbstractAPI');
+$assert(Cnam::provider('openapi', []) instanceof CnamOpenapi, 'Factory creates Openapi');
 $assert(Cnam::provider('opencnam', []) instanceof CnamOpencnam, 'Factory creates OpenCNAM');
 $assert(Cnam::provider('custom', []) instanceof CnamCustom, 'Factory creates Custom');
 $assert(Cnam::provider('unknown', []) === null, 'Factory returns null for unknown provider');
+
+// Openapi.com Phone Intelligence Tests
+$openapi = new CnamOpenapi(['openapi_api_token' => 'oa_tok_123']);
+$assert($openapi->configured(), 'Openapi.com is configured when token provided');
+CnamProvider::$http = function ($method, $url, $headers, $body, $timeout) use ($assert) {
+    $assert($method === 'POST', 'Openapi.com uses POST');
+    $assert($url === 'https://phone.openapi.com/phone-advanced/%2B393391234567', 'Openapi.com encodes E.164 phone path');
+    $assert(in_array('Authorization: Bearer oa_tok_123', $headers, true), 'Openapi.com sends Bearer token');
+    return [200, json_encode([
+        'success' => true,
+        'data' => [
+            'valid' => true,
+            'carrier' => 'VODAFONE',
+            'city' => 'Rome',
+            'country' => 'IT',
+            'fraudScore' => 0,
+            'spammer' => false,
+            'risky' => false,
+        ],
+    ])];
+};
+$assert($openapi->lookup('+39 339 123 4567') === 'VODAFONE (Rome, IT)', 'Openapi.com resolves carrier and location');
+CnamProvider::$http = function () {
+    return [200, json_encode([
+        'success' => true,
+        'data' => ['valid' => true, 'carrier' => 'VOIP', 'country' => 'US', 'fraudScore' => 92, 'spammer' => true],
+    ])];
+};
+$assert($openapi->lookup('+14155550101') === '[Spam] VOIP (US)', 'Openapi.com prefixes [Spam] for high-risk callers');
 
 echo "\nAll {$asserts} CNAM provider & logic tests passed successfully!\n";

@@ -1,7 +1,7 @@
 # SMS / MMS
 
 Text messages on your numbers, sent and received through **Twilio, Vonage, Plivo, Telnyx, Bandwidth,
-Sinch, VoIP.ms or BulkVS**. The users a number is given to read and answer its messages under **Messages**;
+Sinch, VoIP.ms, BulkVS or Openapi.com** (outbound SMS). The users a number is given to read and answer its messages under **Messages**;
 administrators see every number. Needs AiPBX 1.71 or newer (the `user_page` hook). Requested in
 [AiPBX #152](https://github.com/mahirgul/AiPBX/issues/152).
 

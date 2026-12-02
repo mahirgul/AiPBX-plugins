@@ -5,7 +5,11 @@ declare(strict_types=1);
 $root = dirname(__DIR__, 2);
 $core = getenv('AIPBX_CORE_DIR') ?: dirname($root) . '/AiPBX';
 require_once $core . '/web/src/services/CallEventTracker.php';
-require_once $core . '/web/src/core/PluginManager.php';
+$pluginManagerSource = (string) file_get_contents($core . '/web/src/core/PluginManager.php');
+if (!preg_match('/public static function parseAndValidatePluginSchemaSql\(string \$rawSql\): array\s*\{(.*?)\n    \}/s', $pluginManagerSource, $schemaMatch)) {
+    throw new RuntimeException('Could not locate PluginManager::parseAndValidatePluginSchemaSql in ' . $core);
+}
+$validateSchema = eval('return static function (string $rawSql): array {' . $schemaMatch[1] . "\n};");
 require_once $root . '/plugins/community/hubspot/lib/HubSpotCalls.php';
 require_once $root . '/plugins/community/zendesk/lib/ZendeskCalls.php';
 
@@ -56,7 +60,7 @@ if (!$dsn) {
 $db = new PDO($dsn, getenv('CRM_TEST_USER') ?: '', getenv('CRM_TEST_PASSWORD') ?: '');
 foreach (['hubspot', 'zendesk'] as $slug) {
     $folder = $root . "/plugins/community/{$slug}";
-    $schema = PluginManager::parseAndValidatePluginSchemaSql(file_get_contents($folder . '/schema.sql'));
+    $schema = $validateSchema(file_get_contents($folder . '/schema.sql'));
     check(count($schema) === 1 && $schema[0]['table'] === "plg_{$slug}_deliveries", 'The core must accept the plugin schema.');
     $db->exec(str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', $schema[0]['sql']));
 

@@ -38,6 +38,8 @@ Enable them on **Integrations → Plugins** in the portal.
 | **Auto Dialer & AMD Campaigns** | [`auto-dialer`](plugins/community/auto-dialer/) | `integration` | AiPBX | Outbound campaigns, AMD and queue pacing. AiPBX 1.72.12+. |
 | **Caller Name (CNAM)** | [`cnam`](plugins/community/cnam/) | `integration` | Community | Inbound caller-name lookup with local contacts, provider lookup and caching. AiPBX 1.72.12+. |
 | **ClientFence SIP Orders** | [`clientfence-orders`](plugins/community/clientfence-orders/) | `integration` | AiPBX | Settings for the ClientFence SIP order adapter. AiPBX 1.82.12+. |
+| **HubSpot Call Log** | [`hubspot`](plugins/community/hubspot/) | `integration` | AiPBX | Pilot for logging completed external calls on matching HubSpot contacts. AiPBX 1.82.12+. |
+| **Zendesk Missed Calls** | [`zendesk`](plugins/community/zendesk/) | `integration` | AiPBX | Pilot for opening callback tickets on missed inbound calls from matching Zendesk users. AiPBX 1.82.12+. |
 | **LDAP / Active Directory contacts** | [`ldap-sync`](plugins/community/ldap-sync/) | `integration` | AiPBX | People of your company directory in the PBX phonebook, for desk phones. AiPBX 1.77.1+. |
 | **SIP Provider Templates** | [`provider-templates`](plugins/community/provider-templates/) | `integration` | Community | Create a SIP trunk from a provider template. Adding a provider takes one small file, no code. |
 | **Unify SIP Provisioning** | [`unify-provisioning`](plugins/community/unify-provisioning/) | `integration` | AiPBX | WPI provisioning pilot for OpenStage and OpenScape Desk Phone IP SIP phones on a trusted LAN. AiPBX 1.82.12+. |

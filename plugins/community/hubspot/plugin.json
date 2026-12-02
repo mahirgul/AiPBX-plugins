@@ -1,0 +1,50 @@
+{
+    "slug": "hubspot",
+    "name": "HubSpot Call Log",
+    "version": "0.1.0",
+    "requires_aipbx": "1.82.12",
+    "type": "community",
+    "category": "integration",
+    "author": "AiPBX",
+    "icon": "fas fa-phone",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/hubspot",
+    "description": "Logs external calls on matching HubSpot contacts.",
+    "description_i18n": {
+        "tr": "Harici aramaları eşleşen HubSpot kişilerinin geçmişine işler.",
+        "en": "Logs external calls on matching HubSpot contacts."
+    },
+    "tables": [
+        "plg_hubspot_deliveries"
+    ],
+    "scopes": [],
+    "hooks": {
+        "events": [
+            "call.completed"
+        ],
+        "admin_page": {
+            "group": "integrations"
+        },
+        "settings_validate": true
+    },
+    "settings_schema": [
+        {
+            "key": "send_calls",
+            "type": "boolean",
+            "default": "0",
+            "label": "Send eligible calls to HubSpot",
+            "label_i18n": {
+                "tr": "Uygun çağrıları gönder"
+            }
+        },
+        {
+            "key": "access_token",
+            "type": "password",
+            "secret": true,
+            "label": "HubSpot private app token",
+            "label_i18n": {
+                "tr": "HubSpot özel uygulama anahtarı"
+            },
+            "default": ""
+        }
+    ]
+}

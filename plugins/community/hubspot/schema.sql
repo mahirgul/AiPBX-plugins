@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS plg_hubspot_deliveries (
+    call_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    remote_id VARCHAR(32) DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (call_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

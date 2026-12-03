@@ -7,7 +7,9 @@ through the [catalog contribution workflow](README.md#-contributing-a-community-
 ## Integration backlog
 
 - **Customer messaging.** The [WhatsApp Business](plugins/community/whatsapp/README.md) pilot is
-  available as a Community plugin. Evaluate Facebook Messenger next and reuse the shared inbox
+  available as a Community plugin. [Telegram Inbox](plugins/community/telegram/README.md)
+  adds the same queue and assignment workflow for private support-bot chats.
+  Evaluate Facebook Messenger next and reuse the shared inbox
   behavior from the [SMS/MMS plugin](plugins/community/sms/README.md) where applicable, including
   number or account assignment, agent replies and delivery status.
 - **CRM and helpdesk.** Verify the [HubSpot](plugins/community/hubspot/) call log and

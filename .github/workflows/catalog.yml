@@ -28,6 +28,9 @@ jobs:
           --health-cmd="mysqladmin ping -h localhost -ptest-only"
           --health-interval=10s --health-timeout=5s --health-retries=10
     env:
+      TG_TEST_DSN: mysql:host=127.0.0.1;dbname=telegram_test;charset=utf8mb4
+      TG_TEST_USER: root
+      TG_TEST_PASSWORD: test-only
       WA_TEST_DSN: mysql:host=127.0.0.1;dbname=whatsapp_test;charset=utf8mb4
       WA_TEST_USER: root
       WA_TEST_PASSWORD: test-only
@@ -56,7 +59,14 @@ jobs:
       - name: Validate before publishing
         run: |
           find plugins/community -name '*.php' -print0 | xargs -0 -n1 php -l
+          python3 .aipbx-core/scripts/check_plugins.py --path plugins/community/telegram
+          node --check plugins/community/telegram/public/inbox.js
+          node --check plugins/community/telegram/public/admin.js
+          php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("TG_TEST_USER"), getenv("TG_TEST_PASSWORD")); $db->exec("CREATE DATABASE telegram_test CHARACTER SET utf8mb4");'
+          php plugins/community/telegram/tests/database.php
           python3 .aipbx-core/scripts/check_plugins.py --path plugins/community/whatsapp
+          node --check plugins/community/whatsapp/public/inbox.js
+          node --check plugins/community/whatsapp/public/admin.js
           php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("WA_TEST_USER"), getenv("WA_TEST_PASSWORD")); $db->exec("CREATE DATABASE whatsapp_test CHARACTER SET utf8mb4");'
           php plugins/community/whatsapp/tests/database.php
           php plugins/community/provider-templates/tests/validate.php

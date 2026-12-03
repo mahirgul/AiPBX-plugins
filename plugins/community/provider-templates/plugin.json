@@ -5,13 +5,12 @@
         "en": "SIP Provider Templates",
         "tr": "SIP Sağlayıcı Şablonları"
     },
-    "version": "1.3.0",
-    "author": "AiPBX community",
+    "version": "1.3.1",
+    "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/provider-templates",
     "type": "community",
     "category": "integration",
-    "icon": "fas fa-network-wired",
-    "icon_style": "color: #0ea5e9;",
+    "icon": "fas fa-network-wired u-info",
     "description": "Create a SIP trunk from a provider template written by the community. Needs AiPBX 1.60.6 or newer.",
     "description_i18n": {
         "en": "Create a SIP trunk from a provider template written by the community. Needs AiPBX 1.60.6 or newer.",

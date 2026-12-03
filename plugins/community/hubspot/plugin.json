@@ -1,12 +1,12 @@
 {
     "slug": "hubspot",
     "name": "HubSpot Call Log",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "requires_aipbx": "1.82.12",
     "type": "community",
     "category": "integration",
-    "author": "AiPBX",
-    "icon": "fas fa-phone",
+    "author": "AiPBX Official Team",
+    "icon": "fas fa-address-card u-warning",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/hubspot",
     "description": "Logs external calls on matching HubSpot contacts.",
     "description_i18n": {

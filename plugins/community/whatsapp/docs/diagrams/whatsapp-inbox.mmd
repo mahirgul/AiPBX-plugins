@@ -1,0 +1,28 @@
+flowchart TB
+%% @plate WhatsApp Business message flow
+%% @subtitle From a Meta webhook to a shared AiPBX inbox and back to the customer.
+%% @scope INCOMING MESSAGE AND AGENT REPLY
+%% @note Access by inbox | Each WhatsApp number has its own agent list. An assigned agent claims a conversation before replying and can transfer it to another agent on that list.
+%% @note Webhook retries | The provider message ID is stored once. A fresh customer message reopens a resolved conversation.
+%% @note After 24 hours | The reply window starts from the latest customer message. After it expires, the agent must use an approved Meta template.
+%% @note Delivery status | Meta sends delivery and read updates as webhook events. AiPBX adds them to the conversation when available.
+%% @classes
+  customer["`**Customer**
+  Sends a WhatsApp message`"]:::client
+  meta["`**Meta Cloud API**
+  Delivers a signed webhook`"]:::edge
+  verify["`**AiPBX webhook**
+  Verify signature and number`"]:::core
+  queue["`**Number inbox**
+  Store message once
+  Queue or reopen the chat`"]:::db
+  agent["`**Assigned agent**
+  Claims the chat
+  Composes a reply`"]:::svc
+  reply["`**Send via Meta**
+  Text or file within 24 hours
+  Approved template otherwise`"]:::edge
+  received["`**Customer**
+  Receives the WhatsApp reply`"]:::client
+
+  customer --> meta --> verify --> queue --> agent --> reply --> received

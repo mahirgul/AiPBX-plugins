@@ -5,14 +5,13 @@
         "en": "LDAP / Active Directory contacts",
         "tr": "LDAP / Active Directory kişileri"
     },
-    "version": "1.0.1",
+    "version": "1.0.2",
     "requires_aipbx": "1.77.1",
-    "author": "AiPBX",
+    "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/ldap-sync",
     "type": "community",
     "category": "integration",
-    "icon": "fas fa-address-book",
-    "icon_style": "color: #0369a1;",
+    "icon": "fas fa-address-book u-primary",
     "description": "Reads the people of your company directory (Active Directory, OpenLDAP) into the AiPBX phonebook, so desk phones find them by name and show who is calling.",
     "description_i18n": {
         "en": "Reads the people of your company directory (Active Directory, OpenLDAP) into the AiPBX phonebook, so desk phones find them by name and show who is calling.",

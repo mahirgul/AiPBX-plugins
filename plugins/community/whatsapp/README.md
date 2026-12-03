@@ -8,6 +8,11 @@ attachments. Administrators assign themselves to a number to use its inbox.
 
 ## Settings
 
+Open **Connection** to enter Meta credentials and copy the webhook URL. Open
+**Inboxes & agents** to add or edit a number and assign its team. Search by
+agent name or switch to **Show selected only** to review the current team.
+Select **Save inbox** to store your changes.
+
 | Setting | Purpose |
 | --- | --- |
 | **Meta app secret** | Verifies `X-Hub-Signature-256` on every webhook delivery. |
@@ -28,7 +33,8 @@ attachments. Administrators assign themselves to a number to use its inbox.
 3. In **Plugins → WhatsApp Business**, enter the access token, app secret and a
    random webhook verify token. These settings are kept in the core plugin secret
    store. The default Graph API version is **v26.0**.
-4. Save the number in the plugin, select the agents, and use **Test Meta token**.
+4. Under **Inboxes & agents**, save the number with its agents and select
+   **Test Meta token**.
 5. In the WhatsApp configuration in Meta, enter the callback URL shown by AiPBX,
    typically `https://pbx.example.com/api/plugins/whatsapp/webhook`. Use the same
    verify token, subscribe the app to the account, and subscribe to the
@@ -39,6 +45,12 @@ attachments. Administrators assign themselves to a number to use its inbox.
 
 See [Meta Cloud API documentation](https://developers.facebook.com/docs/whatsapp/cloud-api/)
 and [Graph API version lifetimes](https://developers.facebook.com/docs/graph-api/changelog/versions/).
+
+## Message flow
+
+![WhatsApp message flow from the Meta webhook to the number inbox, followed by the agent reply and Meta's reply window](docs/img/whatsapp-inbox.svg)
+
+[Editable Mermaid diagram](docs/diagrams/whatsapp-inbox.mmd)
 
 ## Use the inbox
 

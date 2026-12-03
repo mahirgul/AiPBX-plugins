@@ -1,0 +1,25 @@
+{
+  "slug": "telegram",
+  "name": "Telegram Inbox",
+  "version": "0.1.0",
+  "requires_aipbx": "1.71.0",
+  "author": "AiPBX Official Team",
+  "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/telegram",
+  "type": "community",
+  "category": "integration",
+  "icon": "fab fa-telegram u-info aipbx-icon-telegram",
+  "description": "A shared inbox for Telegram bot conversations, agent handoffs, and attachments.",
+  "tables": ["plg_tg_agents", "plg_tg_binding", "plg_tg_threads", "plg_tg_messages", "plg_tg_events", "plg_tg_clock", "plg_tg_media", "plg_tg_notices"],
+  "scopes": [],
+  "hooks": {
+    "public_endpoints": true,
+    "worker": true,
+    "admin_page": {"group": "integrations"},
+    "user_page": {"label": "Telegram", "icon": "fab fa-telegram u-info aipbx-icon-telegram"}
+  },
+  "settings_schema": [
+    {"key": "bot_token", "type": "password", "secret": true, "default": "", "label": "BotFather token"},
+    {"key": "webhook_secret", "type": "password", "secret": true, "default": "", "label": "Webhook secret (16–256 letters, digits, underscores or hyphens)"},
+    {"key": "email_notify", "type": "boolean", "default": "0", "label": "Email agents about new queue items and transfers"}
+  ]
+}

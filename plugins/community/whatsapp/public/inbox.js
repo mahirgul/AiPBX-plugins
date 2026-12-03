@@ -2,13 +2,6 @@
 
 (() => {
     const byId = id => document.getElementById(id);
-    byId('wa-copy')?.addEventListener('click', () => {
-        const input = byId('wa-webhook');
-        input.select();
-        if (window.isSecureContext && navigator.clipboard) {
-            navigator.clipboard.writeText(input.value).catch(() => input.select());
-        }
-    });
     const root = byId('wa-inbox');
     if (!root) return;
 

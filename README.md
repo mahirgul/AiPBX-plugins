@@ -45,6 +45,7 @@ Enable them on **Integrations → Plugins** in the portal.
 | **Unify SIP Provisioning** | [`unify-provisioning`](plugins/community/unify-provisioning/) | `integration` | AiPBX | WPI provisioning pilot for OpenStage and OpenScape Desk Phone IP SIP phones on a trusted LAN. AiPBX 1.82.12+. |
 | **VoIP Billing** | [`voip-billing`](plugins/community/voip-billing/) | `integration` | AiPBX | Draft invoices from answered outbound calls through a billing provider (ClientFence first): customer mapping, prefix tariffs, CDR preview and sending. AiPBX 1.71+. |
 | **SMS / MMS** | [`sms`](plugins/community/sms/) | `integration` | Community | Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms or BulkVS; the users a number is given to answer them. AiPBX 1.71+. |
+| **WhatsApp Business** | [`whatsapp`](plugins/community/whatsapp/) | `integration` | Community | Shared Meta WhatsApp Cloud API inbox with agent queues, claim/transfer/resolve, attachments and approved templates. AiPBX 1.71+. |
 
 **Installing:** on AiPBX 1.72+, tick **Show community plugins from the catalog** on **Integrations → Plugins**
 and install or update them there; the CI of this repository publishes them on the release

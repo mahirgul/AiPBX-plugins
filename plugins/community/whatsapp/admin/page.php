@@ -10,28 +10,26 @@ $agents = $inbox->users();
 $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $callback = WhatsAppWebhook::baseUrl() . '/api/plugins/whatsapp/webhook';
 ?>
-<div data-messaging-admin class="card">
+<div data-messaging-admin>
     <div class="ui-tabs" role="tablist" data-admin-tabs aria-label="WhatsApp settings" hidden>
         <button type="button" class="ui-tab active" id="wa-connection-tab" aria-controls="wa-connection"><i class="fas fa-plug"></i> <span>Connection</span></button>
         <button type="button" class="ui-tab" id="wa-inboxes-tab" aria-controls="wa-inboxes"><i class="fas fa-inbox"></i> <span>Inboxes &amp; agents</span></button>
     </div>
-    <section id="wa-connection" class="u-p-20" data-admin-panel data-tab-pane>
-        <div class="card u-mb-20" data-connection-settings hidden></div>
-        <div class="card u-mb-20" id="wa-admin">
-            <div class="card-header"><div class="card-title">Meta webhook</div></div>
-            <div class="u-p-16">
-                <label for="wa-webhook">Callback URL</label>
-                <input id="wa-webhook" class="form-control" readonly value="<?= $h($callback) ?>">
-                <button type="button" class="btn btn-secondary btn-sm u-mt-10" id="wa-copy" data-copy-from="wa-webhook" hidden>Copy URL</button>
-            </div>
+    <section id="wa-connection" class="u-pt-16" data-admin-panel data-tab-pane>
+        <div data-connection-settings hidden></div>
+        <div class="u-mt-20 u-pt-16 u-border-top-1-solid-border-color" id="wa-admin">
+            <h3 class="u-m-0-0-12">Meta webhook</h3>
+            <label for="wa-webhook" class="form-label">Callback URL</label>
+            <input id="wa-webhook" class="form-control" readonly value="<?= $h($callback) ?>">
+            <button type="button" class="btn btn-secondary btn-sm u-mt-10" id="wa-copy" data-copy-from="wa-webhook" hidden>Copy URL</button>
         </div>
     </section>
 
-    <section id="wa-inboxes" class="u-p-20" data-admin-panel data-tab-pane>
+    <section id="wa-inboxes" class="u-pt-16" data-admin-panel data-tab-pane>
         <?php foreach ([...$numbers, ['id' => 0, 'label' => '', 'phone_number_id' => '', 'waba_id' => '', 'display_number' => '', 'enabled' => 1, 'agents' => []]] as $number): ?>
-            <details class="card u-mb-20" <?= $number['id'] ? '' : 'open' ?>>
-                <summary class="u-p-16"><?= $number['id'] ? $h($number['label'] . ' · ' . $number['display_number']) : 'Add an inbox' ?></summary>
-                <form method="post" class="u-p-16">
+            <details class="u-pb-16 u-mb-16 u-border-bottom-1-solid-border-color" <?= $number['id'] ? '' : 'open' ?>>
+                <summary class="u-fw-600 u-pointer"><?= $number['id'] ? $h($number['label'] . ' · ' . $number['display_number']) : 'Add an inbox' ?></summary>
+                <form method="post" class="u-pt-16">
                     <input type="hidden" name="csrf_token" value="<?= $h($csrf_token) ?>">
                     <input type="hidden" name="wa_number" value="<?= (int) $number['id'] ?>">
                     <div class="u-grid-2">
@@ -61,4 +59,4 @@ $callback = WhatsAppWebhook::baseUrl() . '/api/plugins/whatsapp/webhook';
         <?php endforeach; ?>
     </section>
 </div>
-<script src="/api/plugins/whatsapp/admin.js?v=0.1.4" defer></script>
+<script src="/api/plugins/whatsapp/admin.js?v=0.1.5" defer></script>

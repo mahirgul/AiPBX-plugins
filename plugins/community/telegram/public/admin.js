@@ -4,9 +4,9 @@
     const root = document.querySelector('[data-messaging-admin]');
     if (!root) return;
 
-    // Keep using the portal's existing settings form and secret handling.
-    const settings = root.previousElementSibling
-        ?.querySelector('input[name="save_plugin_settings"][value="1"]')?.form;
+    // Keep using the portal's existing settings form and secret handling inside the same card as the header.
+    const hostCard = root.previousElementSibling;
+    const settings = hostCard?.querySelector('input[name="save_plugin_settings"][value="1"]')?.form;
     const connection = root.querySelector('[data-connection-settings]');
     if (settings) {
         connection.append(settings);
@@ -16,6 +16,10 @@
     const tabList = root.querySelector('[data-admin-tabs]');
     const tabs = Array.from(tabList.querySelectorAll('button'));
     const panels = Array.from(root.querySelectorAll('[data-admin-panel]'));
+    if (hostCard?.classList.contains('card') && settings) {
+        hostCard.append(tabList, ...panels);
+        root.remove();
+    }
     tabList.setAttribute('role', 'tablist');
     for (const [index, panel] of panels.entries()) {
         const tab = tabs[index];

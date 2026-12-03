@@ -4,20 +4,22 @@ $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES 
 ?>
 <section id="wa-inbox" class="u-grid-2" data-agent="<?= (int) $user['id'] ?>"
     data-csrf="<?= $h($csrf_token) ?>" data-contact="<?= (string) ($settings['phonebook_match'] ?? '0') === '1' ? '1' : '0' ?>">
-    <aside class="card u-p-16">
-        <label class="form-group">Inbox
-            <select id="wa-number" class="form-control"><option value="">All available inboxes</option></select>
-        </label>
+    <aside class="card">
         <div class="ui-tabs" role="tablist">
             <button type="button" class="ui-tab active" data-queue="queue" role="tab" aria-selected="true" id="wa-queue"><i class="fas fa-inbox"></i> <span>Queue</span></button>
             <button type="button" class="ui-tab" data-queue="mine" role="tab" aria-selected="false"><i class="fas fa-user"></i> <span>Mine</span></button>
             <button type="button" class="ui-tab" data-queue="all" role="tab" aria-selected="false"><i class="fas fa-layer-group"></i> <span>All</span></button>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm u-mt-10" id="wa-new">New template conversation</button>
-        <label class="form-group u-mt-10">Find conversations
-            <input id="wa-search" type="search" class="form-control" autocomplete="off">
-        </label>
-        <div id="wa-list"></div>
+        <div class="u-p-16">
+            <label class="form-group">Inbox
+                <select id="wa-number" class="form-control"><option value="">All available inboxes</option></select>
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm u-mb-10" id="wa-new">New template conversation</button>
+            <label class="form-group">Find conversations
+                <input id="wa-search" type="search" class="form-control" autocomplete="off">
+            </label>
+            <div id="wa-list"></div>
+        </div>
     </aside>
     <div class="card u-p-16">
         <h3 id="wa-title">Select a conversation</h3>

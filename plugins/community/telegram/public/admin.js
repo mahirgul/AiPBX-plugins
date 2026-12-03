@@ -8,18 +8,18 @@
     const hostCard = root.previousElementSibling;
     const settings = hostCard?.querySelector('input[name="save_plugin_settings"][value="1"]')?.form;
     const connection = root.querySelector('[data-connection-settings]');
-    if (settings) {
-        connection.append(settings);
-        connection.hidden = false;
+    if (hostCard?.classList.contains('card') && settings) {
+        settings.classList.remove('u-p-20');
+        const fields = settings.querySelector('.u-gtc-repeat-auto-fit-minmax-280-1fr');
+        fields?.classList.remove('u-d-grid', 'u-gtc-repeat-auto-fit-minmax-280-1fr', 'u-gap-16');
+        fields?.classList.add('u-grid-2');
+        connection.replaceWith(settings);
+        hostCard.append(root);
     }
 
     const tabList = root.querySelector('[data-admin-tabs]');
     const tabs = Array.from(tabList.querySelectorAll('button'));
     const panels = Array.from(root.querySelectorAll('[data-admin-panel]'));
-    if (hostCard?.classList.contains('card') && settings) {
-        hostCard.append(tabList, ...panels);
-        root.remove();
-    }
     tabList.setAttribute('role', 'tablist');
     for (const [index, panel] of panels.entries()) {
         const tab = tabs[index];

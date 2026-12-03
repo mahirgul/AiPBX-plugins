@@ -1,8 +1,8 @@
 <?php
 $selectedAgents = array_map('intval', $selectedAgents);
 ?>
-<fieldset class="card u-p-16 u-mb-20" data-agent-picker>
-    <legend class="u-fw-600">Agents</legend>
+<fieldset class="u-bd-none u-p-0 u-minw-0 u-m-0-0-20" data-agent-picker>
+    <legend class="u-fw-600 u-p-0 u-mb-8">Agents</legend>
     <?php if (!$agents): ?>
         <p class="u-muted">No agents are available.</p>
     <?php else: ?>

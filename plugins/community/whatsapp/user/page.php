@@ -8,12 +8,12 @@ $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES 
         <label class="form-group">Inbox
             <select id="wa-number" class="form-control"><option value="">All available inboxes</option></select>
         </label>
-        <div class="ui-tabs u-mb-10" role="tablist">
-            <button type="button" class="ui-tab active" data-queue="queue" role="tab" aria-selected="true" id="wa-queue">Queue</button>
-            <button type="button" class="ui-tab" data-queue="mine" role="tab" aria-selected="false">Mine</button>
-            <button type="button" class="ui-tab" data-queue="all" role="tab" aria-selected="false">All</button>
+        <div class="ui-tabs" role="tablist">
+            <button type="button" class="ui-tab active" data-queue="queue" role="tab" aria-selected="true" id="wa-queue"><i class="fas fa-inbox"></i> <span>Queue</span></button>
+            <button type="button" class="ui-tab" data-queue="mine" role="tab" aria-selected="false"><i class="fas fa-user"></i> <span>Mine</span></button>
+            <button type="button" class="ui-tab" data-queue="all" role="tab" aria-selected="false"><i class="fas fa-layer-group"></i> <span>All</span></button>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm u-mb-10" id="wa-new">New template conversation</button>
+        <button type="button" class="btn btn-secondary btn-sm u-mt-10" id="wa-new">New template conversation</button>
         <label class="form-group u-mt-10">Find conversations
             <input id="wa-search" type="search" class="form-control" autocomplete="off">
         </label>

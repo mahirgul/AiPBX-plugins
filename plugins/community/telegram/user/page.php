@@ -1,14 +1,15 @@
 <?php
 
 $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+echo uiPageHeader('fab fa-telegram', 'Telegram Inbox');
 ?>
 <section id="tg-inbox" class="u-grid-2" data-agent="<?= (int) $user['id'] ?>" data-csrf="<?= $h($csrf_token) ?>">
     <aside class="card">
-        <div class="ui-tabs" role="tablist">
-            <button type="button" class="ui-tab active" data-tg-filter="queued" role="tab" aria-selected="true" id="tg-queue"><i class="fas fa-inbox"></i> <span>Queue</span></button>
-            <button type="button" class="ui-tab" data-tg-filter="mine" role="tab" aria-selected="false"><i class="fas fa-user"></i> <span>Mine</span></button>
-            <button type="button" class="ui-tab" data-tg-filter="all" role="tab" aria-selected="false"><i class="fas fa-layer-group"></i> <span>All</span></button>
-        </div>
+        <?= uiTabs([
+            'queued' => ['label' => 'Queue', 'icon' => 'fa-inbox'],
+            'mine' => ['label' => 'Mine', 'icon' => 'fa-user'],
+            'all' => ['label' => 'All', 'icon' => 'fa-layer-group'],
+        ], 'queued') ?>
         <div class="u-p-16">
             <label class="form-group">Find conversations
                 <input id="tg-search" type="search" class="form-control" autocomplete="off">
@@ -46,4 +47,4 @@ $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES 
         </form>
     </div>
 </section>
-<script src="/api/plugins/telegram/inbox.js" defer></script>
+<script src="/api/plugins/telegram/inbox.js?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.js') ?>" defer></script>

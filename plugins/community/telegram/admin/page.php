@@ -10,9 +10,11 @@ $bot = $inbox->activeBot((string) ($settings['bot_token'] ?? ''), (string) ($set
 $base = TelegramClient::origin();
 ?>
 <div data-messaging-admin>
-    <div class="ui-tabs" role="tablist" data-admin-tabs aria-label="Telegram settings" hidden>
-        <button type="button" class="ui-tab active" id="tg-connection-tab" aria-controls="tg-connection"><i class="fas fa-plug"></i> <span>Connection</span></button>
-        <button type="button" class="ui-tab" id="tg-agents-tab" aria-controls="tg-agents"><i class="fas fa-users"></i> <span>Agents</span></button>
+    <div data-admin-tabs hidden>
+        <?= uiTabs([
+            'tg-connection' => ['label' => 'Connection', 'icon' => 'fa-plug', 'onclick' => 'void 0'],
+            'tg-agents' => ['label' => 'Agents', 'icon' => 'fa-users', 'onclick' => 'void 0'],
+        ], 'tg-connection') ?>
     </div>
     <section id="tg-connection" class="u-pt-16" data-admin-panel data-tab-pane>
         <div data-connection-settings hidden></div>
@@ -49,4 +51,4 @@ $base = TelegramClient::origin();
         </form>
     </section>
 </div>
-<script src="/api/plugins/telegram/admin.js?v=0.1.4" defer></script>
+<script src="/api/plugins/telegram/admin.js?v=<?= filemtime(dirname(__DIR__) . '/public/admin.js') ?>" defer></script>

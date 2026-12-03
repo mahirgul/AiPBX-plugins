@@ -10,15 +10,18 @@ $chosen = (string) ($_POST['provider_template'] ?? $_GET['template'] ?? '');
 $template = $templates[$chosen] ?? null;
 $countries = class_exists('DialplanRuleService') ? DialplanRuleService::getAllCountries() : [];
 uasort($countries, static fn(array $a, array $b): int => strcmp((string) ($a['name_en'] ?? ''), (string) ($b['name_en'] ?? '')));
+if ($template !== null) {
+    $pluginDefaultTab = 'provider-form';
+    $pluginTabs = [
+        'provider-list' => ['label' => 'Templates', 'icon' => 'fa-network-wired'],
+        'provider-form' => ['label' => 'New Trunk', 'icon' => 'fa-plus'],
+    ];
+}
 ?>
-<div class="card">
-    <div class="card-header">
-        <div class="card-title"><i class="fas fa-network-wired"></i> Provider templates</div>
-    </div>
-    <p class="u-muted u-fs-12" style="margin: 0 20px 12px;">Templates are written by the community. Only those marked as tested have been used with real calls. You see every setting before the trunk is created, and you can change it under Trunks afterwards.</p>
-    <div class="table-responsive"><table class="data-table">
-        <thead><tr><th>Provider</th><th>Country</th><th>Tested</th><th></th></tr></thead>
-        <tbody>
+<section id="provider-list" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">Provider templates</h2>
+    <p class="u-muted u-fs-12 u-mb-12">Templates are written by the community. Only those marked as tested have been used with real calls. You see every setting before the trunk is created, and you can change it under Trunks afterwards.</p>
+    <?php echo uiTableOpen(['Provider', 'Country', 'Tested', '']); ?>
         <?php foreach ($templates as $id => $t): ?>
             <tr>
                 <td><?php echo $h($t['name']); ?></td>
@@ -28,35 +31,32 @@ uasort($countries, static fn(array $a, array $b): int => strcmp((string) ($a['na
                 <?php else: ?>
                     <span class="badge badge-warning">Not tested with real calls</span>
                 <?php endif; ?></td>
-                <td style="text-align: right;"><a class="btn btn-xs btn-secondary" href="/plugins/provider-templates?template=<?php echo $h($id); ?>#provider-form">Use</a></td>
+                <td class="u-ta-right"><a class="btn btn-xs btn-secondary" href="/plugins/provider-templates?template=<?php echo $h($id); ?>#provider-form">Use</a></td>
             </tr>
         <?php endforeach; ?>
-        </tbody>
-    </table></div>
-    <p class="u-muted u-fs-12" style="margin: 12px 20px;">Is your provider missing, or did you test one? <a href="https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/provider-templates#adding-a-provider" target="_blank" rel="noopener noreferrer">Add it with one small file.</a></p>
-</div>
+    <?php echo uiTableClose(); ?>
+    <p class="u-muted u-fs-12 u-mt-12">Is your provider missing, or did you test one? <a href="https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/provider-templates#adding-a-provider" target="_blank" rel="noopener noreferrer">Add it with one small file.</a></p>
+</section>
 
 <?php if ($template !== null): ?>
-<div class="card" id="provider-form">
-    <div class="card-header">
-        <div class="card-title"><i class="fas fa-plus-circle"></i> New trunk: <?php echo $h($template['name']); ?></div>
-    </div>
-    <div style="padding: 0 20px 20px;">
+<section id="provider-form" class="u-pt-16">
+    <h2 class="u-fs-16 u-m-0-0-12">New trunk: <?php echo $h($template['name']); ?></h2>
+    <div class="u-pb-16">
         <?php if (empty($template['tested'])): ?>
             <div class="alert alert-warning">This template comes from <?php echo $h($template['source']); ?> and was not tested with real calls.</div>
         <?php endif; ?>
         <?php if (!empty($template['notes'])): ?><p class="u-fs-12"><?php echo $h($template['notes']); ?></p><?php endif; ?>
         <p class="u-fs-12"><a href="<?php echo $h($template['docs_url']); ?>" target="_blank" rel="noopener noreferrer">Provider documentation</a></p>
 
-        <h4 style="font-size: 13px; margin: 14px 0 6px;">Settings this template sets</h4>
-        <div class="table-responsive"><table class="data-table"><tbody>
+        <h4 class="u-fs-13 u-mt-12 u-mb-6">Settings this template sets</h4>
+        <?php echo uiTableOpen([], ['search' => false]); ?>
             <?php foreach ($template['trunk'] as $field => $value): ?>
                 <tr><td><code><?php echo $h($field); ?></code></td><td><code><?php echo $h($value); ?></code></td></tr>
             <?php endforeach; ?>
             <?php if (!empty($template['send_e164'])): ?><tr><td><code>Send as E.164</code></td><td><code>yes, with the country below</code></td></tr><?php endif; ?>
-        </tbody></table></div>
+        <?php echo uiTableClose(); ?>
 
-        <form method="POST" autocomplete="off" action="/plugins/provider-templates?template=<?php echo $h($chosen); ?>#provider-form" style="margin-top: 16px;">
+        <form method="POST" autocomplete="off" action="/plugins/provider-templates?template=<?php echo $h($chosen); ?>#provider-form" class="u-mt-16">
             <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
             <input type="hidden" name="provider_template" value="<?php echo $h($chosen); ?>">
             <div class="u-grid-2">
@@ -114,5 +114,5 @@ uasort($countries, static fn(array $a, array $b): int => strcmp((string) ($a['na
             <button type="submit" class="btn btn-primary"><i class="fas fa-plus"></i> Create the trunk</button>
         </form>
     </div>
-</div>
+</section>
 <?php endif; ?>

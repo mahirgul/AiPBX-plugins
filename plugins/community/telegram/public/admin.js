@@ -20,10 +20,11 @@
     const tabList = root.querySelector('[data-admin-tabs]');
     const tabs = Array.from(tabList.querySelectorAll('button'));
     const panels = Array.from(root.querySelectorAll('[data-admin-panel]'));
-    tabList.setAttribute('role', 'tablist');
+
     for (const [index, panel] of panels.entries()) {
         const tab = tabs[index];
-        tab.setAttribute('role', 'tab');
+        tab.id = panel.id + '-tab';
+        tab.setAttribute('aria-controls', panel.id);
         panel.setAttribute('role', 'tabpanel');
         panel.setAttribute('aria-labelledby', tab.id);
         for (const form of panel.querySelectorAll('form')) {

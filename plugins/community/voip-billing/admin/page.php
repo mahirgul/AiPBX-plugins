@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Custom admin UI on /plugins/voip-billing rendered below the plugin settings card.
+ * Custom admin UI on /plugins/voip-billing with panels for the shared plugin settings tabs.
  * Available variables: $plugin, $settings, $csrf_token.
  */
 require_once dirname(__DIR__) . '/lib/VoipBilling.php';
@@ -55,13 +55,18 @@ if ($selectedProvider !== null) {
 
 $invoices = VoipBilling::listInvoices($selectedProviderId > 0 ? $selectedProviderId : null, 50);
 $currency = strtoupper(trim((string) ($settings['default_currency'] ?? 'USD'))) ?: 'USD';
+
+$pluginTabs = [
+    'billing-providers' => ['label' => 'Providers', 'icon' => 'fa-server'],
+    'billing-customers' => ['label' => 'Customers', 'icon' => 'fa-users'],
+    'billing-rates' => ['label' => 'Rates', 'icon' => 'fa-tags'],
+    'billing-usage' => ['label' => 'Usage & invoices', 'icon' => 'fa-file-invoice-dollar'],
+];
 ?>
 
-<div class="card u-mb-20" id="billing-providers">
-    <div class="card-header">
-        <div class="card-title"><i class="fas fa-server"></i> Billing Providers</div>
-    </div>
-    <div class="u-p-16">
+<section id="billing-providers" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">Provider Accounts</h2>
+    <div>
         <p class="u-hint u-mb-14">Configure one or more ClientFence / FOSSBilling accounts. API keys are encrypted at rest with SecretBox and never shown in plain text.</p>
 
         <form method="post" action="/plugins/voip-billing" class="u-mb-20" autocomplete="off">
@@ -186,13 +191,11 @@ $currency = strtoupper(trim((string) ($settings['default_currency'] ?? 'USD'))) 
         <?php endif; ?>
         <?php echo uiTableClose(); ?>
     </div>
-</div>
+</section>
 
-<div class="card u-mb-20" id="billing-customers">
-    <div class="card-header">
-        <div class="card-title"><i class="fas fa-users"></i> Customer &amp; Extension Mappings</div>
-    </div>
-    <div class="u-p-16">
+<section id="billing-customers" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">Customer Mappings</h2>
+    <div>
         <p class="u-hint u-mb-14">Map PBX extensions to external ClientFence client IDs. Only answered outbound calls from active mapped extensions are billed.</p>
 
         <?php echo uiTableOpen(['Provider', 'Customer Name', 'Client ID', 'Extensions', 'Rate Override', 'Taxed', 'Status', 'Actions'], ['search' => false]); ?>
@@ -292,13 +295,11 @@ $currency = strtoupper(trim((string) ($settings['default_currency'] ?? 'USD'))) 
             </form>
         <?php endif; ?>
     </div>
-</div>
+</section>
 
-<div class="card u-mb-20" id="billing-rates">
-    <div class="card-header">
-        <div class="card-title"><i class="fas fa-tags"></i> Destination Prefix Rates</div>
-    </div>
-    <div class="u-p-16">
+<section id="billing-rates" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">Prefix Rates</h2>
+    <div>
         <p class="u-hint u-mb-14">Longest-prefix match applies after stripping leading <code>+</code> or <code>00</code>. Unmatched destinations fall back to the customer's rate override or the global default rate.</p>
 
         <?php echo uiTableOpen(['Provider', 'Prefix', 'Label', 'Rate / min', 'Actions'], ['search' => false]); ?>
@@ -371,15 +372,13 @@ $currency = strtoupper(trim((string) ($settings['default_currency'] ?? 'USD'))) 
             </form>
         <?php endif; ?>
     </div>
-</div>
+</section>
 
-<div class="card" id="billing-usage">
-    <div class="card-header">
-        <div class="card-title"><i class="fas fa-file-invoice-dollar"></i> Usage Preview &amp; Draft Invoices</div>
-    </div>
-    <div class="u-p-16">
+<section id="billing-usage" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">Usage &amp; Invoices</h2>
+    <div>
         <?php if ($providers === []): ?>
-            <p class="u-hint">Add a billing provider and customer mappings above to preview unbilled usage and create draft invoices.</p>
+            <p class="u-hint">Add a billing provider and customer mappings to preview unbilled usage and create draft invoices.</p>
         <?php else: ?>
             <form method="get" action="/plugins/voip-billing#billing-usage" class="u-mb-16">
                 <div class="u-grid-3">
@@ -503,4 +502,4 @@ $currency = strtoupper(trim((string) ($settings['default_currency'] ?? 'USD'))) 
         <?php endif; ?>
         <?php echo uiTableClose(); ?>
     </div>
-</div>
+</section>

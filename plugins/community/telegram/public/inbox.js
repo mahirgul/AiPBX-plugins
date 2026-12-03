@@ -53,7 +53,7 @@
         const search = element('tg-search').value.trim().toLowerCase();
         const all = [...threads.values()];
         const count = all.filter(item => item.status === 'queued').length;
-        element('tg-queue').textContent = count ? 'Queue (' + count + ')' : 'Queue';
+        root.querySelector('[data-tab="queued"] span').textContent = count ? 'Queue (' + count + ')' : 'Queue';
         const rows = all.filter(item => (filter === 'all' || (filter === 'queued' && item.status === 'queued')
             || (filter === 'mine' && Number(item.owner_id) === owner))
             && (!search || [title(item), item.username, item.preview].join(' ').toLowerCase().includes(search)));
@@ -207,17 +207,10 @@
     for (const control of root.querySelectorAll('[data-tg-action]')) {
         control.addEventListener('click', () => change(control.dataset.tgAction, control));
     }
-    for (const control of root.querySelectorAll('[data-tg-filter]')) {
-        control.addEventListener('click', () => {
-            filter = control.dataset.tgFilter;
-            for (const tab of root.querySelectorAll('[data-tg-filter]')) {
-                const active = tab === control;
-                tab.setAttribute('aria-selected', String(active));
-                tab.classList.toggle('active', active);
-            }
-            renderList();
-        });
-    }
+    root.querySelector('.ui-tabs').addEventListener('tabchange', event => {
+        filter = event.detail;
+        renderList();
+    });
     element('tg-search').addEventListener('input', renderList);
     transfer.addEventListener('submit', event => {
         event.preventDefault();

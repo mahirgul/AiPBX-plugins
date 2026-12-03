@@ -3,16 +3,18 @@
 $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>
 <section id="tg-inbox" class="u-grid-2" data-agent="<?= (int) $user['id'] ?>" data-csrf="<?= $h($csrf_token) ?>">
-    <aside class="card u-p-16">
+    <aside class="card">
         <div class="ui-tabs" role="tablist">
             <button type="button" class="ui-tab active" data-tg-filter="queued" role="tab" aria-selected="true" id="tg-queue"><i class="fas fa-inbox"></i> <span>Queue</span></button>
             <button type="button" class="ui-tab" data-tg-filter="mine" role="tab" aria-selected="false"><i class="fas fa-user"></i> <span>Mine</span></button>
             <button type="button" class="ui-tab" data-tg-filter="all" role="tab" aria-selected="false"><i class="fas fa-layer-group"></i> <span>All</span></button>
         </div>
-        <label class="form-group u-mt-10">Find conversations
-            <input id="tg-search" type="search" class="form-control" autocomplete="off">
-        </label>
-        <div id="tg-threads"></div>
+        <div class="u-p-16">
+            <label class="form-group">Find conversations
+                <input id="tg-search" type="search" class="form-control" autocomplete="off">
+            </label>
+            <div id="tg-threads"></div>
+        </div>
     </aside>
     <div class="card u-p-16">
         <h3 id="tg-title">Select a conversation</h3>

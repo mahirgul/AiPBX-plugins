@@ -12,19 +12,21 @@ try {
     $count = (int) $st->fetchColumn();
 } catch (Throwable $e) {
 }
+
+$pluginTabs = [
+    'ldap-directory' => ['label' => 'Directory', 'icon' => 'fa-address-book'],
+];
 ?>
-<div class="card">
-    <div class="card-header">
-        <div class="card-title"><i class="fas fa-address-book"></i> Directory contacts</div>
-    </div>
-    <div style="padding: 16px;">
+<section id="ldap-directory" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">Directory contacts</h2>
+    <div>
         <?php if (!function_exists('ldap_connect')): ?>
             <div class="alert alert-danger">PHP LDAP support (php-ldap) is missing on this PBX. Updating AiPBX installs it.</div>
         <?php endif; ?>
         <p><strong><?php echo $count; ?></strong> contact(s) from the directory are in the
             <a href="/phonebook">phonebook</a>; the desk phones see them there.</p>
         <?php if ($last === null): ?>
-            <p class="text-muted">Not read yet. Fill in the settings above, test the connection, then read.</p>
+            <p class="text-muted">Not read yet. Fill in the connection settings, test the connection, then read.</p>
         <?php elseif (!empty($last['ok'])): ?>
             <p><span class="badge badge-success">OK</span>
                 Last read <?php echo $h(date('Y-m-d H:i', (int) $last['at'])); ?>:
@@ -35,14 +37,14 @@ try {
                 <?php echo $h(date('Y-m-d H:i', (int) $last['at'])); ?>: <?php echo $h($last['error'] ?? ''); ?></p>
         <?php endif; ?>
         <?php foreach (['test' => 'Test the connection', 'run_now' => 'Read now'] as $action => $label): ?>
-            <form method="post" style="display: inline;">
+            <form method="post" class="u-inline">
                 <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                 <input type="hidden" name="ldap_sync_action" value="<?php echo $h($action); ?>">
                 <button type="submit" class="btn btn-secondary btn-sm"><?php echo $h($label); ?></button>
             </form>
         <?php endforeach; ?>
-        <p class="text-muted" style="margin-top: 12px; font-size: 12px;">Contacts are only read: nothing is written to
+        <p class="u-muted u-mt-12 u-fs-12">Contacts are only read: nothing is written to
             the directory. A contact needs a name and at least one number. When the directory answers with nobody, the
             phonebook is left as it is.</p>
     </div>
-</div>
+</section>

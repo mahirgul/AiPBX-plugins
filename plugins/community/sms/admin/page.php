@@ -13,10 +13,14 @@ $userName = [];
 foreach ($users as $u) {
     $userName[(int) $u['id']] = trim($u['full_name'] . ($u['extension'] !== '' ? ' (' . $u['extension'] . ')' : '')) ?: $u['username'];
 }
+$pluginTabs = [
+    'sms-webhooks' => ['label' => 'Webhooks', 'icon' => 'fa-link'],
+    'sms-numbers' => ['label' => 'Numbers', 'icon' => 'fa-hashtag'],
+];
 ?>
-<div class="card u-mb-20">
-    <div class="card-header"><div class="card-title"><i class="fas fa-link"></i> Webhook addresses</div></div>
-    <div class="u-p-16">
+<section id="sms-webhooks" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">Webhook addresses</h2>
+    <div>
         <p class="u-hint">Give your provider the address of its name as the address for incoming messages. The last part is a secret: whoever knows it can post messages here.</p>
         <?php echo uiTableOpen(['Provider', 'Ready', 'Address for incoming messages', 'Where it goes'], ['search' => false]); ?>
         <?php foreach ($providers as $id => $class):
@@ -47,11 +51,11 @@ foreach ($users as $u) {
             <button type="submit" class="btn btn-secondary"><i class="fas fa-key"></i> Make a new secret key</button>
         </form>
     </div>
-</div>
+</section>
 
-<div class="card">
-    <div class="card-header"><div class="card-title"><i class="fas fa-hashtag"></i> Numbers</div></div>
-    <div class="u-p-16">
+<section id="sms-numbers" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">Numbers</h2>
+    <div>
         <p class="u-hint">A number takes messages only when it is listed here. Its users find them under Messages; administrators see every number.</p>
         <?php echo uiTableOpen(['Number', 'Provider', 'Name', 'Users', ''], ['search' => false]); ?>
         <?php if ($numbers === []): echo uiTableEmptyRow(5, 'No numbers yet.'); endif; ?>
@@ -102,4 +106,4 @@ foreach ($users as $u) {
             <div class="form-actions"><button type="submit" class="btn btn-primary"><i class="fas fa-plus"></i> Add number</button></div>
         </form>
     </div>
-</div>
+</section>

@@ -74,7 +74,7 @@
         const search = byId('wa-search').value.trim().toLowerCase();
         const all = [...threads.values()].filter(item => !number || Number(item.number_id) === number);
         const queueCount = all.filter(item => item.status === 'unassigned').length;
-        byId('wa-queue').textContent = queueCount ? 'Queue (' + queueCount + ')' : 'Queue';
+        root.querySelector('[data-tab="queue"] span').textContent = queueCount ? 'Queue (' + queueCount + ')' : 'Queue';
         const rows = all.filter(item => (queueMode === 'all' || (queueMode === 'queue' && item.status === 'unassigned')
             || (queueMode === 'mine' && Number(item.assigned_user_id) === owner))
             && (!search || [item.customer_name, item.customer_wa_id, item.last_preview].join(' ').toLowerCase().includes(search)));
@@ -307,16 +307,10 @@
         }
     }
 
-    root.querySelectorAll('[data-queue]').forEach(node => node.addEventListener('click', () => {
-        queueMode = node.dataset.queue;
-        root.querySelectorAll('[data-queue]').forEach(tab => {
-            const active = tab === node;
-            tab.setAttribute('aria-selected', String(active));
-            tab.classList.toggle('active', active);
-        });
+    root.querySelector('.ui-tabs').addEventListener('tabchange', event => {
+        queueMode = event.detail;
         list();
-    }));
-
+    });
     async function change(action, values = {}, control) {
         const conversation = selected;
         if (control) control.disabled = true;

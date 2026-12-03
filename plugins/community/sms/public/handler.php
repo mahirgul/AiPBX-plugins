@@ -16,6 +16,13 @@ return static function (string $subPath, array $settings): void {
         header('Content-Type: ' . $type);
         echo $body;
     };
+    $assets = ['inbox.css' => 'text/css', 'inbox.js' => 'application/javascript'];
+    if (isset($assets[$subPath]) && ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
+        header('Content-Type: ' . $assets[$subPath] . '; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        readfile(__DIR__ . '/' . $subPath);
+        return;
+    }
     try {
         if ($parts[0] === 'media' && count($parts) === 3 && ctype_digit($parts[1]) && preg_match('/^[a-f0-9]{32}$/', $parts[2])) {
             $q = getDB()->prepare('SELECT content_type, name, data, token FROM plg_sms_media WHERE id = ?');

@@ -9,12 +9,14 @@ $labels = [
     'error' => 'Delivery failed.',
 ];
 $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+
+$pluginTabs = [
+    'hubspot-delivery' => ['label' => 'Delivery', 'icon' => 'fa-paper-plane'],
+];
 ?>
-<div class="card">
-    <div class="card-header">
-        <div class="card-title">HubSpot delivery</div>
-    </div>
-    <div class="card-body">
+<section id="hubspot-delivery" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">HubSpot delivery</h2>
+    <div>
         <p>
             <?php if (is_array($last)): ?>
                 <?= $escape(date('Y-m-d H:i:s', (int) $last['at'])) ?> ·
@@ -30,4 +32,4 @@ $escape = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTE
             <button type="submit" class="btn btn-secondary" name="hubspot_check" value="1">Test saved connection</button>
         </form>
     </div>
-</div>
+</section>

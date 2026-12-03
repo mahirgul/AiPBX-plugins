@@ -177,10 +177,23 @@ try {
 }
 
 $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
+if (!$adManagerView) {
+    $pluginTabs = [
+        'ad-create' => ['label' => $isTr ? 'Yeni Kampanya' : 'New Campaign', 'icon' => 'fa-plus'],
+        'ad-campaigns' => ['label' => $isTr ? 'Kampanyalar' : 'Campaigns', 'icon' => 'fa-bullhorn'],
+    ];
+    if ($selectedCampaign) {
+        $pluginTabs['ad-results'] = ['label' => $isTr ? 'Numaralar ve Sonuçlar' : 'Numbers & Results', 'icon' => 'fa-address-book'];
+        if (isset($_GET['campaign_id'])) {
+            $pluginDefaultTab = 'ad-results';
+        }
+    }
+}
 ?>
 
 <?php if (!$adManagerView): ?>
-<div class="alert alert-info u-mb-20" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+<section id="ad-create" class="u-pt-16 u-mb-20">
+<div class="alert alert-info u-mb-20 u-flex-gap u-wrap u-ai-center u-jc-space-between">
     <div>
         <i class="fas fa-robot"></i>
         <strong><?php echo $isTr ? 'Global AMD Parametreleri:' : 'Global AMD Parameters:'; ?></strong>
@@ -189,11 +202,11 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
             (<?php echo $isTr ? 'Sistem → Santral Ayarları → AMD sekmesinden düzenlenebilir' : 'Configurable under System → PBX Settings → AMD tab'; ?>)
         </span>
     </div>
-    <div style="display: flex; gap: 8px;">
+    <div class="u-flex-gap u-wrap">
         <a href="/asterisk-settings" class="btn btn-secondary btn-sm">
             <i class="fas fa-sliders"></i> <?php echo $isTr ? 'Global AMD Ayarları' : 'Global AMD Settings'; ?>
         </a>
-        <form method="POST" style="margin: 0;">
+        <form method="POST" class="u-m-0">
             <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
             <input type="hidden" name="autodial_action" value="tick_now">
             <button type="submit" class="btn btn-primary btn-sm">
@@ -203,19 +216,14 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
     </div>
 </div>
 
-<!-- Create New Campaign Card -->
-<div class="card u-mb-20">
-    <div class="card-header">
-        <div class="card-title">
-            <i class="fas fa-plus-circle u-primary"></i>
-            <?php echo $isTr ? 'Yeni Otomatik Arama Kampanyası Oluştur' : 'Create Outbound Auto-Dial Campaign'; ?>
-        </div>
-    </div>
-    <form method="POST" style="padding: 20px;">
+    <h2 class="u-fs-16 u-m-0-0-12">
+        <?php echo $isTr ? 'Yeni Otomatik Arama Kampanyası Oluştur' : 'Create Outbound Auto-Dial Campaign'; ?>
+    </h2>
+    <form method="POST">
         <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
         <input type="hidden" name="autodial_action" value="create_campaign">
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px;">
+        <div class="u-grid-2">
             <div class="form-group">
                 <label class="form-label"><?php echo $isTr ? 'Kampanya Adı *' : 'Campaign Name *'; ?></label>
                 <input type="text" name="name" class="form-control" placeholder="<?php echo $isTr ? 'Örn: Ekim Tahsilat / Randevu Teyit' : 'e.g. October Survey Campaign'; ?>" required>
@@ -277,13 +285,13 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
             </div>
         </div>
 
-        <div style="display: flex; flex-wrap: wrap; gap: 24px; margin-top: 14px;">
-            <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600;">
+        <div class="u-flex-gap u-wrap u-mt-12">
+            <label class="u-d-inline-flex u-ai-center u-gap-8 u-pointer u-fw-600">
                 <input type="checkbox" name="amd_enabled" value="1" checked>
                 <span><?php echo $isTr ? 'AMD (Telesekreter Tespiti) Aktif' : 'Enable Answering Machine Detection (AMD)'; ?></span>
             </label>
 
-            <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600;">
+            <label class="u-d-inline-flex u-ai-center u-gap-8 u-pointer u-fw-600">
                 <input type="checkbox" name="queue_free_agent_pacing" value="1" checked>
                 <span><?php echo $isTr ? 'Kuyruk Boşta Operatör Kontrolü (Hedef Kuyruk ise sadece boşta operatör sayısı kadar arama başlat)' : 'Queue Free-Agent Pacing (Only dial when free queue agents are available)'; ?></span>
             </label>
@@ -296,40 +304,31 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
 
         <?php echo $adExtFields(AutoDialerService::campaignExt(0)); ?>
 
-        <div style="margin-top: 16px; display: flex; justify-content: flex-end;">
+        <div class="u-mt-16 u-d-flex u-jc-flex-end">
             <button type="submit" class="btn btn-primary">
                 <i class="fas fa-plus"></i> <?php echo $isTr ? 'Kampanyayı Oluştur' : 'Create Campaign'; ?>
             </button>
         </div>
     </form>
-</div>
+</section>
 
 <?php endif; ?>
 
-<!-- Campaigns List Table -->
-<div class="card u-mb-20">
-    <div class="card-header">
-        <div class="card-title">
-            <i class="fas fa-bullhorn u-primary"></i>
-            <?php echo $isTr ? 'Kampanyalar (`plg_autodial_campaigns`)' : 'Campaigns (`plg_autodial_campaigns`)'; ?>
-            <span class="badge badge-secondary u-fs-11 u-ml-8"><?php echo count($campaigns); ?></span>
-        </div>
-    </div>
-    <div class="table-responsive">
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th>ID</th>
-                    <th><?php echo $isTr ? 'Kampanya' : 'Campaign'; ?></th>
-                    <th><?php echo $isTr ? 'Durum' : 'Status'; ?></th>
-                    <th><?php echo $isTr ? 'Hedef' : 'Destination'; ?></th>
-                    <th>AMD</th>
-                    <th><?php echo $isTr ? 'Kuyruk Hız Kontrolü' : 'Queue Pacing'; ?></th>
-                    <th><?php echo $isTr ? 'İlerleme (Toplam / Bekleyen / İnsan / Telesekreter / Hata)' : 'Progress (Total / Pending / Human / Machine / Failed)'; ?></th>
-                    <th><?php echo $isTr ? 'İşlemler' : 'Actions'; ?></th>
-                </tr>
-            </thead>
-            <tbody>
+<section id="ad-campaigns" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">
+        <?php echo $isTr ? 'Kampanyalar' : 'Campaigns'; ?>
+        <span class="badge badge-secondary u-fs-11 u-ml-8"><?php echo count($campaigns); ?></span>
+    </h2>
+    <?php echo uiTableOpen([
+        'ID',
+        $isTr ? 'Kampanya' : 'Campaign',
+        $isTr ? 'Durum' : 'Status',
+        $isTr ? 'Hedef' : 'Destination',
+        'AMD',
+        $isTr ? 'Kuyruk Hız Kontrolü' : 'Queue Pacing',
+        $isTr ? 'İlerleme (Toplam / Bekleyen / İnsan / Telesekreter / Hata)' : 'Progress (Total / Pending / Human / Machine / Failed)',
+        $isTr ? 'İşlemler' : 'Actions',
+    ]); ?>
                 <?php if (empty($campaigns)): ?>
                     <?php echo uiTableEmptyRow(8, $isTr ? 'Henüz oluşturulmuş bir kampanya yok.' : 'No campaigns created yet.', 'fa-phone-volume'); ?>
                 <?php else: ?>
@@ -339,10 +338,10 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
                         $st = (string)$c['status'];
                         $badgeClass = $st === 'running' ? 'badge-success' : ($st === 'completed' ? 'badge-info' : 'badge-warning');
                         ?>
-                        <tr <?php echo $cid === $selectedCampId ? 'style="background: var(--bg-hover, rgba(2,132,199,0.08));"' : ''; ?>>
+                        <tr <?php echo $cid === $selectedCampId ? 'class="active"' : ''; ?>>
                             <td><strong>#<?php echo $cid; ?></strong></td>
                             <td>
-                                <a href="<?php echo $adBase; ?>?campaign_id=<?php echo $cid; ?>" style="font-weight: 600;">
+                                <a href="<?php echo $adBase; ?>?campaign_id=<?php echo $cid; ?>#ad-results" class="u-fw-600">
                                     <?php echo $h($c['name']); ?>
                                 </a>
                                 <div class="text-muted u-fs-11">
@@ -376,8 +375,8 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
                                 <span class="badge badge-danger" title="Failed"><?php echo (int)$c['failed_count']; ?> <?php echo $isTr ? 'hata' : 'failed'; ?></span>
                             </td>
                             <td>
-                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                                    <form method="POST" style="margin: 0;">
+                                <div class="u-flex-gap u-wrap">
+                                    <form method="POST" class="u-m-0">
                                         <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                                         <input type="hidden" name="autodial_action" value="set_status">
                                         <input type="hidden" name="campaign_id" value="<?php echo $cid; ?>">
@@ -394,18 +393,18 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
                                         <?php endif; ?>
                                     </form>
 
-                                    <a href="<?php echo $adBase; ?>?campaign_id=<?php echo $cid; ?>" class="btn btn-secondary btn-sm" title="<?php echo $isTr ? 'Numaralar & Sonuçlar' : 'Numbers & Results'; ?>">
+                                    <a href="<?php echo $adBase; ?>?campaign_id=<?php echo $cid; ?>#ad-results" class="btn btn-secondary btn-sm" title="<?php echo $isTr ? 'Numaralar & Sonuçlar' : 'Numbers & Results'; ?>">
                                         <i class="fas fa-list-ol"></i>
                                     </a>
 
-                                    <form method="POST" style="margin: 0;">
+                                    <form method="POST" class="u-m-0">
                                         <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                                         <input type="hidden" name="autodial_action" value="export_csv">
                                         <input type="hidden" name="campaign_id" value="<?php echo $cid; ?>">
                                         <button type="submit" class="btn btn-secondary btn-sm" title="CSV"><i class="fas fa-file-csv"></i></button>
                                     </form>
 
-                                    <form method="POST" style="margin: 0;">
+                                    <form method="POST" class="u-m-0">
                                         <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                                         <input type="hidden" name="autodial_action" value="reset_numbers">
                                         <input type="hidden" name="campaign_id" value="<?php echo $cid; ?>">
@@ -416,7 +415,7 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
                                     </form>
 
                                     <?php if (!$adManagerView): ?>
-                                    <form method="POST" style="margin: 0;" onsubmit="return confirm('<?php echo $isTr ? 'Kampanya ve tüm arama kayıtları silinsin mi?' : 'Delete campaign and all its numbers?'; ?>');">
+                                    <form method="POST" class="u-m-0" onsubmit="return confirm('<?php echo $isTr ? 'Kampanya ve tüm arama kayıtları silinsin mi?' : 'Delete campaign and all its numbers?'; ?>');">
                                         <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                                         <input type="hidden" name="autodial_action" value="delete_campaign">
                                         <input type="hidden" name="campaign_id" value="<?php echo $cid; ?>">
@@ -430,36 +429,30 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
                         </tr>
                     <?php endforeach; ?>
                 <?php endif; ?>
-            </tbody>
-        </table>
-    </div>
-</div>
+    <?php echo uiTableClose(); ?>
+</section>
 
 <?php if ($selectedCampaign): ?>
-<!-- Selected Campaign Numbers & Call Results (`plg_autodial_numbers`) -->
-<div class="card">
-    <div class="card-header">
-        <div class="card-title">
-            <i class="fas fa-address-book u-primary"></i>
-            <?php echo $isTr ? 'Kampanya Numaraları ve Arama Sonuçları:' : 'Campaign Numbers & Call Results:'; ?>
-            <strong>#<?php echo (int)$selectedCampaign['id']; ?> — <?php echo $h($selectedCampaign['name']); ?></strong>
-        </div>
-        <div style="display: flex; gap: 8px;">
+<section id="ad-results" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">
+        <?php echo $isTr ? 'Kampanya Numaraları ve Arama Sonuçları:' : 'Campaign Numbers &amp; Call Results:'; ?>
+        #<?php echo (int)$selectedCampaign['id']; ?> · <?php echo $h($selectedCampaign['name']); ?>
+    </h2>
+    <div class="u-flex-gap u-wrap u-mb-12">
             <?php if ($selectedExt['source_type'] === 'db'): ?>
-                <form method="POST" style="margin: 0;">
+                <form method="POST" class="u-m-0">
                     <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                     <input type="hidden" name="autodial_action" value="import_db">
                     <input type="hidden" name="campaign_id" value="<?php echo (int)$selectedCampaign['id']; ?>">
                     <button type="submit" class="btn btn-secondary btn-sm"><i class="fas fa-database"></i> <?php echo $isTr ? 'Kaynağı şimdi oku' : 'Read the source now'; ?></button>
                 </form>
             <?php endif; ?>
-            <form method="POST" style="margin: 0;">
+            <form method="POST" class="u-m-0">
                 <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                 <input type="hidden" name="autodial_action" value="export_csv">
                 <input type="hidden" name="campaign_id" value="<?php echo (int)$selectedCampaign['id']; ?>">
                 <button type="submit" class="btn btn-secondary btn-sm"><i class="fas fa-download"></i> <?php echo $isTr ? 'Sonuçları CSV İndir' : 'Export Results CSV'; ?></button>
             </form>
-        </div>
     </div>
 
     <?php if ($selectedExt['source_type'] === 'db'): ?>
@@ -483,7 +476,7 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
             </form>
         </details>
     <?php endif; ?>
-    <form method="POST" enctype="multipart/form-data" style="padding: 16px 20px; border-bottom: 1px solid var(--border-color);">
+    <form method="POST" enctype="multipart/form-data" class="u-pb-16 u-border-bottom-1-solid-border-color u-mb-16">
         <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
         <input type="hidden" name="autodial_action" value="add_numbers">
         <input type="hidden" name="campaign_id" value="<?php echo (int)$selectedCampaign['id']; ?>">
@@ -496,7 +489,7 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
             <div class="form-group">
                 <label class="form-label"><?php echo $isTr ? 'veya CSV Dosyası Yükle' : 'or Upload CSV File'; ?></label>
                 <input type="file" name="numbers_csv" accept=".csv,.txt" class="form-control">
-                <div style="margin-top: 10px; display: flex; justify-content: flex-end;">
+                <div class="u-mt-10 u-d-flex u-jc-flex-end">
                     <button type="submit" class="btn btn-primary btn-sm">
                         <i class="fas fa-upload"></i> <?php echo $isTr ? 'Numaraları Kampanyaya Ekle' : 'Add Numbers to Campaign'; ?>
                     </button>
@@ -505,24 +498,19 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
         </div>
     </form>
 
-    <div class="table-responsive">
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th>ID</th>
-                    <th><?php echo $isTr ? 'Telefon' : 'Phone'; ?></th>
-                    <th><?php echo $isTr ? 'Kişi / Not' : 'Contact / Notes'; ?></th>
-                    <th><?php echo $isTr ? 'Durum' : 'Status'; ?></th>
-                    <th><?php echo $isTr ? 'Deneme' : 'Attempts'; ?></th>
-                    <th><?php echo $isTr ? 'Çağrı Sonucu' : 'Call Result'; ?></th>
-                    <th><?php echo $isTr ? 'AMD Sonucu' : 'AMD Status'; ?></th>
-                    <th><?php echo $isTr ? 'AMD Nedeni' : 'AMD Cause'; ?></th>
-                    <th><?php echo $isTr ? 'Temsilci' : 'Agent'; ?></th>
-                    <th><?php echo $isTr ? 'Süre (sn)' : 'Duration (s)'; ?></th>
-                    <th><?php echo $isTr ? 'Son Deneme' : 'Last Attempt'; ?></th>
-                </tr>
-            </thead>
-            <tbody>
+    <?php echo uiTableOpen([
+        'ID',
+        $isTr ? 'Telefon' : 'Phone',
+        $isTr ? 'Kişi / Not' : 'Contact / Notes',
+        $isTr ? 'Durum' : 'Status',
+        $isTr ? 'Deneme' : 'Attempts',
+        $isTr ? 'Çağrı Sonucu' : 'Call Result',
+        $isTr ? 'AMD Sonucu' : 'AMD Status',
+        $isTr ? 'AMD Nedeni' : 'AMD Cause',
+        $isTr ? 'Temsilci' : 'Agent',
+        $isTr ? 'Süre (sn)' : 'Duration (s)',
+        $isTr ? 'Son Deneme' : 'Last Attempt',
+    ]); ?>
                 <?php if (empty($campaignNumbers)): ?>
                     <?php echo uiTableEmptyRow(11, $isTr ? 'Bu kampanyada henüz numara yok.' : 'No numbers in this campaign yet.', 'fa-list'); ?>
                 <?php else: ?>
@@ -563,14 +551,12 @@ $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
                         </tr>
                     <?php endforeach; ?>
                 <?php endif; ?>
-            </tbody>
-        </table>
-    </div>
-</div>
+    <?php echo uiTableClose(); ?>
+</section>
 <?php endif; ?>
 
 <script>
-const AUTO_DIAL_DEST_OPTIONS = <?php echo json_encode($destOptions, JSON_UNESCAPED_UNICODE); ?>;
+const AUTO_DIAL_DEST_OPTIONS = <?php echo json_encode($destOptions, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE); ?>;
 
 function updateAutoDialDestOptions() {
     const typeSel = document.getElementById('ad_dest_type');

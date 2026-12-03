@@ -11,9 +11,11 @@ $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES 
 $callback = WhatsAppWebhook::baseUrl() . '/api/plugins/whatsapp/webhook';
 ?>
 <div data-messaging-admin>
-    <div class="ui-tabs" role="tablist" data-admin-tabs aria-label="WhatsApp settings" hidden>
-        <button type="button" class="ui-tab active" id="wa-connection-tab" aria-controls="wa-connection"><i class="fas fa-plug"></i> <span>Connection</span></button>
-        <button type="button" class="ui-tab" id="wa-inboxes-tab" aria-controls="wa-inboxes"><i class="fas fa-inbox"></i> <span>Inboxes &amp; agents</span></button>
+    <div data-admin-tabs hidden>
+        <?= uiTabs([
+            'wa-connection' => ['label' => 'Connection', 'icon' => 'fa-plug', 'onclick' => 'void 0'],
+            'wa-inboxes' => ['label' => 'Inboxes & agents', 'icon' => 'fa-inbox', 'onclick' => 'void 0'],
+        ], 'wa-connection') ?>
     </div>
     <section id="wa-connection" class="u-pt-16" data-admin-panel data-tab-pane>
         <div data-connection-settings hidden></div>
@@ -59,4 +61,4 @@ $callback = WhatsAppWebhook::baseUrl() . '/api/plugins/whatsapp/webhook';
         <?php endforeach; ?>
     </section>
 </div>
-<script src="/api/plugins/whatsapp/admin.js?v=0.1.5" defer></script>
+<script src="/api/plugins/whatsapp/admin.js?v=<?= filemtime(dirname(__DIR__) . '/public/admin.js') ?>" defer></script>

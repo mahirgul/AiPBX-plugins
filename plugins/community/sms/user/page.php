@@ -22,14 +22,7 @@ $contacts = Sms::contacts($nid);
 
 echo uiPageHeader('fas fa-comment-sms', 'Messages');
 ?>
-<style>
-/* The plugin's own few rules; colours come from the portal's theme, so dark mode follows. */
-.sms-msgs { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; margin-bottom: 12px; }
-.sms-msg { max-width: 80%; padding: 8px 12px; border-radius: var(--radius-md); background: var(--bg-subtle); overflow-wrap: anywhere; }
-.sms-out { align-self: flex-end; background: var(--info-soft); }
-.sms-meta { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
-.sms-img { display: block; max-width: 100%; max-height: 220px; margin-top: 6px; border-radius: var(--radius-sm); }
-</style>
+<link rel="stylesheet" href="/api/plugins/sms/inbox.css?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.css') ?>">
 <?php if (count($numbers) > 1): ?>
 <div class="u-flex-gap u-mb-20">
     <?php foreach ($numbers as $n): ?>
@@ -38,7 +31,7 @@ echo uiPageHeader('fas fa-comment-sms', 'Messages');
 </div>
 <?php endif; ?>
 
-<div class="u-grid-2">
+<div class="u-grid-2" id="smsInbox" data-csrf="<?= $h($csrf_token) ?>" data-last="<?= Sms::lastId(array_keys($numbers)) ?>">
     <div class="card">
         <div class="card-header"><div class="card-title"><i class="fas fa-comments"></i> <?php echo $h($numberName($number)); ?></div></div>
         <div class="u-p-16">
@@ -119,54 +112,4 @@ echo uiPageHeader('fas fa-comment-sms', 'Messages');
         </div>
     </div>
 </div>
-<script>
-// New messages appear by themselves: every 5 s the page asks for the newest id, and when it changed
-// it fetches itself and swaps in the conversation list and the messages; a reply being written stays.
-(function () {
-    const form = document.getElementById('smsSendForm');
-    const sendButton = document.getElementById('smsSendButton');
-    if (form && sendButton) {
-        const idleLabel = sendButton.innerHTML;
-        let sending = false;
-        form.addEventListener('submit', function (event) {
-            if (sending) { event.preventDefault(); return; }
-            sending = true;
-            sendButton.disabled = true;
-            sendButton.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Sending…';
-            form.setAttribute('aria-busy', 'true');
-        });
-        // A failed POST renders a fresh form. Back/forward cache restores this one.
-        window.addEventListener('pageshow', function () {
-            sending = false;
-            sendButton.disabled = false;
-            sendButton.innerHTML = idleLabel;
-            form.removeAttribute('aria-busy');
-        });
-    }
-    const box = document.getElementById('smsMsgs');
-    if (box) { box.scrollTop = box.scrollHeight; }
-    let last = <?php echo Sms::lastId(array_keys($numbers)); ?>;
-    const swap = (doc, id) => {
-        const now = document.getElementById(id), fresh = doc.getElementById(id);
-        if (now && fresh) { now.innerHTML = fresh.innerHTML; }
-    };
-    setInterval(function () {
-        if (document.hidden) { return; }
-        const body = new URLSearchParams({ csrf_token: <?php echo json_encode($csrf_token); ?>, sms_action: 'poll' });
-        fetch(location.href, { method: 'POST', body: body, credentials: 'same-origin' })
-            .then((r) => r.json())
-            .then((d) => {
-                if (!(d.last > last)) { return; }
-                last = d.last;
-                return fetch(location.href, { credentials: 'same-origin' }).then((r) => r.text()).then((html) => {
-                    const doc = new DOMParser().parseFromString(html, 'text/html');
-                    const atEnd = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-                    swap(doc, 'smsThreads');
-                    swap(doc, 'smsMsgs');
-                    if (box && atEnd) { box.scrollTop = box.scrollHeight; }
-                });
-            })
-            .catch(() => {});
-    }, 5000);
-})();
-</script>
+<script src="/api/plugins/sms/inbox.js?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.js') ?>" defer></script>

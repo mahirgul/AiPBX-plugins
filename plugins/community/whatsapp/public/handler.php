@@ -4,10 +4,10 @@ require_once dirname(__DIR__) . '/lib/Webhook.php';
 
 return static function (string $path, array $settings): void {
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
-    if ($path === 'inbox.js' && $method === 'GET') {
+    if (in_array($path, ['inbox.js', 'admin.js'], true) && $method === 'GET') {
         header('Content-Type: application/javascript; charset=utf-8');
         header('X-Content-Type-Options: nosniff');
-        readfile(__DIR__ . '/inbox.js');
+        readfile(__DIR__ . '/' . $path);
         return;
     }
     header('Content-Type: text/plain; charset=utf-8');

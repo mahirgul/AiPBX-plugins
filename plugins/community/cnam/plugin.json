@@ -5,14 +5,13 @@
         "en": "Caller Name (CNAM)",
         "tr": "Arayan Adı (CNAM)"
     },
-    "version": "1.2.0",
+    "version": "1.2.1",
     "requires_aipbx": "1.72.12",
-    "author": "AiPBX community",
+    "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/cnam",
     "type": "community",
     "category": "integration",
-    "icon": "fas fa-id-card",
-    "icon_style": "color: #0284c7;",
+    "icon": "fas fa-id-card u-info",
     "description": "Caller ID name lookup for inbound calls: checks active extensions & SMS contacts, then queries BulkVS, Telnyx, Twilio, Vonage, OpenCNAM, SignalWire, NumVerify, AbstractAPI, Openapi.com or custom URL with local caching to reduce costs.",
     "description_i18n": {
         "en": "Caller ID name lookup for inbound calls: checks active extensions & SMS contacts, then queries BulkVS, Telnyx, Twilio, Vonage, OpenCNAM, SignalWire, NumVerify, AbstractAPI, Openapi.com or custom URL with local caching to reduce costs.",

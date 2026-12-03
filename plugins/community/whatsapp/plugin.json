@@ -5,14 +5,13 @@
         "en": "WhatsApp Business",
         "tr": "WhatsApp Business"
     },
-    "version": "0.1.0",
+    "version": "0.1.1",
     "requires_aipbx": "1.71.0",
-    "author": "AiPBX community",
+    "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/whatsapp",
     "type": "community",
     "category": "integration",
-    "icon": "fab fa-whatsapp",
-    "icon_style": "color: #25d366;",
+    "icon": "fas fa-comments u-success",
     "description": "A shared inbox for Meta WhatsApp Cloud API with agent queues, transfers, attachments and approved templates.",
     "description_i18n": {
         "en": "A shared inbox for Meta WhatsApp Cloud API with agent queues, transfers, attachments and approved templates.",
@@ -43,7 +42,7 @@
                 "en": "WhatsApp",
                 "tr": "WhatsApp"
             },
-            "icon": "fab fa-whatsapp"
+            "icon": "fas fa-comments u-success"
         }
     },
     "settings_schema": [

@@ -35,17 +35,18 @@ Enable them on **Integrations → Plugins** in the portal.
 
 | Plugin | Slug | Category | Author | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| **Auto Dialer & AMD Campaigns** | [`auto-dialer`](plugins/community/auto-dialer/) | `integration` | AiPBX | Outbound campaigns, AMD and queue pacing. AiPBX 1.72.12+. |
-| **Caller Name (CNAM)** | [`cnam`](plugins/community/cnam/) | `integration` | Community | Inbound caller-name lookup with local contacts, provider lookup and caching. AiPBX 1.72.12+. |
-| **ClientFence SIP Orders** | [`clientfence-orders`](plugins/community/clientfence-orders/) | `integration` | AiPBX | Settings for the ClientFence SIP order adapter. AiPBX 1.82.12+. |
-| **HubSpot Call Log** | [`hubspot`](plugins/community/hubspot/) | `integration` | AiPBX | Pilot for logging completed external calls on matching HubSpot contacts. AiPBX 1.82.12+. |
-| **Zendesk Missed Calls** | [`zendesk`](plugins/community/zendesk/) | `integration` | AiPBX | Pilot for opening callback tickets on missed inbound calls from matching Zendesk users. AiPBX 1.82.12+. |
-| **LDAP / Active Directory contacts** | [`ldap-sync`](plugins/community/ldap-sync/) | `integration` | AiPBX | People of your company directory in the PBX phonebook, for desk phones. AiPBX 1.77.1+. |
-| **SIP Provider Templates** | [`provider-templates`](plugins/community/provider-templates/) | `integration` | Community | Create a SIP trunk from a provider template. Adding a provider takes one small file, no code. |
-| **Unify SIP Provisioning** | [`unify-provisioning`](plugins/community/unify-provisioning/) | `integration` | AiPBX | WPI provisioning pilot for OpenStage and OpenScape Desk Phone IP SIP phones on a trusted LAN. AiPBX 1.82.12+. |
-| **VoIP Billing** | [`voip-billing`](plugins/community/voip-billing/) | `integration` | AiPBX | Draft invoices from answered outbound calls through a billing provider (ClientFence first): customer mapping, prefix tariffs, CDR preview and sending. AiPBX 1.71+. |
-| **SMS / MMS** | [`sms`](plugins/community/sms/) | `integration` | Community | Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms or BulkVS; the users a number is given to answer them. AiPBX 1.71+. |
-| **WhatsApp Business** | [`whatsapp`](plugins/community/whatsapp/) | `integration` | Community | Shared Meta WhatsApp Cloud API inbox with agent queues, claim/transfer/resolve, attachments and approved templates. AiPBX 1.71+. |
+| **Auto Dialer & AMD Campaigns** | [`auto-dialer`](plugins/community/auto-dialer/) | `integration` | AiPBX Official Team | Outbound campaigns, AMD and queue pacing. AiPBX 1.72.12+. |
+| **Caller Name (CNAM)** | [`cnam`](plugins/community/cnam/) | `integration` | AiPBX Official Team | Inbound caller-name lookup with local contacts, provider lookup and caching. AiPBX 1.72.12+. |
+| **ClientFence SIP Orders** | [`clientfence-orders`](plugins/community/clientfence-orders/) | `integration` | AiPBX Official Team | Settings for the ClientFence SIP order adapter. AiPBX 1.82.12+. |
+| **HubSpot Call Log** | [`hubspot`](plugins/community/hubspot/) | `integration` | AiPBX Official Team | Pilot for logging completed external calls on matching HubSpot contacts. AiPBX 1.82.12+. |
+| **Zendesk Missed Calls** | [`zendesk`](plugins/community/zendesk/) | `integration` | AiPBX Official Team | Pilot for opening callback tickets on missed inbound calls from matching Zendesk users. AiPBX 1.82.12+. |
+| **LDAP / Active Directory contacts** | [`ldap-sync`](plugins/community/ldap-sync/) | `integration` | AiPBX Official Team | People of your company directory in the PBX phonebook, for desk phones. AiPBX 1.77.1+. |
+| **SIP Provider Templates** | [`provider-templates`](plugins/community/provider-templates/) | `integration` | AiPBX Official Team | Create a SIP trunk from a provider template. Adding a provider takes one small file, no code. |
+| **Unify SIP Provisioning** | [`unify-provisioning`](plugins/community/unify-provisioning/) | `integration` | AiPBX Official Team | WPI provisioning pilot for OpenStage and OpenScape Desk Phone IP SIP phones on a trusted LAN. AiPBX 1.82.12+. |
+| **VoIP Billing** | [`voip-billing`](plugins/community/voip-billing/) | `integration` | AiPBX Official Team | Draft invoices from answered outbound calls through a billing provider (ClientFence first): customer mapping, prefix tariffs, CDR preview and sending. AiPBX 1.71+. |
+| **SMS / MMS** | [`sms`](plugins/community/sms/) | `integration` | AiPBX Official Team | Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS or Openapi.com; the users a number is given to answer them. AiPBX 1.71+. |
+| **Telegram Inbox** | [`telegram`](plugins/community/telegram/) | `integration` | AiPBX Official Team | Shared inbox for private Telegram support-bot conversations with agent queues, claim/transfer/resolve and attachments. AiPBX 1.71+. |
+| **WhatsApp Business** | [`whatsapp`](plugins/community/whatsapp/) | `integration` | AiPBX Official Team | Shared Meta WhatsApp Cloud API inbox with agent queues, claim/transfer/resolve, attachments and approved templates. AiPBX 1.71+. |
 
 **Installing:** on AiPBX 1.72+, tick **Show community plugins from the catalog** on **Integrations → Plugins**
 and install or update them there; the CI of this repository publishes them on the release
@@ -105,6 +106,8 @@ and does not touch calls. Copy it, change the slug and delete what you do not ne
 ---
 
 ## 🤝 Contributing a community plugin
+
+Ask questions or share plugin ideas on [r/AiPBX](https://www.reddit.com/r/AiPBX/).
 
 - Add it as `plugins/community/<slug>/` (the folder name is the slug: lowercase letters, digits and `-`).
 - **One plugin per pull request**, and one topic per pull request: a new plugin, or one fix/feature of an

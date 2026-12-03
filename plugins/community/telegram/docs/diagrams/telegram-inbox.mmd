@@ -1,0 +1,27 @@
+flowchart TB
+%% @plate Telegram Inbox message flow
+%% @subtitle From a private bot message to a shared AiPBX queue and back to the customer.
+%% @scope INCOMING MESSAGE AND AGENT REPLY
+%% @note Private chat | The customer starts the bot or sends it a private message. The plugin registers one bot on this AiPBX installation.
+%% @note Webhook retries | AiPBX ignores repeated deliveries. A fresh customer message reopens a resolved conversation.
+%% @note Agent access | Administrators select which agents can see the queue. The current conversation owner can reply, hand off or resolve the chat.
+%% @note Send status | The inbox shows when Telegram accepts a reply. Telegram Bot API does not provide customer read receipts for these replies.
+%% @classes
+  customer["`**Customer**
+  Sends a private bot message`"]:::client
+  bot["`**Telegram Bot API**
+  Delivers the webhook`"]:::edge
+  verify["`**AiPBX webhook**
+  Verify the secret header`"]:::core
+  queue["`**Bot inbox**
+  Store message once
+  Queue or reopen the chat`"]:::db
+  agent["`**Assigned agent**
+  Claims the chat
+  Composes a reply`"]:::svc
+  reply["`**Send via Bot API**
+  Text or attachment`"]:::edge
+  received["`**Customer**
+  Receives the bot reply`"]:::client
+
+  customer --> bot --> verify --> queue --> agent --> reply --> received

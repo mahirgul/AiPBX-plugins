@@ -1,12 +1,12 @@
 {
     "slug": "zendesk",
     "name": "Zendesk Missed Calls",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "requires_aipbx": "1.82.12",
     "type": "community",
     "category": "integration",
-    "author": "AiPBX",
-    "icon": "fas fa-phone",
+    "author": "AiPBX Official Team",
+    "icon": "fas fa-ticket u-info",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/zendesk",
     "description": "Opens internal callback tickets for missed inbound calls from matching Zendesk users.",
     "description_i18n": {

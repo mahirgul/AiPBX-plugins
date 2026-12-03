@@ -4,10 +4,10 @@ $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES 
 ?>
 <section id="tg-inbox" class="u-grid-2" data-agent="<?= (int) $user['id'] ?>" data-csrf="<?= $h($csrf_token) ?>">
     <aside class="card u-p-16">
-        <div class="ui-tabs u-mb-10" role="tablist">
-            <button type="button" class="ui-tab active" data-tg-filter="queued" role="tab" aria-selected="true" id="tg-queue">Queue</button>
-            <button type="button" class="ui-tab" data-tg-filter="mine" role="tab" aria-selected="false">Mine</button>
-            <button type="button" class="ui-tab" data-tg-filter="all" role="tab" aria-selected="false">All</button>
+        <div class="ui-tabs" role="tablist">
+            <button type="button" class="ui-tab active" data-tg-filter="queued" role="tab" aria-selected="true" id="tg-queue"><i class="fas fa-inbox"></i> <span>Queue</span></button>
+            <button type="button" class="ui-tab" data-tg-filter="mine" role="tab" aria-selected="false"><i class="fas fa-user"></i> <span>Mine</span></button>
+            <button type="button" class="ui-tab" data-tg-filter="all" role="tab" aria-selected="false"><i class="fas fa-layer-group"></i> <span>All</span></button>
         </div>
         <label class="form-group u-mt-10">Find conversations
             <input id="tg-search" type="search" class="form-control" autocomplete="off">

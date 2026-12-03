@@ -9,12 +9,12 @@ $inbox = new TelegramInbox(getDB());
 $bot = $inbox->activeBot((string) ($settings['bot_token'] ?? ''), (string) ($settings['webhook_secret'] ?? ''));
 $base = TelegramClient::origin();
 ?>
-<div data-messaging-admin>
-    <div class="ui-tabs u-mb-20" role="tablist" data-admin-tabs aria-label="Telegram settings" hidden>
-        <button type="button" class="ui-tab active" id="tg-connection-tab" aria-controls="tg-connection">Connection</button>
-        <button type="button" class="ui-tab" id="tg-agents-tab" aria-controls="tg-agents">Agents</button>
+<div data-messaging-admin class="card">
+    <div class="ui-tabs" role="tablist" data-admin-tabs aria-label="Telegram settings" hidden>
+        <button type="button" class="ui-tab active" id="tg-connection-tab" aria-controls="tg-connection"><i class="fas fa-plug"></i> <span>Connection</span></button>
+        <button type="button" class="ui-tab" id="tg-agents-tab" aria-controls="tg-agents"><i class="fas fa-users"></i> <span>Agents</span></button>
     </div>
-    <section id="tg-connection" data-admin-panel>
+    <section id="tg-connection" class="u-p-16" data-admin-panel data-tab-pane>
         <div class="card u-mb-20" data-connection-settings hidden></div>
         <div class="card u-mb-20">
             <div class="card-header"><div class="card-title">Telegram connection</div></div>
@@ -39,7 +39,7 @@ $base = TelegramClient::origin();
         </div>
     </section>
 
-    <section id="tg-agents" data-admin-panel>
+    <section id="tg-agents" class="u-p-16" data-admin-panel data-tab-pane>
         <div class="card">
             <div class="card-header"><div class="card-title">Telegram agents</div></div>
             <form method="post" class="u-p-16">
@@ -54,4 +54,4 @@ $base = TelegramClient::origin();
         </div>
     </section>
 </div>
-<script src="/api/plugins/telegram/admin.js?v=0.1.1" defer></script>
+<script src="/api/plugins/telegram/admin.js?v=0.1.2" defer></script>

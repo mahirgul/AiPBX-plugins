@@ -34,8 +34,7 @@
             const selected = index === position;
             tab.setAttribute('aria-selected', String(selected));
             tab.tabIndex = selected ? 0 : -1;
-            tab.classList.toggle('btn-primary', selected);
-            tab.classList.toggle('btn-secondary', !selected);
+            tab.classList.toggle('active', selected);
             panels[position].hidden = !selected;
         }
     }

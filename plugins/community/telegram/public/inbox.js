@@ -212,9 +212,8 @@
             filter = control.dataset.tgFilter;
             for (const tab of root.querySelectorAll('[data-tg-filter]')) {
                 const active = tab === control;
-                tab.setAttribute('aria-pressed', String(active));
-                tab.classList.toggle('btn-primary', active);
-                tab.classList.toggle('btn-secondary', !active);
+                tab.setAttribute('aria-selected', String(active));
+                tab.classList.toggle('active', active);
             }
             renderList();
         });

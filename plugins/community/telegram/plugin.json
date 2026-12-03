@@ -1,7 +1,7 @@
 {
   "slug": "telegram",
   "name": "Telegram Inbox",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "requires_aipbx": "1.71.0",
   "author": "AiPBX Official Team",
   "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/telegram",

@@ -1,0 +1,132 @@
+{
+    "slug": "whatsapp",
+    "name": "WhatsApp Business",
+    "name_i18n": {
+        "en": "WhatsApp Business",
+        "tr": "WhatsApp Business"
+    },
+    "version": "0.1.0",
+    "requires_aipbx": "1.71.0",
+    "author": "AiPBX community",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/whatsapp",
+    "type": "community",
+    "category": "integration",
+    "icon": "fab fa-whatsapp",
+    "icon_style": "color: #25d366;",
+    "description": "A shared inbox for Meta WhatsApp Cloud API with agent queues, transfers, attachments and approved templates.",
+    "description_i18n": {
+        "en": "A shared inbox for Meta WhatsApp Cloud API with agent queues, transfers, attachments and approved templates.",
+        "tr": "Meta WhatsApp Cloud API için paylaşımlı gelen kutusu: ajan kuyrukları, devirler, ekler ve onaylı şablonlar."
+    },
+    "tables": [
+        "plg_wa_numbers",
+        "plg_wa_access",
+        "plg_wa_conversations",
+        "plg_wa_messages",
+        "plg_wa_events",
+        "plg_wa_clock",
+        "plg_wa_receipts",
+        "plg_wa_templates",
+        "plg_wa_media",
+        "plg_wa_notices"
+    ],
+    "scopes": [],
+    "hooks": {
+        "public_endpoints": true,
+        "worker": true,
+        "admin_page": {
+            "group": "integrations"
+        },
+        "user_page": {
+            "label": "WhatsApp",
+            "label_i18n": {
+                "en": "WhatsApp",
+                "tr": "WhatsApp"
+            },
+            "icon": "fab fa-whatsapp"
+        }
+    },
+    "settings_schema": [
+        {
+            "key": "app_secret",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Meta app secret",
+            "label_i18n": {
+                "en": "Meta app secret",
+                "tr": "Meta uygulama sırrı"
+            }
+        },
+        {
+            "key": "verify_token",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Webhook verify token",
+            "label_i18n": {
+                "en": "Webhook verify token",
+                "tr": "Webhook doğrulama belirteci"
+            }
+        },
+        {
+            "key": "access_token",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "System user access token",
+            "label_i18n": {
+                "en": "System user access token",
+                "tr": "Sistem kullanıcısı erişim belirteci"
+            }
+        },
+        {
+            "key": "graph_version",
+            "type": "select",
+            "default": "v26.0",
+            "label": "Graph API version",
+            "label_i18n": {
+                "en": "Graph API version",
+                "tr": "Graph API sürümü"
+            },
+            "options": {
+                "v26.0": "v26.0",
+                "v25.0": "v25.0",
+                "v24.0": "v24.0",
+                "v23.0": "v23.0",
+                "v22.0": "v22.0",
+                "v21.0": "v21.0"
+            }
+        },
+        {
+            "key": "auto_unassign_hours",
+            "type": "number",
+            "default": "0",
+            "label": "Release inactive conversations after this many hours (0 disables)",
+            "label_i18n": {
+                "en": "Release inactive conversations after this many hours (0 disables)",
+                "tr": "Etkin olmayan konuşmaları bu kadar saat sonra kuyruğa bırak (0 kapatır)"
+            }
+        },
+        {
+            "key": "email_notify",
+            "type": "boolean",
+            "default": "0",
+            "label": "Email agents about new queue items and transfers",
+            "label_i18n": {
+                "en": "Email agents about new queue items and transfers",
+                "tr": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder"
+            }
+        },
+        {
+            "key": "phonebook_match",
+            "type": "boolean",
+            "default": "0",
+            "label": "Match participants against the shared AiPBX phonebook",
+            "label_i18n": {
+                "en": "Match participants against the shared AiPBX phonebook",
+                "tr": "Katılımcıları paylaşılan AiPBX telefon rehberiyle eşleştir"
+            }
+        }
+    ]
+}

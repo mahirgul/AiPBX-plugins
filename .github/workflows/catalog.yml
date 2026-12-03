@@ -28,6 +28,9 @@ jobs:
           --health-cmd="mysqladmin ping -h localhost -ptest-only"
           --health-interval=10s --health-timeout=5s --health-retries=10
     env:
+      WA_TEST_DSN: mysql:host=127.0.0.1;dbname=whatsapp_test;charset=utf8mb4
+      WA_TEST_USER: root
+      WA_TEST_PASSWORD: test-only
       SMS_TEST_DSN: mysql:host=127.0.0.1;dbname=plugins_test
       SMS_TEST_USER: root
       SMS_TEST_PASSWORD: test-only
@@ -48,11 +51,14 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-          extensions: curl, dom, mbstring, pdo_mysql, xmlwriter, zip
+          extensions: curl, dom, mbstring, pcntl, pdo_mysql, xmlwriter, zip
           coverage: none
       - name: Validate before publishing
         run: |
           find plugins/community -name '*.php' -print0 | xargs -0 -n1 php -l
+          python3 .aipbx-core/scripts/check_plugins.py --path plugins/community/whatsapp
+          php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("WA_TEST_USER"), getenv("WA_TEST_PASSWORD")); $db->exec("CREATE DATABASE whatsapp_test CHARACTER SET utf8mb4");'
+          php plugins/community/whatsapp/tests/database.php
           php plugins/community/provider-templates/tests/validate.php
           php plugins/community/cnam/tests/cnam_test.php
           php plugins/community/cnam/tests/security_test.php

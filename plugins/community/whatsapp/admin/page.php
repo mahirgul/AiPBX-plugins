@@ -11,9 +11,9 @@ $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES 
 $callback = WhatsAppWebhook::baseUrl() . '/api/plugins/whatsapp/webhook';
 ?>
 <div data-messaging-admin>
-    <div class="u-flex-gap u-wrap u-mb-20" data-admin-tabs aria-label="WhatsApp settings" hidden>
-        <button type="button" class="btn btn-secondary" id="wa-connection-tab" aria-controls="wa-connection">Connection</button>
-        <button type="button" class="btn btn-secondary" id="wa-inboxes-tab" aria-controls="wa-inboxes">Inboxes &amp; agents</button>
+    <div class="ui-tabs u-mb-20" role="tablist" data-admin-tabs aria-label="WhatsApp settings" hidden>
+        <button type="button" class="ui-tab active" id="wa-connection-tab" aria-controls="wa-connection">Connection</button>
+        <button type="button" class="ui-tab" id="wa-inboxes-tab" aria-controls="wa-inboxes">Inboxes &amp; agents</button>
     </div>
     <section id="wa-connection" data-admin-panel>
         <div class="card u-mb-20" data-connection-settings hidden></div>
@@ -61,4 +61,4 @@ $callback = WhatsAppWebhook::baseUrl() . '/api/plugins/whatsapp/webhook';
         <?php endforeach; ?>
     </section>
 </div>
-<script src="/api/plugins/whatsapp/admin.js?v=0.1.1" defer></script>
+<script src="/api/plugins/whatsapp/admin.js?v=0.1.2" defer></script>

@@ -8,12 +8,12 @@ $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES 
         <label class="form-group">Inbox
             <select id="wa-number" class="form-control"><option value="">All available inboxes</option></select>
         </label>
-        <div class="u-flex-gap u-wrap">
-            <button type="button" class="btn btn-primary btn-sm" data-queue="queue" aria-pressed="true" id="wa-queue">Queue</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-queue="mine" aria-pressed="false">Mine</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-queue="all" aria-pressed="false">All</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="wa-new">New template conversation</button>
+        <div class="ui-tabs u-mb-10" role="tablist">
+            <button type="button" class="ui-tab active" data-queue="queue" role="tab" aria-selected="true" id="wa-queue">Queue</button>
+            <button type="button" class="ui-tab" data-queue="mine" role="tab" aria-selected="false">Mine</button>
+            <button type="button" class="ui-tab" data-queue="all" role="tab" aria-selected="false">All</button>
         </div>
+        <button type="button" class="btn btn-secondary btn-sm u-mb-10" id="wa-new">New template conversation</button>
         <label class="form-group u-mt-10">Find conversations
             <input id="wa-search" type="search" class="form-control" autocomplete="off">
         </label>

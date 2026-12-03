@@ -311,9 +311,8 @@
         queueMode = node.dataset.queue;
         root.querySelectorAll('[data-queue]').forEach(tab => {
             const active = tab === node;
-            tab.setAttribute('aria-pressed', String(active));
-            tab.classList.toggle('btn-primary', active);
-            tab.classList.toggle('btn-secondary', !active);
+            tab.setAttribute('aria-selected', String(active));
+            tab.classList.toggle('active', active);
         });
         list();
     }));

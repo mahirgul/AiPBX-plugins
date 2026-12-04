@@ -33,7 +33,7 @@ final class CnamAbstractapi extends CnamProvider
         return $this->setting('abstractapi_api_key') !== '';
     }
 
-    public function lookup(string $number): ?string
+    protected function lookupName(string $number): ?string
     {
         $key = $this->setting('abstractapi_api_key');
         if ($key === '') {
@@ -50,33 +50,32 @@ final class CnamAbstractapi extends CnamProvider
             'phone'   => $digits,
         ]);
 
-        try {
-            [$code, $body] = $this->request('GET', $url, ['Accept: application/json'], null, 1);
-            if ($code !== 200 || $body === '') {
-                return null;
-            }
-
-            $data = json_decode($body, true);
-            if (!is_array($data) || empty($data['valid'])) {
-                return null;
-            }
-
-            $carrier = trim((string) ($data['carrier'] ?? ''));
-            $location = trim((string) ($data['registered_location'] ?? ''));
-
-            if ($carrier !== '' && $location !== '') {
-                return self::sanitizeName("{$carrier} ({$location})");
-            }
-            if ($carrier !== '') {
-                return self::sanitizeName($carrier);
-            }
-            if ($location !== '') {
-                return self::sanitizeName($location);
-            }
-
-            return null;
-        } catch (\Throwable $e) {
+        $body = $this->request('GET', $url, ['Accept: application/json']);
+        if ($body === null) {
             return null;
         }
+
+        $data = self::jsonResponse($body);
+        if (!array_key_exists('valid', $data)) {
+            throw new RuntimeException('Missing number validation result');
+        }
+        if (!$data['valid']) {
+            return null;
+        }
+
+        $carrier = trim((string) ($data['carrier'] ?? ''));
+        $location = trim((string) ($data['registered_location'] ?? ''));
+
+        if ($carrier !== '' && $location !== '') {
+            return self::sanitizeName("{$carrier} ({$location})");
+        }
+        if ($carrier !== '') {
+            return self::sanitizeName($carrier);
+        }
+        if ($location !== '') {
+            return self::sanitizeName($location);
+        }
+
+        return null;
     }
 }

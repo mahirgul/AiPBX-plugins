@@ -173,3 +173,17 @@ are checked separately in the AiPBX repository and an isolated LXD installation.
 Callback requests require both exact loopback origin and a per-installation HTTP Basic credentials (`autodialer` and a random token). The encrypted private token is generated on configuration sync, reused across normal syncs, and cleared from Asterisk `CURLOPT(userpwd)` after each request. Apply configuration before starting campaigns after this update.
 
 Asterisk requests use HTTP Basic credentials on loopback and clear the scalar `userpwd` option afterward. Secret custom HTTP headers are not generated because Asterisk accumulates `httpheader` values. Existing custom-token headers remain accepted for compatibility.
+
+### Unconfirmed call attempts
+
+The worker records the attempt before sending AMI Originate. A missing reply holds a
+concurrency slot while Asterisk may still be calling. The worker checks the exact
+attempt’s Local channel before releasing that slot. If the channel is gone and
+no dialplan result arrived, the attempt moves to **Review** because it may already
+have reached the caller. A late dialplan result can resolve an open review.
+
+The campaign list shows pending work, active attempts, AMI failures and reviews.
+Use **Close without redial** after investigating a review. Standard resets skip
+active, review and reviewed attempts. An AMI connection failure before sending,
+a definite AMI rejection, or a matching dialplan failure still follows the
+campaign retry settings.

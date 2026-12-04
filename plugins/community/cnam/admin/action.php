@@ -45,6 +45,16 @@ return static function (string $slug, array $settings): array {
                         ),
                     ];
                 }
+                $error = match ($res['status']) {
+                    'provider_error' => t('cnam.lookup_provider_error', 'The CNAM provider timed out or returned an error.'),
+                    'provider_cooldown' => t('cnam.lookup_provider_cooldown', 'Provider lookup is paused briefly after repeated failures.'),
+                    'not_configured' => t('cnam.lookup_not_configured', 'Configure a CNAM provider before testing an external lookup.'),
+                    'invalid_number' => t('cnam.lookup_invalid_number', 'Enter a valid phone number.'),
+                    default => null,
+                };
+                if ($error !== null) {
+                    return ['error' => $error];
+                }
                 return [
                     'message' => sprintf(
                         t('cnam.lookup_empty', 'No caller name found for "%s" (source: %s, latency: %d ms).'),

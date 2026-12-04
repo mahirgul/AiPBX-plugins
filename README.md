@@ -133,3 +133,10 @@ MIT License. See [LICENSE](LICENSE) for details.
 
 Deploy and test your AiPBX plugins on high-performance [UpCloud](https://signup.upcloud.com/?promo=affiliate-aipbx250&amp;utm_source=aipbx&amp;utm_medium=affiliate&amp;utm_campaign=affiliate-aipbx250) cloud instances with MaxIOPS storage. Get **$250 in free cloud credits** with promo code `affiliate-aipbx250`.
 
+
+Delivery state names shared by CRM and inbox integrations:
+queued work awaits dispatch, sent means the upstream service accepted the request,
+failed indicates a definite rejection, unconfirmed means a write may already have
+been accepted, and review requires an operator to verify the remote record.
+An unconfirmed write must retain its original request identity. Retrying or
+reconciling that identity must not blindly create a second remote record.

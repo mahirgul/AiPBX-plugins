@@ -12,7 +12,7 @@ return static function (string $name, array $envelope, array $settings): void {
     }
     try {
         $subdomain = ZendeskCalls::subdomain((string) ($settings['subdomain'] ?? ''));
-        $call = ZendeskCalls::prepare($envelope['data'] ?? [], (string) ($envelope['instance_id'] ?? ''), $subdomain);
+        $call = ZendeskCalls::prepare($envelope['data'] ?? [], (string) ($envelope['instance_id'] ?? ''), $subdomain, ZendeskCalls::routing((string) ($settings['routing'] ?? '')), (int) ($settings['merge_minutes'] ?? 0));
         if ($call === null) {
             return;
         }
@@ -20,7 +20,7 @@ return static function (string $name, array $envelope, array $settings): void {
             ZendeskCalls::request($subdomain, $token, $path, $body, $key);
         $result = ZendeskCalls::deliver(getDB(), $request, $call);
     } catch (InvalidArgumentException | RuntimeException $error) {
-        if ($error instanceof PDOException) {
+        if ($error instanceof PDOException || $error instanceof ZendeskRateLimited) {
             throw $error;
         }
         $result = ['status' => 'error', 'message' => $error->getMessage()];

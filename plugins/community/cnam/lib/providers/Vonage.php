@@ -31,7 +31,7 @@ final class CnamVonage extends CnamProvider
         return $this->setting('vonage_api_key') !== '' && $this->setting('vonage_api_secret') !== '';
     }
 
-    public function lookup(string $number): ?string
+    protected function lookupName(string $number): ?string
     {
         $apiKey = $this->setting('vonage_api_key');
         $apiSecret = $this->setting('vonage_api_secret');
@@ -54,25 +54,21 @@ final class CnamVonage extends CnamProvider
             'Accept: application/json',
         ];
 
-        try {
-            [$code, $body] = $this->request('GET', $url, $headers, null, 1);
-            if ($code !== 200 || $body === '') {
-                return null;
-            }
-
-            $data = json_decode($body, true);
-            if (!is_array($data) || ((int) ($data['status'] ?? -1)) !== 0) {
-                return null;
-            }
-
-            $name = $data['caller_name'] ?? $data['caller_identity']['caller_name'] ?? null;
-            if (is_string($name) && $name !== '') {
-                return self::sanitizeName($name);
-            }
-
-            return null;
-        } catch (\Throwable $e) {
+        $body = $this->request('GET', $url, $headers);
+        if ($body === null) {
             return null;
         }
+
+        $data = self::jsonResponse($body);
+        if ((string) ($data['status'] ?? '') !== '0') {
+            throw new RuntimeException('CNAM provider reported an error');
+        }
+
+        $name = $data['caller_name'] ?? $data['caller_identity']['caller_name'] ?? null;
+        if (is_string($name) && $name !== '') {
+            return self::sanitizeName($name);
+        }
+
+        return null;
     }
 }

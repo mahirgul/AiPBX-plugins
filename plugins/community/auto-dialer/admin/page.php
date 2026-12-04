@@ -116,7 +116,7 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adConnections, $adU
     </div>
     <?php return (string)ob_get_clean();
 };
-$campaignNumbers = $selectedCampaign ? AutoDialerService::listNumbers($selectedCampId, 300) : [];
+$campaignNumbers = $selectedCampaign ? AutoDialerService::listNumbers($selectedCampId, reviewFirst: true) : [];
 
 // Load destination options from PBX tables
 $destOptions = [
@@ -370,6 +370,16 @@ if (!$adManagerView) {
                             <td>
                                 <span class="badge badge-secondary" title="Total"><?php echo (int)$c['total_numbers']; ?></span>
                                 <span class="badge badge-warning" title="Pending"><?php echo (int)$c['pending_count']; ?> <?php echo $isTr ? 'bekleyen' : 'pending'; ?></span>
+                                <span class="badge badge-info"><?php echo (int)$c['dialing_count']; ?> <?php echo $isTr ? 'aktif deneme' : 'active attempts'; ?></span>
+                                <?php if ((int) $c['ami_unconfirmed_count'] > 0): ?>
+                                    <span class="badge badge-warning"><?php echo (int) $c['ami_unconfirmed_count']; ?> <?php echo $isTr ? 'AMI yanıtı doğrulanmadı' : 'AMI reply unconfirmed'; ?></span>
+                                <?php endif; ?>
+                                <?php if ((int) $c['ami_unavailable_count'] > 0): ?>
+                                    <span class="badge badge-danger"><?php echo (int) $c['ami_unavailable_count']; ?> <?php echo $isTr ? 'AMI erişim hatası' : 'AMI unavailable'; ?></span>
+                                <?php endif; ?>
+                                <?php if ((int) $c['review_count'] > 0): ?>
+                                    <a class="badge badge-warning" href="<?php echo $adBase; ?>?campaign_id=<?php echo $cid; ?>#ad-results"><?php echo (int) $c['review_count']; ?> <?php echo $isTr ? 'inceleme bekliyor' : 'awaiting review'; ?></a>
+                                <?php endif; ?>
                                 <span class="badge badge-success" title="Human"><?php echo (int)$c['human_count']; ?> HUMAN</span>
                                 <span class="badge badge-info" title="Machine"><?php echo (int)$c['machine_count']; ?> MACHINE</span>
                                 <span class="badge badge-danger" title="Failed"><?php echo (int)$c['failed_count']; ?> <?php echo $isTr ? 'hata' : 'failed'; ?></span>
@@ -536,7 +546,19 @@ if (!$adManagerView) {
                             </td>
                             <td><span class="badge <?php echo $nBadge; ?>"><?php echo $h(strtoupper($nSt)); ?></span></td>
                             <td><?php echo (int)$n['attempts']; ?></td>
-                            <td><code><?php echo $h($n['call_result'] ?: '—'); ?></code></td>
+                            <td>
+                                <code><?php echo $h($n['call_result'] ?: '—'); ?></code>
+                                <?php if ($nSt === 'review'): ?>
+                                    <form method="POST" class="u-mt-8">
+                                        <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                                        <input type="hidden" name="autodial_action" value="close_attempt_review">
+                                        <input type="hidden" name="campaign_id" value="<?php echo $selectedCampId; ?>">
+                                        <input type="hidden" name="number_id" value="<?php echo (int) $n['id']; ?>">
+                                        <input type="hidden" name="attempt" value="<?php echo (int) $n['attempts']; ?>">
+                                        <button type="submit" class="btn btn-secondary btn-sm"><?php echo $isTr ? 'Yeniden aramadan kapat' : 'Close without redial'; ?></button>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
                             <td>
                                 <?php if ($amdSt !== ''): ?>
                                     <span class="badge <?php echo $amdBadge; ?>"><?php echo $h($amdSt); ?></span>

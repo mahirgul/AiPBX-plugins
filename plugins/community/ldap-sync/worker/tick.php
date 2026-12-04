@@ -17,14 +17,27 @@ return static function (string $slug, array $settings): void {
     try {
         $every = max(5, (int) ($settings['interval_minutes'] ?? 60)) * 60;
         $state = PluginManager::kvGet($slug, 'state', 'last_run')['value'] ?? [];
-        $now = !empty(PluginManager::kvGet($slug, 'state', 'run_now')['value']);
-        if (!$now && time() - (int) ($state['at'] ?? 0) < $every) {
+        $request = PluginManager::kvGet($slug, 'state', 'run_now')['value'] ?? null;
+        if (!$request && time() - (int) ($state['at'] ?? 0) < $every) {
             return;
         }
         PluginManager::kvDelete($slug, 'state', 'run_now');
         try {
-            $result = LdapSync::run($db, $settings);
-            PluginManager::kvSet($slug, 'state', 'last_run', ['at' => time(), 'ok' => true] + $result);
+            $source = PluginManager::kvGet($slug, 'state', 'source_fingerprint')['value'] ?? null;
+            $currentSource = LdapSync::sourceFingerprint($settings);
+            $incoming = LdapSync::fetch($settings);
+            if ($currentSource !== LdapSync::sourceFingerprint(PluginManager::getAllSettings($slug))) {
+                throw new RuntimeException('Directory settings changed during the read. Preview or read again.');
+            }
+            $approval = $request['approval'] ?? null;
+            $expired = $approval !== null && (int) ($request['expires'] ?? 0) <= time();
+            $result = LdapSync::reconcile($db, $incoming, $currentSource, is_string($source) ? $source : null,
+                !$expired && is_string($approval) ? $approval : null, !empty($request['preview']) || $expired);
+            if (isset($result['source_fingerprint'])) {
+                PluginManager::kvSet($slug, 'state', 'source_fingerprint', $result['source_fingerprint']);
+                unset($result['source_fingerprint']);
+            }
+            PluginManager::kvSet($slug, 'state', 'last_run', ['at' => time(), 'ok' => empty($result['preview'])] + $result);
         } catch (Throwable $e) {
             PluginManager::kvSet($slug, 'state', 'last_run', ['at' => time(), 'ok' => false, 'error' => mb_substr($e->getMessage(), 0, 300)]);
         }

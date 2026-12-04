@@ -19,13 +19,18 @@ class TestDB extends PDO {
     public array $queries = [];
     public mixed $userName = false;
     public mixed $smsName = false;
+    public mixed $phonebookName = false;
     public function __construct() {}
     public function prepare(string $query, array $options = []): PDOStatement|false {
         $this->queries[] = $query;
         if (str_contains($query, 'FROM sys_users')) { return new TestStatement($this->userName); }
+        if (str_contains($query, 'FROM phonebook_numbers')) { return new TestStatement($this->phonebookName); }
         if (str_contains($query, 'FROM plg_sms_contacts WHERE phone =')) { return new TestStatement($this->smsName); }
         throw new RuntimeException('Unexpected query: ' . $query);
     }
+}
+class PhonebookService {
+    public static function matchKey(string $number): string { return CnamProvider::digits($number); }
 }
 $db = new TestDB();
 function getDB(): PDO { return $GLOBALS['db']; }
@@ -38,7 +43,7 @@ function check(bool $condition, string $message): void {
 $handler = require dirname(__DIR__) . '/public/handler.php';
 $calls = 0;
 CnamProvider::$http = function($method, $url, $headers, $body, $timeout) use (&$calls): array {
-    check($timeout === 1, 'Provider must finish before dialplan timeout');
+    check($timeout === 1000, 'Provider must finish before dialplan timeout');
     $calls++;
     return [200, '{"cnam":"TEST NAME"}'];
 };
@@ -65,6 +70,17 @@ check(Cnam::lookupLocal($db,'1001')==='Local Person','Active user lookup failed'
 $db->userName=false;$db->smsName='SMS Person';
 check(Cnam::lookupLocal($db,'+12125550123')==='SMS Person','SMS phone column lookup failed');
 $before=$calls;
+$db->phonebookName='Phonebook Person';
+$localSettings = array_replace($settings, ['check_phonebook' => '1']);
+check(Cnam::resolve($db, $localSettings, '+12125550123')['name'] === 'Phonebook Person' && $calls === $before, 'The shared phonebook takes precedence over SMS and external lookups');
+$db->phonebookName=false;
+$_GET['format']='json';
+CnamProvider::$http = static fn(): array => [503, 'unavailable'];
+ob_start();$handler('lookup',$settings);$out=ob_get_clean();
+check((json_decode($out, true)['status'] ?? '') === 'provider_error', 'JSON lookup exposes provider failure');
+unset($_GET['format']);
+ob_start();$handler('lookup',$settings);$out=ob_get_clean();
+check($out === '', 'Dialplan still receives an empty response on provider failure');
 check(Cnam::resolve($db,$settings,'bad input')['name']===null && $calls===$before,'Invalid number triggered billing');
 $conf='';
 function writePBXConf(string $file, string $content): void { $GLOBALS['conf']=$content; }

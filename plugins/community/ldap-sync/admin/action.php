@@ -1,7 +1,7 @@
 <?php
 /**
  * "Test the connection" reads the directory without changing the phonebook;
- * "Read now" asks the worker to run within a few seconds.
+ * Manual reads and approvals run through the same locked worker as scheduled reads.
  */
 require_once dirname(__DIR__) . '/lib/LdapSync.php';
 
@@ -21,6 +21,21 @@ return static function (string $slug, array $settings): array {
         } catch (Throwable $e) {
             return ['error' => $e->getMessage()];
         }
+    }
+    if ($_POST['ldap_sync_action'] === 'preview') {
+        PluginManager::kvSet($slug, 'state', 'run_now', ['preview' => true]);
+        return ['message' => 'The worker will prepare a preview. Reload this page to see it.'];
+    }
+    if ($_POST['ldap_sync_action'] === 'approve') {
+        $last = PluginManager::kvGet($slug, 'state', 'last_run')['value'] ?? [];
+        $approval = $_POST['approval'] ?? '';
+        $expires = (int) ($last['at'] ?? 0) + LdapSync::APPROVAL_SECONDS;
+        if (empty($last['preview']) || !is_string($approval) || !is_string($last['approval'] ?? null)
+            || $expires <= time() || !hash_equals($last['approval'], $approval)) {
+            return ['error' => 'This preview has changed or expired. Request a new preview before applying.'];
+        }
+        PluginManager::kvSet($slug, 'state', 'run_now', ['approval' => $approval, 'expires' => $expires]);
+        return ['message' => 'The worker will read the directory again and apply the changes if they still match the approved preview.'];
     }
     if ($_POST['ldap_sync_action'] === 'run_now') {
         PluginManager::kvSet($slug, 'state', 'run_now', true);

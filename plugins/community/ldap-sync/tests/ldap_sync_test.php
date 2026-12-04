@@ -62,13 +62,29 @@ $assert(count($plan['update']) === 1 && $plan['update'][0]['id'] === 2 && $plan[
 $assert($plan['delete'] === [3], 'a person who left the directory is removed');
 $assert(LdapSync::plan($existing, ['cn=a' => $a]) === ['insert' => [], 'update' => [], 'delete' => [2, 3]], 'unchanged people are left alone');
 
-if (extension_loaded('pdo_sqlite')) {
-    $pdo = new PDO('sqlite::memory:');
+$source = LdapSync::sourceFingerprint($defaults);
+$bulk = ['insert' => [], 'update' => [], 'delete' => range(11, 1000)];
+$review = LdapSync::reviewPlan($bulk, array_fill(0, 1000, $a), 10, $source, $source);
+$assert($review['requires_approval'] && $review['delete'] === 990, 'a partial-looking bulk loss needs approval');
+$assert(!LdapSync::reviewPlan($plan, $existing, 3, $source, $source)['requires_approval'], 'one normal departure stays automatic');
+$changedSource = LdapSync::sourceFingerprint(['filter' => '(department=sales)'] + $defaults);
+$assert(LdapSync::reviewPlan($plan, $existing, 3, $changedSource, $source)['requires_approval'], 'a changed search filter requires preview');
+$assert(LdapSync::reviewPlan($bulk, array_fill(0, 1000, $a), 10, $changedSource, $source)['approval'] !== $review['approval'], 'approval belongs to one source');
+
+$dsn = getenv('LDAP_TEST_DSN') ?: '';
+if ($dsn !== '' && !preg_match('/dbname=[a-z0-9_]*_test(?:;|$)/D', $dsn)) {
+    throw new RuntimeException('Supply an isolated *_test database in LDAP_TEST_DSN.');
+}
+if ($dsn !== '' || extension_loaded('pdo_sqlite')) {
+    $mysql = $dsn !== '';
+    $pdo = $mysql ? new PDO($dsn, getenv('LDAP_TEST_USER') ?: '', getenv('LDAP_TEST_PASSWORD') ?: '') : new PDO('sqlite::memory:');
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->exec('CREATE TABLE phonebook_contacts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        source TEXT NOT NULL,
-        external_id TEXT COLLATE NOCASE,
+    $idColumn = $mysql ? 'INTEGER PRIMARY KEY AUTO_INCREMENT' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+    $externalId = $mysql ? 'VARCHAR(191) COLLATE utf8mb4_general_ci' : 'TEXT COLLATE NOCASE';
+    $pdo->exec('CREATE TEMPORARY TABLE phonebook_contacts (
+        id ' . $idColumn . ',
+        source VARCHAR(32) NOT NULL,
+        external_id ' . $externalId . ',
         display_name TEXT NOT NULL DEFAULT "",
         first_name TEXT NOT NULL DEFAULT "",
         last_name TEXT NOT NULL DEFAULT "",
@@ -78,7 +94,7 @@ if (extension_loaded('pdo_sqlite')) {
         phone_other TEXT NOT NULL DEFAULT "",
         email TEXT NOT NULL DEFAULT "",
         UNIQUE(source, external_id)
-    )');
+    )' . ($mysql ? ' DEFAULT CHARSET=utf8mb4' : ''));
     $pdo->exec("INSERT INTO phonebook_contacts (source, external_id, display_name, phone_work) VALUES ('ldap-sync', 'UserA', 'User A', '100')");
     $existingDb = LdapSync::existing($pdo);
     $renamed = LdapSync::rowFromEntry($entry(['displayname' => 'User A', 'telephonenumber' => '100', 'samaccountname' => 'usera']), $map, 'samaccountname');
@@ -86,6 +102,13 @@ if (extension_loaded('pdo_sqlite')) {
     $assert($counts === ['insert' => 1, 'update' => 0, 'delete' => 1], 'apply deletes before inserting on case-only external_id change');
     $after = LdapSync::existing($pdo);
     $assert(isset($after['usera']) && count($after) === 1, 'case-only external_id replacement leaves one row');
+    $pdo->exec("INSERT INTO phonebook_contacts (source, external_id, display_name, phone_work) VALUES ('ldap-sync', 'cn=b', 'B', '2'), ('ldap-sync', 'cn=c', 'C', '3'), ('manual', 'manual', 'Manual', '4')");
+    $preview = LdapSync::reconcile($pdo, ['usera' => $renamed], $source, $source, null, false);
+    $assert($preview['preview'] && $preview['delete'] === 2 && count(LdapSync::existing($pdo)) === 3, 'bulk deletion leaves the directory contacts unchanged');
+    $updated = LdapSync::reconcile($pdo, ['usera' => $renamed, 'cn=b' => $b], $source, $source, $preview['approval'], false);
+    $assert($updated['preview'] && $updated['delete'] === 1 && count(LdapSync::existing($pdo)) === 3, 'stale approval blocks even a smaller changed plan');
+    $applied = LdapSync::reconcile($pdo, ['usera' => $renamed], $source, $source, $preview['approval'], false);
+    $assert($applied['delete'] === 2 && (int) $pdo->query('SELECT COUNT(*) FROM phonebook_contacts')->fetchColumn() === 2, 'matching approval applies only to LDAP contacts');
 }
 
 echo "\n{$asserts} assertions passed\n";

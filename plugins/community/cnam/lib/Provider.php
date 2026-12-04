@@ -7,7 +7,7 @@ declare(strict_types=1);
  */
 abstract class CnamProvider
 {
-    /** Sends HTTP requests; tests replace it. fn(string $method, string $url, array $headers, ?string $body, int $timeout): array{0: int, 1: string} */
+    /** Sends HTTP requests; tests replace it. fn(string $method, string $url, array $headers, ?string $body, int $timeoutMs): array{0: int, 1: string} */
     public static $http = null;
 
     /** @param array<string, mixed> $settings the plugin's settings */
@@ -22,7 +22,23 @@ abstract class CnamProvider
     /**
      * Look up caller name for $number. Returns clean name or null if not found.
      */
-    abstract public function lookup(string $number): ?string;
+    abstract protected function lookupName(string $number): ?string;
+
+    final public function lookup(string $number): ?string
+    {
+        return $this->lookupResult($number)['name'];
+    }
+
+    /** @return array{name: ?string, status: 'found'|'not_found'|'provider_error'} */
+    final public function lookupResult(string $number): array
+    {
+        try {
+            $name = $this->lookupName($number);
+            return ['name' => $name, 'status' => $name === null ? 'not_found' : 'found'];
+        } catch (Throwable $e) {
+            return ['name' => null, 'status' => 'provider_error'];
+        }
+    }
 
     protected function setting(string $key): string
     {
@@ -36,7 +52,7 @@ abstract class CnamProvider
     }
 
     /** +15551234567 format */
-    public static function e164(string $number): string
+    public static function e164(string $number, string $countryCode = ''): string
     {
         $d = self::digits($number);
         if ($d === '') {
@@ -44,6 +60,12 @@ abstract class CnamProvider
         }
         if (str_starts_with(trim($number), '+')) {
             return '+' . $d;
+        }
+        if (str_starts_with($d, '00')) {
+            return '+' . substr($d, 2);
+        }
+        if (str_starts_with($d, '0') && preg_match('/^[1-9][0-9]{0,2}$/D', $countryCode)) {
+            return '+' . $countryCode . substr($d, 1);
         }
         return '+' . (strlen($d) === 10 ? '1' . $d : $d);
     }
@@ -78,23 +100,63 @@ abstract class CnamProvider
         return mb_substr($clean, 0, 60);
     }
 
-    /** Calls the provider; returns [int $statusCode, string $body]. */
-    protected function request(string $method, string $url, array $headers = [], ?string $body = null, int $timeout = 1): array
+    /** Returns the response body. HTTP 204 explicitly means no name. */
+    protected function request(string $method, string $url, array $headers = [], ?string $body = null): ?string
     {
         $http = self::$http ?? [self::class, 'curl'];
-        return $http($method, $url, $headers, $body, $timeout);
+        $configuredMs = filter_var($this->setting('provider_timeout_ms'), FILTER_VALIDATE_INT);
+        $timeoutMs = $configuredMs === false ? 1000 : max(100, min(1000, $configuredMs));
+        [$code, $response] = $http($method, $url, $headers, $body, $timeoutMs);
+        return match ($code) {
+            200 => $response,
+            204 => null,
+            default => throw new RuntimeException('Unexpected CNAM provider HTTP status'),
+        };
+    }
+
+    protected static function jsonResponse(string $response): array
+    {
+        $data = json_decode($response, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || !empty($data['error']) || !empty($data['errors'])) {
+            throw new RuntimeException('Invalid CNAM provider response');
+        }
+        return $data;
+    }
+
+    protected static function textOrJsonName(string $body, bool $checkStatus = false): ?string
+    {
+        $body = trim($body);
+        if ($body === '') {
+            return null;
+        }
+        if ($body[0] !== '{' && $body[0] !== '[' && $body[0] !== '<') {
+            return self::sanitizeName($body);
+        }
+        $data = self::jsonResponse($body);
+        if ($checkStatus && isset($data['status']) && $data['status'] !== 'success') {
+            throw new RuntimeException('CNAM provider reported an error');
+        }
+        $fields = ['cnam', 'name', 'caller_name', 'callerid'];
+        if (!array_intersect_key($data, array_flip($fields))) {
+            throw new RuntimeException('Missing CNAM provider name field');
+        }
+        $name = $data['cnam'] ?? $data['name'] ?? $data['caller_name'] ?? $data['callerid'] ?? null;
+        if ($name !== null && !is_string($name)) {
+            throw new RuntimeException('Invalid CNAM provider name');
+        }
+        return self::sanitizeName($name);
     }
 
     /** @return array{0: int, 1: string} */
-    public static function curl(string $method, string $url, array $headers, ?string $body, int $timeout = 1): array
+    public static function curl(string $method, string $url, array $headers, ?string $body, int $timeoutMs = 1000): array
     {
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => $timeout,
-            CURLOPT_CONNECTTIMEOUT => 1,
+            CURLOPT_TIMEOUT_MS => $timeoutMs,
+            CURLOPT_CONNECTTIMEOUT_MS => $timeoutMs,
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
         if ($body !== null) {

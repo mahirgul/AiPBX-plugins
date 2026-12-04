@@ -51,3 +51,21 @@
             .catch(() => {});
     }, 5000);
 })();
+
+(() => {
+    const input = document.getElementById('smsText');
+    const output = document.getElementById('sms-segments');
+    if (!input || !output) return;
+    const basic = new Set(Array.from("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"));
+    const extension = new Set(Array.from("^{}\\[~]|€\f"));
+    const estimate = () => {
+        const value = input.value;
+        const chars = Array.from(value);
+        const gsm = chars.every(char => basic.has(char) || extension.has(char));
+        const units = gsm ? chars.reduce((total, char) => total + (extension.has(char) ? 2 : 1), 0) : value.length;
+        const segments = units <= (gsm ? 160 : 70) ? 1 : Math.ceil(units / (gsm ? 153 : 67));
+        output.textContent = units ? 'Estimated SMS segments: ' + segments + ' (' + (gsm ? 'GSM-7' : 'Unicode') + ')' : '';
+    };
+    input.addEventListener('input', estimate);
+    estimate();
+})();

@@ -35,7 +35,7 @@ final class CnamTwilio extends CnamProvider
         return $this->setting('twilio_account_sid') !== '' && $this->setting('twilio_auth_token') !== '';
     }
 
-    public function lookup(string $number): ?string
+    protected function lookupName(string $number): ?string
     {
         $sid = $this->setting('twilio_account_sid');
         $token = $this->setting('twilio_auth_token');
@@ -54,25 +54,17 @@ final class CnamTwilio extends CnamProvider
             'Accept: application/json',
         ];
 
-        try {
-            [$code, $body] = $this->request('GET', $url, $headers, null, 1);
-            if ($code !== 200 || $body === '') {
-                return null;
-            }
-
-            $data = json_decode($body, true);
-            if (!is_array($data)) {
-                return null;
-            }
-
-            $callerNameObj = $data['caller_name'] ?? null;
-            if (is_array($callerNameObj) && !empty($callerNameObj['caller_name'])) {
-                return self::sanitizeName((string) $callerNameObj['caller_name']);
-            }
-
-            return null;
-        } catch (\Throwable $e) {
+        $body = $this->request('GET', $url, $headers);
+        if ($body === null) {
             return null;
         }
+
+        $data = self::jsonResponse($body);
+        $callerNameObj = $data['caller_name'] ?? null;
+        if (is_array($callerNameObj) && !empty($callerNameObj['caller_name'])) {
+            return self::sanitizeName((string) $callerNameObj['caller_name']);
+        }
+
+        return null;
     }
 }

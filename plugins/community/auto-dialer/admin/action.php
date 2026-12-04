@@ -136,6 +136,19 @@ return static function (string $slug, array $settings): array {
             ];
         }
 
+        if ($action === 'close_attempt_review') {
+            $campId = (int) ($_POST['campaign_id'] ?? 0);
+            $numberId = (int) ($_POST['number_id'] ?? 0);
+            $attempt = (int) ($_POST['attempt'] ?? 0);
+            if (!AutoDialerService::closeAttemptReview($campId, $numberId, $attempt)) {
+                return ['error' => $isTr ? 'Bu deneme artık inceleme beklemiyor.' : 'This attempt no longer awaits review.'];
+            }
+            if (function_exists('writeAuditLog')) {
+                writeAuditLog('plugins', 'autodial_campaign', $campId, "Auto-dialer attempt {$numberId}/{$attempt} closed without redial", 'update', $_SESSION['user_id'] ?? null);
+            }
+            return ['message' => $isTr ? 'Deneme kapatıldı. Numara yeniden arama sırasına alınmadı.' : 'Attempt closed without scheduling another call.'];
+        }
+
         if ($action === 'reset_numbers') {
             $campId = (int)($_POST['campaign_id'] ?? 0);
             $onlyFailed = !empty($_POST['only_failed']);

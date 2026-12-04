@@ -2,10 +2,9 @@
 
 declare(strict_types=1);
 
-require_once dirname(__DIR__) . '/lib/HubSpotCalls.php';
+require_once dirname(__DIR__) . '/lib/HubSpotDeliveryQueue.php';
 
 return static function (string $name, array $envelope, array $settings): void {
-    $slug = 'hubspot';
     $token = trim((string) ($settings['access_token'] ?? ''));
     if ($name !== 'call.completed' || ($settings['send_calls'] ?? '') !== '1' || $token === '') {
         return;
@@ -15,16 +14,5 @@ return static function (string $name, array $envelope, array $settings): void {
         return;
     }
 
-    try {
-        $request = static fn(string $path, ?array $body = null): array => HubSpotCalls::request($token, $path, $body);
-        $result = HubSpotCalls::deliver(getDB(), $request, $call);
-    } catch (InvalidArgumentException | RuntimeException $error) {
-        if ($error instanceof PDOException) {
-            throw $error;
-        }
-        $result = ['status' => 'error', 'message' => $error->getMessage()];
-    }
-    if ($result['status'] !== 'duplicate') {
-        PluginManager::kvSet($slug, 'state', 'last_delivery', ['at' => time()] + $result);
-    }
+    HubSpotDeliveryQueue::enqueue(getDB(), $call, hash('sha256', $token));
 };

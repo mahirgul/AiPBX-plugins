@@ -26,7 +26,7 @@ final class CnamOpenapi extends CnamProvider
         return $this->setting('openapi_api_token') !== '';
     }
 
-    public function lookup(string $number): ?string
+    protected function lookupName(string $number): ?string
     {
         $token = $this->setting('openapi_api_token');
         if ($token === '') {
@@ -40,45 +40,43 @@ final class CnamOpenapi extends CnamProvider
 
         $url = 'https://phone.openapi.com/phone-advanced/' . rawurlencode($e164);
 
-        try {
-            [$code, $body] = $this->request(
-                'POST',
-                $url,
-                [
-                    'Authorization: Bearer ' . $token,
-                    'Accept: application/json',
-                    'Content-Type: application/json',
-                ],
-                '{}',
-                2
-            );
-            if ($code !== 200 || $body === '') {
-                return null;
-            }
-
-            $json = json_decode($body, true);
-            $data = is_array($json) ? ($json['data'] ?? null) : null;
-            if (!is_array($data) || empty($json['success']) || empty($data['valid'])) {
-                return null;
-            }
-
-            $carrier = trim((string) ($data['carrier'] ?? ''));
-            $city = trim((string) ($data['city'] ?? ''));
-            $country = trim((string) ($data['country'] ?? ''));
-            $loc = implode(', ', array_values(array_filter([$city, $country], static fn(string $s): bool => $s !== '')));
-
-            $label = $carrier !== '' && $loc !== ''
-                ? "{$carrier} ({$loc})"
-                : ($carrier !== '' ? $carrier : $loc);
-
-            $isSpam = !empty($data['spammer']) || !empty($data['risky']) || (int) ($data['fraudScore'] ?? 0) >= 80;
-            if ($isSpam) {
-                $label = $label !== '' ? "[Spam] {$label}" : '[Spam]';
-            }
-
-            return $label !== '' ? self::sanitizeName($label) : null;
-        } catch (\Throwable $e) {
+        $body = $this->request(
+            'POST',
+            $url,
+            [
+                'Authorization: Bearer ' . $token,
+                'Accept: application/json',
+                'Content-Type: application/json',
+            ],
+            '{}'
+        );
+        if ($body === null) {
             return null;
         }
+
+        $json = self::jsonResponse($body);
+        $data = $json['data'] ?? null;
+        if (!is_array($data) || empty($json['success']) || !array_key_exists('valid', $data)) {
+            throw new RuntimeException('Invalid number verification response');
+        }
+        if (!$data['valid']) {
+            return null;
+        }
+
+        $carrier = trim((string) ($data['carrier'] ?? ''));
+        $city = trim((string) ($data['city'] ?? ''));
+        $country = trim((string) ($data['country'] ?? ''));
+        $loc = implode(', ', array_values(array_filter([$city, $country], static fn(string $s): bool => $s !== '')));
+
+        $label = $carrier !== '' && $loc !== ''
+            ? "{$carrier} ({$loc})"
+            : ($carrier !== '' ? $carrier : $loc);
+
+        $isSpam = !empty($data['spammer']) || !empty($data['risky']) || (int) ($data['fraudScore'] ?? 0) >= 80;
+        if ($isSpam) {
+            $label = $label !== '' ? "[Spam] {$label}" : '[Spam]';
+        }
+
+        return $label !== '' ? self::sanitizeName($label) : null;
     }
 }

@@ -27,7 +27,7 @@ final class CnamCustom extends CnamProvider
         return $this->setting('custom_url') !== '';
     }
 
-    public function lookup(string $number): ?string
+    protected function lookupName(string $number): ?string
     {
         $urlTemplate = $this->setting('custom_url');
         if ($urlTemplate === '') {
@@ -46,21 +46,11 @@ final class CnamCustom extends CnamProvider
             $url = $urlTemplate . $sep . 'num=' . urlencode($clean);
         }
 
-        try {
-            [$code, $body] = $this->request('GET', $url, [], null, 1);
-            if ($code !== 200 || trim($body) === '') {
-                return null;
-            }
-
-            $data = json_decode($body, true);
-            if (is_array($data)) {
-                $name = $data['cnam'] ?? $data['name'] ?? $data['caller_name'] ?? $data['callerid'] ?? null;
-                return self::sanitizeName(is_string($name) ? $name : null);
-            }
-
-            return self::sanitizeName($body);
-        } catch (\Throwable $e) {
+        $body = $this->request('GET', $url, []);
+        if ($body === null) {
             return null;
         }
+
+        return self::textOrJsonName($body);
     }
 }

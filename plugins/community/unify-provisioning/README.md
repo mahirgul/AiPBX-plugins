@@ -59,3 +59,15 @@ still requires a handset's exact model, SIP firmware and a test call.
 
 [Unify Provisioning Service Developer's Guide, A31003-S2000-R102-16-7620](https://device.report/m/bae726262b728cc47d9471fc7d67b80d1d11ba56e5d96322d25685470fc148b2.pdf)
 · [Unify OpenStage with Asterisk](https://wiki.unify.com/images/2/25/HowTo_OpenStage_Asterisk.pdf)
+
+### Pilot verification
+
+| Device | Firmware | Verification |
+| --- | --- | --- |
+| OpenStage 40 | SIP firmware, version to be recorded | Physical device acceptance pending |
+
+The Device status tab records the model and firmware last seen in a configuration
+response, its timestamp, and the last error category. The record contains no SIP
+passwords. Enrollment rejects invalid lines and duplicate MAC, IP and extension
+values at save time. Verify DHCP, HTTPS WPI, SIP registration after reboot, and
+two-way audio on the pilot device.

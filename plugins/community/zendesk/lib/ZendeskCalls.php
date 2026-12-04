@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 final class ZendeskRejected extends RuntimeException {}
+final class ZendeskRateLimited extends RuntimeException {}
 
 final class ZendeskCalls
 {
@@ -70,7 +71,10 @@ final class ZendeskCalls
         }
 
         $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        if (in_array($status, [400, 401, 403, 404, 422, 429], true)) {
+        if ($status === 429) {
+            throw new ZendeskRateLimited('Zendesk rate limited the request.');
+        }
+        if (in_array($status, [400, 401, 403, 404, 422], true)) {
             throw new ZendeskRejected("Zendesk rejected request with HTTP {$status}.");
         }
         if ($status < 200 || $status >= 300) {
@@ -101,7 +105,7 @@ final class ZendeskCalls
         return str_starts_with($digits, '00') ? substr($digits, 2) : $digits;
     }
 
-    public static function prepare(array $data, string $instanceId, string $subdomain): ?array
+    public static function prepare(array $data, string $instanceId, string $subdomain, array $routing = [], int $mergeMinutes = 0): ?array
     {
         $subdomain = self::subdomain($subdomain);
         $outcome = $data['outcome'] ?? null;
@@ -120,8 +124,15 @@ final class ZendeskCalls
         if (strlen($number) < 7 || strlen($number) > 15) {
             return null;
         }
+        $queue = strtolower(trim((string) ($data['queue'] ?? '')));
+        $did = self::phone($data['did'] ?? null);
+        $route = $routing['queue:' . $queue] ?? $routing['did:' . $did] ?? [];
         return [
             'key' => hash('sha256', $subdomain . ':' . $instanceId . ':' . $linkedId . ':' . $started),
+            'routing' => $route,
+            'merge_key' => $mergeMinutes > 0
+                ? hash('sha256', implode(':', [$subdomain, $instanceId, $number, $did, $queue, intdiv($started, min(1440, $mergeMinutes) * 60)]))
+                : null,
             'number' => $number,
             'description' => sprintf(
                 "AiPBX outcome: %s\nStarted: %s UTC\nWait: %d seconds",
@@ -130,6 +141,67 @@ final class ZendeskCalls
                 max(0, min(86400, (int) ($data['wait_seconds'] ?? 0)))
             ),
         ];
+    }
+
+    /** Validate optional ticket routing configured by the administrator. */
+    public static function routing(string $json): array
+    {
+        if (trim($json) === '') {
+            return [];
+        }
+        $routes = json_decode($json, true);
+        if (!is_array($routes) || count($routes) > 100) {
+            throw new InvalidArgumentException('Ticket routing must be a JSON object with up to 100 routes.');
+        }
+        $out = [];
+        foreach ($routes as $key => $route) {
+            if (!is_string($key) || !preg_match('/^(?:queue:[A-Za-z0-9_-]{1,60}|did:\+?[0-9]{7,15})$/D', $key) || !is_array($route)
+                || array_diff(array_keys($route), ['group_id', 'priority', 'tags']) !== []) {
+                throw new InvalidArgumentException('Use a did:<number> or queue:<name> key with group_id, priority or tags.');
+            }
+            $key = str_starts_with($key, 'did:') ? 'did:' . self::phone(substr($key, 4)) : strtolower($key);
+            if (isset($out[$key])) {
+                throw new InvalidArgumentException('Duplicate Zendesk route after number normalization.');
+            }
+            if (isset($route['group_id']) && (!is_int($route['group_id']) || $route['group_id'] < 1)) {
+                throw new InvalidArgumentException('Zendesk group IDs must be positive integers.');
+            }
+            if (isset($route['priority']) && !in_array($route['priority'], ['low', 'normal', 'high', 'urgent'], true)) {
+                throw new InvalidArgumentException('Invalid Zendesk priority.');
+            }
+            $tags = $route['tags'] ?? [];
+            if (!is_array($tags) || !array_is_list($tags) || count($tags) > 20) {
+                throw new InvalidArgumentException('Use up to 20 Zendesk tags per route.');
+            }
+            foreach ($tags as $tag) {
+                if (!is_string($tag) || !preg_match('/^[a-z0-9_]{1,50}$/D', $tag)) {
+                    throw new InvalidArgumentException('Zendesk tags may contain lowercase letters, digits and underscores.');
+                }
+            }
+            unset($route['tags']);
+            $out[$key] = ['tags' => array_values(array_unique(['aipbx_missed_call', ...$tags]))] + $route;
+        }
+        return $out;
+    }
+
+    /** Link a ticket confirmed by the operator without attempting another write to Zendesk. */
+    public static function reconcile(PDO $db, callable $request, string $callKey, string $ticketId): bool
+    {
+        if (!preg_match('/^[a-f0-9]{64}$/D', $callKey) || !preg_match('/^[1-9][0-9]{0,17}$/D', $ticketId)) {
+            throw new InvalidArgumentException('Enter the AiPBX call reference and the Zendesk ticket ID.');
+        }
+        $lookup = $db->prepare("SELECT 1 FROM plg_zendesk_deliveries WHERE call_key = ? AND status IN ('review', 'claimed')");
+        $lookup->execute([$callKey]);
+        if ($lookup->fetchColumn() === false) {
+            return false;
+        }
+        $ticket = $request('/api/v2/tickets/' . $ticketId . '.json')['ticket'] ?? [];
+        if ((string) ($ticket['id'] ?? '') !== $ticketId || ($ticket['external_id'] ?? null) !== 'aipbx-' . $callKey) {
+            return false;
+        }
+        $update = $db->prepare("UPDATE plg_zendesk_deliveries SET status = 'sent', remote_id = ? WHERE call_key = ? AND status IN ('review', 'claimed')");
+        $update->execute([$ticketId, $callKey]);
+        return $update->rowCount() === 1;
     }
 
     public static function findRequester(callable $request, string $number): ?string
@@ -169,6 +241,9 @@ final class ZendeskCalls
         if ($requester === null) {
             return ['status' => 'no_unique_match'];
         }
+        if (!empty($call['merge_key'])) {
+            $call['key'] = hash('sha256', $call['merge_key'] . ':' . $requester);
+        }
 
         try {
             $db->prepare("INSERT INTO plg_zendesk_deliveries (call_key, status) VALUES (?, 'claimed')")
@@ -185,14 +260,13 @@ final class ZendeskCalls
                 'subject' => 'AiPBX missed call — callback requested',
                 'requester_id' => (int) $requester,
                 'comment' => ['body' => $call['description'], 'public' => false],
-                'tags' => ['aipbx_missed_call'],
                 'external_id' => 'aipbx-' . $call['key'],
-            ]], $call['key']);
+            ] + ($call['routing'] ?? []) + ['tags' => ['aipbx_missed_call']]], $call['key']);
             $id = (string) ($response['ticket']['id'] ?? '');
             if (!preg_match('/\A[0-9]{1,32}\z/D', $id)) {
                 throw new RuntimeException('Zendesk did not return a ticket ID.');
             }
-        } catch (ZendeskRejected $error) {
+        } catch (ZendeskRejected | ZendeskRateLimited $error) {
             $db->prepare('DELETE FROM plg_zendesk_deliveries WHERE call_key = ?')->execute([$call['key']]);
             throw $error;
         } catch (Throwable $error) {

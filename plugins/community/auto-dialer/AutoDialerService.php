@@ -52,6 +52,9 @@ final class AutoDialerService
                     COUNT(n.id) AS total_numbers,
                     SUM(CASE WHEN n.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
                     SUM(CASE WHEN n.status IN ('dialing', 'answered') THEN 1 ELSE 0 END) AS dialing_count,
+                    SUM(CASE WHEN n.status = 'review' THEN 1 ELSE 0 END) AS review_count,
+                    SUM(CASE WHEN n.status = 'dialing' AND n.call_result = 'AMI_UNCONFIRMED' THEN 1 ELSE 0 END) AS ami_unconfirmed_count,
+                    SUM(CASE WHEN n.status IN ('pending', 'failed') AND n.call_result = 'AMI_UNAVAILABLE' THEN 1 ELSE 0 END) AS ami_unavailable_count,
                     SUM(CASE WHEN n.status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
                     SUM(CASE WHEN n.status = 'failed' THEN 1 ELSE 0 END) AS failed_count,
                     SUM(CASE WHEN n.amd_status = 'HUMAN' THEN 1 ELSE 0 END) AS human_count,
@@ -188,17 +191,18 @@ final class AutoDialerService
     public static function resetCampaignNumbers(int $campaignId, bool $onlyFailed = true): int
     {
         $db = getDB();
+        $db->prepare("UPDATE plg_autodial_campaigns SET status = 'paused' WHERE id = ?")->execute([$campaignId]);
         if ($onlyFailed) {
             $stmt = $db->prepare(
                 "UPDATE plg_autodial_numbers
                  SET status = 'pending', attempts = 0, call_result = '', amd_status = '', amd_cause = '', next_attempt_at = NULL
-                 WHERE campaign_id = ? AND status IN ('failed', 'dialing')"
+                 WHERE campaign_id = ? AND status = 'failed'"
             );
         } else {
             $stmt = $db->prepare(
                 "UPDATE plg_autodial_numbers
                  SET status = 'pending', attempts = 0, call_result = '', amd_status = '', amd_cause = '', duration = 0, next_attempt_at = NULL
-                 WHERE campaign_id = ?"
+                 WHERE campaign_id = ? AND status NOT IN ('dialing', 'answered', 'review', 'reviewed')"
             );
         }
         $stmt->execute([$campaignId]);
@@ -206,8 +210,17 @@ final class AutoDialerService
         $db->prepare("UPDATE plg_autodial_number_ext e JOIN plg_autodial_numbers n ON n.id = e.number_id
                       SET e.reported = 0, e.report_error = '', e.agent = '' WHERE e.campaign_id = ? AND n.status = 'pending'")
            ->execute([$campaignId]);
-        $db->prepare("UPDATE plg_autodial_campaigns SET status = 'paused' WHERE id = ?")->execute([$campaignId]);
         return $stmt->rowCount();
+    }
+
+    public static function closeAttemptReview(int $campaignId, int $numberId, int $attempt): bool
+    {
+        $stmt = getDB()->prepare(
+            "UPDATE plg_autodial_numbers SET status = 'reviewed'
+             WHERE campaign_id = ? AND id = ? AND attempts = ? AND status = 'review'"
+        );
+        $stmt->execute([$campaignId, $numberId, $attempt]);
+        return $stmt->rowCount() === 1;
     }
 
     /**
@@ -292,14 +305,15 @@ final class AutoDialerService
      *
      * @return list<array<string, mixed>>
      */
-    public static function listNumbers(int $campaignId, int $limit = 200): array
+    public static function listNumbers(int $campaignId, int $limit = 200, bool $reviewFirst = false): array
     {
         $limit = max(1, min(100000, $limit));
+        $order = $reviewFirst ? "n.status = 'review' DESC, n.id DESC" : 'n.id DESC';
         $stmt = getDB()->prepare(
             "SELECT n.*, COALESCE(e.external_id, '') AS external_id, COALESCE(e.agent, '') AS agent,
                     COALESCE(e.report_error, '') AS report_error
              FROM plg_autodial_numbers n LEFT JOIN plg_autodial_number_ext e ON e.number_id = n.id
-             WHERE n.campaign_id = ? ORDER BY n.id DESC LIMIT {$limit}"
+             WHERE n.campaign_id = ? ORDER BY {$order} LIMIT {$limit}"
         );
         $stmt->execute([$campaignId]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -371,40 +385,27 @@ final class AutoDialerService
     {
         self::ensureSchema();
         $db = getDB();
+        $lock = (string) $db->query("SELECT CONCAT('aipbx_autodial_', LEFT(SHA2(DATABASE(), 256), 24))")->fetchColumn();
+        $acquire = $db->prepare('SELECT GET_LOCK(?, 0)');
+        $acquire->execute([$lock]);
+        if ((int) $acquire->fetchColumn() !== 1) {
+            return 0;
+        }
+        try {
+            return self::runCycle($db, $settings);
+        } finally {
+            $db->prepare('DO RELEASE_LOCK(?)')->execute([$lock]);
+        }
+    }
+
+    private static function runCycle(PDO $db, array $settings): int
+    {
         self::refreshDueSources();
 
-        // 1. Recover stuck 'dialing' numbers older than max(90s, dial_timeout_sec + 30s)
         $dialTimeoutSec = max(10, min(120, (int)($settings['dial_timeout_sec'] ?? 30)));
-        $stuckTimeoutSec = max(90, $dialTimeoutSec + 30);
-        $stuckRows = $db->query(
-            "SELECT n.id, n.campaign_id, n.attempts, n.status, c.max_retries, c.retry_interval_sec
-             FROM plg_autodial_numbers n
-             JOIN plg_autodial_campaigns c ON c.id = n.campaign_id
-             WHERE n.status IN ('dialing', 'answered')
-               AND n.last_attempt_at IS NOT NULL
-               AND n.last_attempt_at < DATE_SUB(NOW(), INTERVAL {$stuckTimeoutSec} SECOND)"
-        )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        self::reconcileAttempts($db, max(90, $dialTimeoutSec + 30));
 
-        $channels = $stuckRows !== [] ? AsteriskHelper::execCLI('core show channels concise') : [];
-        foreach ($stuckRows as $st) {
-            if (empty($channels['success']) || str_contains((string)($channels['output'] ?? ''), 'Local/dial_' . (int)$st['id'] . '_')) {
-                continue; // Retain a live call's slot, or retain it when CLI is unavailable.
-            }
-            if ($st['status'] === 'answered') {
-                $db->prepare("UPDATE plg_autodial_numbers SET status = 'completed' WHERE id = ? AND status = 'answered' AND attempts = ?")
-                    ->execute([(int)$st['id'], (int)$st['attempts']]);
-                continue;
-            }
-            self::markAttemptFailed(
-                (int)$st['id'],
-                (int)$st['attempts'],
-                (int)$st['max_retries'],
-                (int)$st['retry_interval_sec'],
-                'NOANSWER'
-            );
-        }
-
-        // 2. Process running campaigns
+        // Process running campaigns
         $campaigns = $db->query("SELECT * FROM plg_autodial_campaigns WHERE status = 'running' ORDER BY id ASC")
             ->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
@@ -445,7 +446,7 @@ final class AutoDialerService
 
             if (empty($dueNumbers)) {
                 // Check if campaign has any remaining pending or dialing numbers at all
-                $remStmt = $db->prepare("SELECT COUNT(*) FROM plg_autodial_numbers WHERE campaign_id = ? AND status IN ('pending', 'dialing', 'answered')");
+                $remStmt = $db->prepare("SELECT COUNT(*) FROM plg_autodial_numbers WHERE campaign_id = ? AND status IN ('pending', 'dialing', 'answered', 'review')");
                 $remStmt->execute([$campId]);
                 if ((int)$remStmt->fetchColumn() === 0) {
                     $source = self::campaignExt($campId);
@@ -466,31 +467,37 @@ final class AutoDialerService
 
                 // Atomically mark as dialing and increment attempts
                 $upd = $db->prepare(
-                    "UPDATE plg_autodial_numbers
-                     SET status = 'dialing', attempts = attempts + 1, last_attempt_at = NOW(), uniqueid = '', call_result = '', amd_status = '', amd_cause = '', duration = 0
-                     WHERE id = ? AND status = 'pending'"
+                    "UPDATE plg_autodial_numbers n JOIN plg_autodial_campaigns c ON c.id = n.campaign_id
+                     SET n.status = 'dialing', n.attempts = n.attempts + 1, n.last_attempt_at = NOW(),
+                         n.uniqueid = '', n.call_result = 'AMI_UNCONFIRMED', n.amd_status = '', n.amd_cause = '', n.duration = 0
+                     WHERE n.id = ? AND n.attempts = ? AND n.status = 'pending' AND c.status = 'running'
+                       AND (n.next_attempt_at IS NULL OR n.next_attempt_at <= NOW())"
                 );
-                $upd->execute([$numId]);
+                $upd->execute([$numId, (int) $numRow['attempts']]);
                 if ($upd->rowCount() === 0) {
                     continue;
                 }
 
                 $attempt = (int)$numRow['attempts'] + 1;
-                $ok = self::originate(
+                $dispatch = self::originate(
                     sprintf('Local/dial_%d_%s_%d_%d@aipbx-autodial-out/n', $numId, $phone, $campId, $attempt),
                     'aipbx-autodial-amd',
                     sprintf('route_%d_%d_%d_%s', $campId, $numId, $attempt, $phone),
-                    $dialTimeoutSec
+                    $dialTimeoutSec,
+                    "autodial-{$numId}-{$attempt}"
                 );
-                if ($ok) {
+                if ($dispatch === 'queued') {
+                    $db->prepare("UPDATE plg_autodial_numbers SET call_result = 'AMI_QUEUED'
+                                  WHERE id = ? AND attempts = ? AND status = 'dialing'")
+                       ->execute([$numId, $attempt]);
                     $originatedTotal++;
-                } else {
+                } elseif ($dispatch === 'rejected' || $dispatch === 'unavailable') {
                     self::markAttemptFailed(
                         $numId,
-                        (int)$numRow['attempts'] + 1,
-                        (int)$camp['max_retries'],
-                        (int)$camp['retry_interval_sec'],
-                        'ORIGINATE_FAILED'
+                        $attempt,
+                        (int) $camp['max_retries'],
+                        (int) $camp['retry_interval_sec'],
+                        $dispatch === 'rejected' ? 'ORIGINATE_FAILED' : 'AMI_UNAVAILABLE'
                     );
                 }
             }
@@ -500,51 +507,108 @@ final class AutoDialerService
         return $originatedTotal;
     }
 
-    /** Tests only: fn(string $channel, string $context, string $exten): bool in place of AMI. */
+    private static function reconcileAttempts(PDO $db, int $stuckTimeoutSec): void
+    {
+        $rows = $db->query(
+            "SELECT id, campaign_id, attempts, status, call_result, phone_number
+             FROM plg_autodial_numbers WHERE status IN ('dialing', 'answered')
+               AND last_attempt_at < NOW() - INTERVAL {$stuckTimeoutSec} SECOND"
+        )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        if ($rows === []) {
+            return;
+        }
+
+        $channels = AsteriskHelper::execCLI('core show channels concise', true);
+        if (empty($channels['success'])) {
+            return; // Cannot even establish whether the attempt is still active.
+        }
+        $output = (string) ($channels['output'] ?? '');
+        foreach ($rows as $row) {
+            $id = (int) $row['id'];
+            $campaign = (int) $row['campaign_id'];
+            $attempt = (int) $row['attempts'];
+            $phone = preg_replace('/[^0-9+]/', '', (string) $row['phone_number']);
+            $prefix = preg_quote("Local/dial_{$id}_{$phone}_{$campaign}_{$attempt}@aipbx-autodial-out", '/');
+            if (preg_match('/^' . $prefix . '-[^!\r\n]+;[12]!/m', $output)) {
+                if ($row['status'] === 'dialing') {
+                    $db->prepare("UPDATE plg_autodial_numbers SET call_result = 'AMI_ACTIVE'
+                                  WHERE id = ? AND attempts = ? AND status = 'dialing'")
+                       ->execute([$id, $attempt]);
+                }
+                continue;
+            }
+            if ($row['status'] === 'answered') {
+                $db->prepare("UPDATE plg_autodial_numbers SET status = 'completed' WHERE id = ? AND status = 'answered' AND attempts = ?")
+                   ->execute([$id, $attempt]);
+                continue;
+            }
+            // An absent channel may already have connected and ended. Only a
+            // definite AMI rejection or the matching dialplan failure can retry.
+            $reason = in_array($row['call_result'], ['AMI_QUEUED', 'AMI_ACTIVE'], true)
+                ? 'CALL_OUTCOME_UNCONFIRMED'
+                : 'AMI_UNCONFIRMED';
+            $db->prepare("UPDATE plg_autodial_numbers SET status = 'review', call_result = ?, next_attempt_at = NULL
+                          WHERE id = ? AND attempts = ? AND status = 'dialing'")
+               ->execute([$reason, $id, $attempt]);
+        }
+    }
+
+    /** Tests can substitute the AMI dispatch result. */
     public static ?\Closure $originator = null;
 
-    /**
-     * Starts one campaign call over AMI. The portal user may not run "channel originate" on the
-     * Asterisk CLI (cli_permissions.conf), so the worker, which runs as www-data, could not dial.
-     */
-    private static function originate(string $channel, string $context, string $exten, int $dialTimeoutSec): bool
+    /** @return 'queued'|'rejected'|'unavailable'|'unconfirmed' */
+    private static function originate(string $channel, string $context, string $exten, int $dialTimeoutSec, string $actionId): string
     {
         if (self::$originator !== null) {
-            return (bool)(self::$originator)($channel, $context, $exten);
+            return (self::$originator)($channel, $context, $exten, $actionId);
         }
         if (!defined('AMI_HOST') || !defined('AMI_USER') || !defined('AMI_PASS')) {
-            return false;
+            return 'unavailable';
         }
-        $fp = @fsockopen((string)AMI_HOST, defined('AMI_PORT') ? (int)AMI_PORT : 5038, $errno, $errstr, 3);
+        $fp = @fsockopen((string) AMI_HOST, defined('AMI_PORT') ? (int) AMI_PORT : 5038, $errno, $errstr, 3);
         if (!$fp) {
-            return false;
+            return 'unavailable';
         }
         stream_set_timeout($fp, 5);
-        $read = static function () use ($fp): string {
-            $msg = '';
-            while (($line = fgets($fp, 4096)) !== false) {
-                if (trim($line) === '') {
-                    if (str_contains($msg, 'Response:')) {
-                        break;
-                    }
-                    $msg = '';
-                    continue;
-                }
-                $msg .= $line;
+        try {
+            $login = "Action: Login\r\nActionID: autodial-login\r\nUsername: " . AMI_USER . "\r\nSecret: " . AMI_PASS . "\r\nEvents: off\r\n\r\n";
+            if (@fwrite($fp, $login) !== strlen($login) || self::readAmiResponse($fp, 'autodial-login') !== 'Success') {
+                return 'unavailable';
             }
-            return $msg;
-        };
-        fwrite($fp, "Action: Login\r\nUsername: " . AMI_USER . "\r\nSecret: " . AMI_PASS . "\r\nEvents: off\r\n\r\n");
-        $ok = str_contains($read(), 'Response: Success');
-        if ($ok) {
             $timeoutMs = ($dialTimeoutSec + 5) * 1000;
-            fwrite($fp, "Action: Originate\r\nChannel: {$channel}\r\nContext: {$context}\r\nExten: {$exten}\r\n"
-                . "Priority: 1\r\nTimeout: {$timeoutMs}\r\nAsync: true\r\n\r\n");
-            $ok = str_contains($read(), 'Response: Success');
-            fwrite($fp, "Action: Logoff\r\n\r\n");
+            $request = "Action: Originate\r\nActionID: {$actionId}\r\nChannel: {$channel}\r\nContext: {$context}\r\nExten: {$exten}\r\n"
+                . "Priority: 1\r\nTimeout: {$timeoutMs}\r\nAsync: true\r\n\r\n";
+            if (@fwrite($fp, $request) !== strlen($request)) {
+                return 'unconfirmed';
+            }
+            return match (self::readAmiResponse($fp, $actionId)) {
+                'Success' => 'queued',
+                'Error' => 'rejected',
+                default => 'unconfirmed',
+            };
+        } finally {
+            fclose($fp);
         }
-        fclose($fp);
-        return $ok;
+    }
+
+    /** @param resource $fp */
+    private static function readAmiResponse($fp, string $actionId): ?string
+    {
+        $frame = [];
+        for ($count = 0; $count < 128 && ($line = fgets($fp, 4096)) !== false; $count++) {
+            if (trim($line) === '') {
+                if (($frame['ActionID'] ?? null) === $actionId && isset($frame['Response'])) {
+                    return $frame['Response'];
+                }
+                $frame = [];
+                continue;
+            }
+            $parts = explode(':', $line, 2);
+            if (count($parts) === 2) {
+                $frame[$parts[0]] = trim($parts[1]);
+            }
+        }
+        return null;
     }
 
     public static function markAttemptFailed(int $numId, int $attempts, int $maxRetries, int $retryIntervalSec, string $result): void
@@ -557,7 +621,7 @@ final class AutoDialerService
                  SET status = 'pending',
                      call_result = ?,
                      next_attempt_at = DATE_ADD(NOW(), INTERVAL ? SECOND)
-                 WHERE id = ? AND status = 'dialing' AND attempts = ?"
+                 WHERE id = ? AND status IN ('dialing', 'review') AND attempts = ?"
             );
             $stmt->execute([$result, max(30, $retryIntervalSec), $numId, $attempts]);
         } else {
@@ -566,7 +630,7 @@ final class AutoDialerService
                  SET status = 'failed',
                      call_result = ?,
                      next_attempt_at = NULL
-                 WHERE id = ? AND status = 'dialing' AND attempts = ?"
+                 WHERE id = ? AND status IN ('dialing', 'review') AND attempts = ?"
             );
             $stmt->execute([$result, $numId, $attempts]);
         }
@@ -608,11 +672,12 @@ final class AutoDialerService
             // What the AI understood (an AI application's request, "none", "_end"), stored with the
             // result: also when the other leg's hang-up has already finished the row.
             $ai = preg_match('/^[a-z0-9_-]{1,40}$/', (string)($params['ai'] ?? '')) ? (string)$params['ai'] : '';
-            if ($event === 'hangup' && $ai !== '' && in_array($row['status'], ['answered', 'completed'], true)) {
+            if ($event === 'hangup' && $ai !== '' && ($params['leg'] ?? '') !== 'outbound'
+                && in_array($row['status'], ['dialing', 'answered', 'review', 'completed'], true)) {
                 $db->prepare('UPDATE plg_autodial_numbers SET call_result = ? WHERE id = ?')
                    ->execute([substr('AI:' . ($ai === '_end' ? 'ended' : $ai), 0, 32), $numId]);
             }
-            if (!in_array($row['status'], ['dialing', 'answered'], true)) {
+            if (!in_array($row['status'], ['dialing', 'answered', 'review'], true)) {
                 return ['success' => true, 'state' => 'already_finished'];
             }
             $uniqueId = substr(trim((string)($params['uniqueid'] ?? $row['uniqueid'] ?? '')), 0, 64);
@@ -666,12 +731,13 @@ final class AutoDialerService
                 $duration = max(0, (int)($params['duration'] ?? 0));
                 $upd = $db->prepare(
                     "UPDATE plg_autodial_numbers
-                     SET status = CASE WHEN status = 'answered' THEN 'completed' ELSE status END,
+                     SET call_result = CASE WHEN ? = 1 THEN call_result WHEN status = 'answered' THEN call_result ELSE 'ANSWERED' END,
+                         status = 'completed',
                          duration = GREATEST(duration, ?),
                          uniqueid = CASE WHEN uniqueid = '' THEN ? ELSE uniqueid END
                      WHERE id = ?"
                 );
-                $upd->execute([$duration, $uniqueId, $numId]);
+                $upd->execute([$ai !== '' ? 1 : 0, $duration, $uniqueId, $numId]);
                 $agent = preg_replace('/[^0-9A-Za-z_.-]/', '', (string)($params['agent'] ?? '')) ?? '';
                 if ($agent !== '') {
                     $db->prepare("UPDATE plg_autodial_number_ext SET agent = ? WHERE number_id = ? AND agent = ''")

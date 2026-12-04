@@ -98,7 +98,7 @@
                     + ' the conversation' + (row.target && row.action === 'transferred' ? ' to ' + row.target : '')));
                 if (row.note) line.append(text('p', row.note));
             } else {
-                const states = {sending:'Sending', sent:'Sent to Telegram', failed:'Failed'};
+                const states = {sending:'Sending', sent:'Sent to Telegram', failed:'Failed', unconfirmed:'Delivery unconfirmed'};
                 const label = row.direction === 'out' ? (row.sender || 'Agent') + ' · ' + states[row.state] : 'Customer';
                 line.append(text('small', row.created_at + ' UTC · ' + label), text('p', row.body || row.file_name));
                 if (row.error_message) line.append(text('small', row.error_message));

@@ -16,6 +16,10 @@ require_once __DIR__ . '/providers/Custom.php';
 
 final class Cnam
 {
+    private const NO_NAME_TTL_SECONDS = 300;
+    private const FAILURE_WINDOW_SECONDS = 30;
+    private const FAILURE_THRESHOLD = 3;
+
     /**
      * Instantiates provider by id.
      *
@@ -41,32 +45,54 @@ final class Cnam
     /**
      * Checks local PBX extensions, phonebook, or SMS contacts for this number.
      */
-    public static function lookupLocal(PDO $db, string $number): ?string
+    public static function lookupLocal(PDO $db, string $number, string $countryCode = ''): ?string
     {
         $digits = CnamProvider::digits($number);
         if ($digits === '') {
             return null;
         }
 
+        $international = CnamProvider::e164($number, $countryCode);
+
         // 1. Extensions table
         try {
             $stmt = $db->prepare(
                 'SELECT full_name FROM sys_users
-                 WHERE is_active = 1 AND (extension = ? OR cid_external = ? OR cid_external = ?)
+                 WHERE is_active = 1 AND (extension = ? OR cid_external IN (?, ?, ?))
                  LIMIT 1'
             );
-            $stmt->execute([$digits, $digits, CnamProvider::e164($number)]);
+            $stmt->execute([$digits, $digits, $international, CnamProvider::digits($international)]);
             $name = $stmt->fetchColumn();
             if (is_string($name) && trim($name) !== '') {
-                return CnamProvider::sanitizeName($name);
+                $name = CnamProvider::sanitizeName($name);
+                if ($name !== null) {
+                    return $name;
+                }
             }
         } catch (\Throwable $ignore) {
+        }
+
+        // 2. Shared phonebook. Read the number index without rebuilding it on the call path.
+        try {
+            if (is_callable([PhonebookService::class, 'matchKey'])) {
+                $stmt = $db->prepare(
+                    "SELECT c.display_name FROM phonebook_numbers n JOIN phonebook_contacts c ON c.id = n.contact_id
+                     WHERE n.match_key IN (?, ?) ORDER BY c.source = 'manual' DESC, c.id LIMIT 1"
+                );
+                $stmt->execute([PhonebookService::matchKey($number), PhonebookService::matchKey($international)]);
+                $name = $stmt->fetchColumn();
+                $name = CnamProvider::sanitizeName(is_string($name) ? $name : null);
+                if ($name !== null) {
+                    return $name;
+                }
+            }
+        } catch (Throwable $ignore) {
         }
 
         // 3. SMS contacts table (if SMS plugin is installed)
         try {
             $stmt = $db->prepare('SELECT name FROM plg_sms_contacts WHERE phone = ? LIMIT 1');
-            $stmt->execute([CnamProvider::e164($number)]);
+            $stmt->execute([$international]);
             $name = $stmt->fetchColumn();
             if (is_string($name) && trim($name) !== '') {
                 return CnamProvider::sanitizeName($name);
@@ -80,17 +106,17 @@ final class Cnam
     /**
      * Retrieves valid cached name from `plg_cnam_cache`.
      */
-    public static function getCache(PDO $db, string $number): ?string
+    private static function getCache(PDO $db, string $number, string $provider): ?string
     {
         try {
             $stmt = $db->prepare(
-                'SELECT caller_name FROM plg_cnam_cache
-                 WHERE caller_number = ? AND expires_at > NOW()
-                 LIMIT 1'
+                "SELECT caller_name FROM plg_cnam_cache
+                 WHERE caller_number = ? AND expires_at > NOW() AND (caller_name <> '' OR source = ?)
+                 LIMIT 1"
             );
-            $stmt->execute([$number]);
+            $stmt->execute([$number, $provider]);
             $name = $stmt->fetchColumn();
-            if (is_string($name) && $name !== '') {
+            if (is_string($name)) {
                 // Increment lookups count for cache stats
                 $db->prepare('UPDATE plg_cnam_cache SET lookups_count = lookups_count + 1 WHERE caller_number = ?')
                    ->execute([$number]);
@@ -104,23 +130,19 @@ final class Cnam
     /**
      * Stores or updates cache record in `plg_cnam_cache`.
      */
-    public static function setCache(PDO $db, string $number, string $name, string $source, int $cacheDays): void
+    private static function setCache(PDO $db, string $number, string $name, string $source, int $ttlSeconds): void
     {
-        if ($cacheDays <= 0 || $name === '') {
-            return;
-        }
         try {
-            $days = max(1, min(365, $cacheDays));
             $stmt = $db->prepare(
                 'INSERT INTO plg_cnam_cache (caller_number, caller_name, source, lookups_count, created_at, expires_at)
-                 VALUES (?, ?, ?, 1, NOW(), DATE_ADD(NOW(), INTERVAL ? DAY))
+                 VALUES (?, ?, ?, 1, NOW(), DATE_ADD(NOW(), INTERVAL ? SECOND))
                  ON DUPLICATE KEY UPDATE
                     caller_name = VALUES(caller_name),
                     source = VALUES(source),
                     lookups_count = lookups_count + 1,
                     expires_at = VALUES(expires_at)'
             );
-            $stmt->execute([$number, $name, $source, $days]);
+            $stmt->execute([$number, $name, $source, $ttlSeconds]);
         } catch (\Throwable $ignore) {
         }
     }
@@ -176,63 +198,112 @@ final class Cnam
         return $stats;
     }
 
+    /** @return array{last_failure: string, cooling_down: bool}|null */
+    private static function providerHealth(PDO $db, string $provider): ?array
+    {
+        try {
+            $stmt = $db->prepare('SELECT last_failure, blocked_until > NOW(6) AS cooling_down FROM plg_cnam_provider_health WHERE provider = ?');
+            $stmt->execute([$provider]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            return $row ? ['last_failure' => $row['last_failure'], 'cooling_down' => (bool) $row['cooling_down']] : null;
+        } catch (Throwable $ignore) {
+            return null;
+        }
+    }
+
+    private static function recordProviderFailure(PDO $db, string $provider): void
+    {
+        try {
+            $window = self::FAILURE_WINDOW_SECONDS;
+            $threshold = self::FAILURE_THRESHOLD;
+            $db->prepare(
+                "INSERT INTO plg_cnam_provider_health (provider, failures, last_failure) VALUES (?, 1, NOW(6))
+                 ON DUPLICATE KEY UPDATE
+                    blocked_until = CASE
+                        WHEN blocked_until > NOW(6) THEN blocked_until
+                        WHEN last_failure > NOW(6) - INTERVAL {$window} SECOND AND failures + 1 >= {$threshold}
+                            THEN NOW(6) + INTERVAL {$window} SECOND
+                        ELSE NULL
+                    END,
+                    failures = IF(last_failure > NOW(6) - INTERVAL {$window} SECOND, LEAST(failures + 1, {$threshold}), 1),
+                    last_failure = NOW(6)"
+            )->execute([$provider]);
+        } catch (Throwable $ignore) {
+        }
+    }
+
+    private static function clearProviderFailure(PDO $db, string $provider, string $lastFailure): void
+    {
+        try {
+            $db->prepare('DELETE FROM plg_cnam_provider_health WHERE provider = ? AND last_failure = ?')
+                ->execute([$provider, $lastFailure]);
+        } catch (Throwable $ignore) {
+        }
+    }
+
     /**
      * Full CNAM resolution pipeline: Local -> Cache -> Provider.
      *
      * @param array<string, mixed> $settings
-     * @return array{name: ?string, source: string, latency_ms: int}
+     * @return array{name: ?string, source: string, status: string, latency_ms: int}
      */
     public static function resolve(PDO $db, array $settings, string $rawNumber): array
     {
         $start = hrtime(true);
+        $result = static fn(?string $name, string $source, string $status): array => [
+            'name' => $name, 'source' => $source, 'status' => $status,
+            'latency_ms' => (int) ((hrtime(true) - $start) / 1e6),
+        ];
         $number = trim($rawNumber);
-        if (!preg_match('/^\+?[0-9]{3,15}$/D', $number)) {
-            return ['name' => null, 'source' => 'none', 'latency_ms' => 0];
+        if (!preg_match('/^\+?[0-9]{3,17}$/D', $number)) {
+            return $result(null, 'none', 'invalid_number');
         }
-        if ($number === '') {
-            return ['name' => null, 'source' => 'none', 'latency_ms' => 0];
-        }
-
-        // 1. Local Phonebook / Extension
-        if (!empty($settings['check_phonebook'])) {
-            $localName = self::lookupLocal($db, $number);
-            if ($localName !== null) {
-                $ms = (int) ((hrtime(true) - $start) / 1e6);
-                return ['name' => $localName, 'source' => 'phonebook', 'latency_ms' => $ms];
-            }
-        }
-
-        // 2. Cache
-        $cacheNumber = CnamProvider::e164($number);
-        $cacheDays = isset($settings['cache_days']) ? (int) $settings['cache_days'] : 30;
-        if ($cacheDays > 0) {
-            $cached = self::getCache($db, $cacheNumber);
-            if ($cached !== null) {
-                $ms = (int) ((hrtime(true) - $start) / 1e6);
-                return ['name' => $cached, 'source' => 'cache', 'latency_ms' => $ms];
-            }
-        }
-
-        // 3. Provider Lookup
+        $countryCode = trim((string) ($settings['default_country_code'] ?? ''));
+        $international = CnamProvider::e164($number, $countryCode);
         $providerId = (string) ($settings['provider'] ?? 'bulkvs');
+        if (!empty($settings['check_phonebook']) || $providerId === 'phonebook_only') {
+            $localName = self::lookupLocal($db, $number, $countryCode);
+            if ($localName !== null) {
+                return $result($localName, 'phonebook', 'found');
+            }
+        }
         if ($providerId === 'phonebook_only') {
-            $ms = (int) ((hrtime(true) - $start) / 1e6);
-            return ['name' => null, 'source' => 'phonebook_only', 'latency_ms' => $ms];
+            return $result(null, $providerId, 'not_found');
         }
 
-        $p = self::provider($providerId, $settings);
-        if ($p !== null && $p->configured()) {
-            $name = $p->lookup($number);
-            if ($name !== null) {
-                if ($cacheDays > 0) {
-                    self::setCache($db, $cacheNumber, $name, $providerId, $cacheDays);
-                }
-                $ms = (int) ((hrtime(true) - $start) / 1e6);
-                return ['name' => $name, 'source' => $providerId, 'latency_ms' => $ms];
+        if (!preg_match('/^\+[0-9]{3,15}$/D', $international)) {
+            return $result(null, 'none', 'invalid_number');
+        }
+
+        $cacheDays = (int) ($settings['cache_days'] ?? 30);
+        if ($cacheDays > 0) {
+            $cached = self::getCache($db, $international, $providerId);
+            if ($cached !== null) {
+                return $result($cached === '' ? null : $cached, 'cache', $cached === '' ? 'not_found' : 'found');
             }
         }
 
-        $ms = (int) ((hrtime(true) - $start) / 1e6);
-        return ['name' => null, 'source' => $providerId, 'latency_ms' => $ms];
+        $provider = self::provider($providerId, $settings);
+        if ($provider === null || !$provider->configured()) {
+            return $result(null, $providerId, 'not_configured');
+        }
+        $health = self::providerHealth($db, $providerId);
+        if ($health !== null && $health['cooling_down']) {
+            return $result(null, $providerId, 'provider_cooldown');
+        }
+
+        $lookup = $provider->lookupResult($providerId === 'custom' ? $number : $international);
+        if ($lookup['status'] === 'provider_error') {
+            self::recordProviderFailure($db, $providerId);
+            return $result(null, $providerId, $lookup['status']);
+        }
+        if ($health !== null) {
+            self::clearProviderFailure($db, $providerId, $health['last_failure']);
+        }
+        if ($cacheDays > 0) {
+            $ttl = $lookup['name'] === null ? self::NO_NAME_TTL_SECONDS : min(365, $cacheDays) * 86400;
+            self::setCache($db, $international, $lookup['name'] ?? '', $providerId, $ttl);
+        }
+        return $result($lookup['name'], $providerId, $lookup['status']);
     }
 }

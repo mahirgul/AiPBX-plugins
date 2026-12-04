@@ -15,7 +15,11 @@ concurrency:
   group: community-catalog
 
 jobs:
-  publish:
+  validate:
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [minimum, stable]
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -45,10 +49,24 @@ jobs:
       AUTODIAL_TEST_PASSWORD: test-only
     steps:
       - uses: actions/checkout@v4
+      - name: Choose AiPBX compatibility reference
+        id: core
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORE_CHANNEL: ${{ matrix.core }}
+        run: |
+          if [ "$CORE_CHANNEL" = stable ]; then
+            ref=$(gh api repos/mahirgul/AiPBX/releases/latest --jq .tag_name)
+          else
+            minimum=$(jq -r '.requires_aipbx // empty' plugins/community/*/plugin.json | sort -V | tail -1)
+            ref="v$minimum"
+          fi
+          [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: mahirgul/AiPBX
-          ref: v1.82.12
+          ref: ${{ steps.core.outputs.ref }}
           path: .aipbx-core
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
@@ -71,9 +89,9 @@ jobs:
           php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("WA_TEST_USER"), getenv("WA_TEST_PASSWORD")); $db->exec("CREATE DATABASE whatsapp_test CHARACTER SET utf8mb4");'
           php plugins/community/whatsapp/tests/database.php
           php plugins/community/provider-templates/tests/validate.php
-          php plugins/community/cnam/tests/cnam_test.php
+          CNAM_TEST_DSN="$SMS_TEST_DSN" CNAM_TEST_USER="$SMS_TEST_USER" CNAM_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/cnam/tests/cnam_test.php
           php plugins/community/cnam/tests/security_test.php
-          php plugins/community/ldap-sync/tests/ldap_sync_test.php
+          LDAP_TEST_DSN="$SMS_TEST_DSN" LDAP_TEST_USER="$SMS_TEST_USER" LDAP_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/ldap-sync/tests/ldap_sync_test.php
           php plugins/community/sms/tests/providers.php
           php plugins/community/sms/tests/media_security.php
           php plugins/community/sms/tests/receive.php
@@ -82,11 +100,28 @@ jobs:
           php plugins/community/unify-provisioning/tests/wpi.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/crm-integrations.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: sodium, zip
+          coverage: none
       - name: Build
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
           CATALOG_REQUIRE_SIGNATURE: '1'
         run: php scripts/build-catalog.php dist
+      - name: Verify package versions and hashes
+        run: |
+          while IFS=$'\t' read -r slug version asset sha; do
+            test "$(sha256sum "dist/$asset" | cut -d' ' -f1)" = "$sha"
+            test "$(unzip -p "dist/$asset" "$slug/plugin.json" | jq -r .version)" = "$version"
+            test "$(unzip -p "dist/$asset" "$slug/plugin.json" | jq -r .slug)" = "$slug"
+          done < <(jq -r '.plugins[] | [.slug, .version, .asset, .sha256] | @tsv' dist/catalog.json)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -100,6 +135,13 @@ jobs:
             fi
           done < <(jq -r '.plugins[].asset' dist/catalog.json)
           gh release upload catalog dist/catalog.signed.json --clobber
+          verified=$(mktemp -d)
+          gh release download catalog --pattern catalog.signed.json --dir "$verified"
+          cmp dist/catalog.signed.json "$verified/catalog.signed.json"
+          while IFS=$'\t' read -r asset sha; do
+            gh release download catalog --pattern "$asset" --dir "$verified"
+            test "$(sha256sum "$verified/$asset" | cut -d' ' -f1)" = "$sha"
+          done < <(jq -r '.plugins[] | [.asset, .sha256] | @tsv' dist/catalog.json)
           # Keep the older catalog readers working as they migrate.
           while IFS= read -r slug; do
             gh release upload catalog "dist/$slug.zip" --clobber

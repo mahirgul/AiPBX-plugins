@@ -11,6 +11,7 @@ declare(strict_types=1);
 final class LdapSync
 {
     public const SOURCE = 'ldap-sync';
+    public const APPROVAL_SECONDS = 900;
     public const FIELDS = ['display_name', 'first_name', 'last_name', 'company', 'phone_work', 'phone_mobile', 'phone_other', 'email'];
     private const LIMITS = ['display_name' => 150, 'first_name' => 80, 'last_name' => 80, 'company' => 120,
         'phone_work' => 40, 'phone_mobile' => 40, 'phone_other' => 40, 'email' => 191];
@@ -254,19 +255,58 @@ final class LdapSync
         return $out;
     }
 
-    /**
-     * One sync. A directory that answers with nobody leaves the phonebook as it
-     * is: a wrong filter must not empty it.
-     *
-     * @return array{insert: int, update: int, delete: int, found: int}
-     */
-    public static function run(PDO $db, array $settings): array
+    /** Identifies settings that affect which contacts the directory returns. */
+    public static function sourceFingerprint(array $settings): string
     {
-        $incoming = self::fetch($settings);
+        $source = [];
+        foreach (['host', 'security', 'port', 'bind_dn', 'base_dn', 'filter'] as $key) {
+            $source[$key] = trim((string) ($settings[$key] ?? ''));
+        }
+        $source['id_attribute'] = self::idAttribute($settings);
+        $source['attributes'] = self::attributeMap($settings);
+        return hash('sha256', json_encode($source, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Binds approval to the plan shown to the administrator. LDAP paging can
+     * return the same entries in a different order between reads.
+     *
+     * @return array{approval: string, requires_approval: bool, found: int, insert: int, update: int, delete: int, examples: list<string>, source_changed: bool}
+     */
+    public static function reviewPlan(array $plan, array $existing, int $found, string $source, ?string $previousSource): array
+    {
+        usort($plan['insert'], static fn(array $a, array $b): int => strcmp($a['external_id'], $b['external_id']));
+        usort($plan['update'], static fn(array $a, array $b): int => $a['id'] <=> $b['id']);
+        sort($plan['delete'], SORT_NUMERIC);
+        $deletions = count($plan['delete']);
+        $sourceChanged = $previousSource !== null && $previousSource !== $source && $existing !== [];
+        $bulkDelete = $deletions >= 50 || ($deletions >= 2 && $deletions * 5 >= count($existing));
+        $names = array_column($existing, 'display_name', 'id');
+        return [
+            'approval' => hash('sha256', json_encode([$source, count($existing), $found, $plan], JSON_THROW_ON_ERROR)),
+            'requires_approval' => $sourceChanged || $bulkDelete || ($previousSource === null && $deletions > 0),
+            'found' => $found,
+            'insert' => count($plan['insert']),
+            'update' => count($plan['update']),
+            'delete' => $deletions,
+            'examples' => array_map(static fn(int $id): string => (string) ($names[$id] ?? ''), array_slice($plan['delete'], 0, 10)),
+            'source_changed' => $sourceChanged,
+        ];
+    }
+
+    /** Reconcile a complete LDAP snapshot supplied by fetch(). */
+    public static function reconcile(PDO $db, array $incoming, string $source, ?string $previousSource, ?string $approval, bool $preview): array
+    {
         $existing = self::existing($db);
         if ($incoming === [] && $existing !== []) {
             throw new RuntimeException('The directory returned no contacts; the phonebook was left as it is. Check the base DN and the filter.');
         }
-        return self::apply($db, self::plan($existing, $incoming)) + ['found' => count($incoming)];
+        $plan = self::plan($existing, $incoming);
+        $review = self::reviewPlan($plan, $existing, count($incoming), $source, $previousSource);
+        $approved = $approval !== null && hash_equals($review['approval'], $approval);
+        if ($preview || ($approval !== null && !$approved) || ($review['requires_approval'] && !$approved)) {
+            return ['preview' => true] + $review;
+        }
+        return self::apply($db, $plan) + ['found' => count($incoming), 'source_fingerprint' => $source];
     }
 }

@@ -4,6 +4,15 @@ Maintain the community catalog, its signed packages and plugin compatibility
 metadata. Validate catalog changes against affected plugins. Review new plugins
 through the [catalog contribution workflow](README.md#-contributing-a-community-plugin).
 
+## Code maintenance
+
+- Audit Community plugin screens against the host UI Kit, including HTML built in
+  JavaScript. Check the lowest supported host version and current stable when changing
+  shared UI dependencies.
+- Start the duplication review with WhatsApp and Telegram inbox request handling and
+  rendering. Follow the [shared review process](https://github.com/mahirgul/AiPBX/blob/main/docs/code-simplification.md)
+  and preserve provider-specific delivery behavior.
+
 ## Integration backlog
 
 - **Customer messaging.** The [WhatsApp Business](plugins/community/whatsapp/README.md) pilot is

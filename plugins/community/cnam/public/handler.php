@@ -62,6 +62,7 @@ return static function (string $subPath, array $settings): void {
                 'number'     => $rawNumber,
                 'name'       => $result['name'],
                 'source'     => $result['source'],
+                'status'     => $result['status'],
                 'latency_ms' => $result['latency_ms'],
             ], JSON_UNESCAPED_UNICODE);
             return;

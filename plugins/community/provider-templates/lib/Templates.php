@@ -106,6 +106,10 @@ final class ProviderTemplates
                 $errors[] = "trunk field is not allowed: {$field}";
             } elseif (!is_string($value) || !preg_match($rule, $value)) {
                 $errors[] = "trunk field has a bad value: {$field}";
+            } elseif ($field === 'port' && (int) $value > 65535) {
+                $errors[] = 'SIP port must be between 1 and 65535';
+            } elseif ($field === 'registration_expiration' && ((int) $value < 30 || (int) $value > 86400)) {
+                $errors[] = 'Registration expiry must be between 30 and 86400 seconds';
             }
         }
         return $errors;
@@ -117,26 +121,74 @@ final class ProviderTemplates
             || preg_match('/^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/D', $host) === 1;
     }
 
-    /**
-     * Usable templates of a folder, by file name without .json. Files starting with _ are examples.
-     *
-     * @return array<string, array<string, mixed>>
-     */
-    public static function load(string $dir): array
+    /** @return array{templates: array, errors: array} */
+    public static function scan(string $dir): array
     {
-        $out = [];
+        $templates = [];
+        $errors = [];
         foreach (glob($dir . '/*.json') ?: [] as $path) {
             $id = basename($path, '.json');
-            if ($id[0] === '_' || !preg_match('/^[a-z0-9-]{1,60}$/D', $id)) {
+            if (str_starts_with($id, '_')) {
                 continue;
             }
-            $t = json_decode((string) file_get_contents($path), true);
-            if (self::problems($t) === []) {
-                $out[$id] = $t;
+            $file = basename($path);
+            if (!preg_match('/^[a-z0-9-]{1,60}$/D', $id)) {
+                $errors[$file] = ['File name must use lowercase letters, digits or hyphens.'];
+                continue;
+            }
+            $json = @file_get_contents($path);
+            if ($json === false) {
+                $errors[$file] = ['Template could not be read.'];
+                continue;
+            }
+            try {
+                $t = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+            } catch (JsonException $error) {
+                $errors[$file] = ['Invalid JSON: ' . $error->getMessage()];
+                continue;
+            }
+            $problems = self::problems($t);
+            if ($problems !== []) {
+                $errors[$file] = $problems;
+                continue;
+            }
+            $templates[$id] = $t;
+        }
+        uasort($templates, static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+        return ['templates' => $templates, 'errors' => $errors];
+    }
+
+    /** Preview, confirmation and PJSIP overrides use the same normalized trunk data. */
+    public static function fingerprint(array $template, array $data): string
+    {
+        unset($data['auth_password']);
+        return hash('sha256', serialize([$template, $data]));
+    }
+
+    public static function reviewed(array $template, array $data, ?array $preview): bool
+    {
+        return $preview !== null && ($preview['expires'] ?? 0) >= time()
+            && hash_equals($preview['hash'], self::fingerprint($template, $data));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function previewRows(array $template, array $data): array
+    {
+        $baseline = $template['trunk'];
+        $baseline['ip_address'] = $template['host'] ?? '';
+        if (isset($baseline['outbound_proxy'])) {
+            $baseline['outbound_proxy'] = str_replace('\\;', ';', $baseline['outbound_proxy']);
+        }
+        $rows = [];
+        foreach ($data as $field => $value) {
+            if ($field !== 'trunk_id' && $field !== 'auth_password' && (string) $value !== '') {
+                $rows[$field] = [(string) ($baseline[$field] ?? ''), (string) $value];
             }
         }
-        uasort($out, static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
-        return $out;
+        if (!empty($template['login_is_number'])) {
+            $rows['registration / endpoint contact_user'] = ['', $data['from_user']];
+        }
+        return $rows;
     }
 
     /**
@@ -155,10 +207,16 @@ final class ProviderTemplates
                 $data[$field] = $value;
             }
         }
+        if (isset($data['outbound_proxy'])) {
+            $data['outbound_proxy'] = str_replace('\\;', ';', $data['outbound_proxy']);
+        }
+        if (isset($data['qualify_frequency']) && (int) $data['qualify_frequency'] === 0) {
+            $data['qualify_frequency'] = '60';
+        }
         $data['trunk_id'] = 0;
         $data['trunk_name'] = trim((string) ($input['trunk_name'] ?? ''));
         $data['title'] = $t['name'];
-        $data['ip_address'] = trim((string) ($input['host'] ?? ''));
+        $data['ip_address'] = trim((string) ($input['host'] ?? $t['host'] ?? ''));
         $data['auth_username'] = trim((string) ($input['auth_username'] ?? ''));
         $data['auth_password'] = (string) ($input['auth_password'] ?? '');
         $data['is_active'] = 1;
@@ -176,10 +234,11 @@ final class ProviderTemplates
         if ($callerId !== '') {
             $data['outbound_caller_id'] = $callerId;
         }
-        $keep = trim((string) ($input['cid_prepend'] ?? ''));
-        if ($keep !== '') {
-            $data['cid_prepend'] = $keep;
-            $data['cid_keep_last'] = (int) ($input['cid_keep_last'] ?? 0);
+        $prepend = preg_replace('/[^0-9+]/', '', (string) ($input['cid_prepend'] ?? ''));
+        $keepLast = max(0, min(20, (int) ($input['cid_keep_last'] ?? 0)));
+        if ($prepend !== '' || $keepLast !== 0) {
+            $data['cid_prepend'] = $prepend;
+            $data['cid_keep_last'] = $keepLast;
         }
         return $data;
     }

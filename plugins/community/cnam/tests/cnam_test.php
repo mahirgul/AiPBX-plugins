@@ -267,4 +267,62 @@ CnamProvider::$http = function () {
 };
 $assert($openapi->lookup('+14155550101') === '[Spam] VOIP (US)', 'Openapi.com prefixes [Spam] for high-risk callers');
 
+$assert(CnamProvider::e164('004316001001', '43') === '+4316001001', '00 prefix is converted to +');
+$assert(CnamProvider::e164('016001001', '43') === '+4316001001', 'Configured country code normalizes national numbers');
+$assert(CnamProvider::e164('12125551234', '43') === '+12125551234', 'An existing international number without + is kept');
+
+$timeoutBudget = null;
+CnamProvider::$http = static function ($method, $url, $headers, $body, int $timeoutMs) use (&$timeoutBudget): array {
+    $timeoutBudget = $timeoutMs;
+    throw new RuntimeException('Simulated provider time budget exceeded');
+};
+$budgeted = new CnamOpenapi(['openapi_api_token' => 'fake', 'provider_timeout_ms' => '250']);
+$assert($budgeted->lookupResult('+4316001001')['status'] === 'provider_error', 'Transport timeout is a provider error');
+$assert($timeoutBudget === 250, 'Openapi is constrained by the configured millisecond timeout');
+CnamProvider::$http = static fn(): array => [200, '{"error":{"message":"quota"}}'];
+$assert($numverify->lookupResult('+14158586273')['status'] === 'provider_error', 'Provider error in HTTP 200 is separate from no name');
+CnamProvider::$http = static fn(): array => [200, '{"valid":false}'];
+$assert($numverify->lookupResult('+14158586273')['status'] === 'not_found', 'Confirmed absent number returns no name');
+
+$dsn = getenv('CNAM_TEST_DSN') ?: '';
+if ($dsn !== '') {
+    if (!preg_match('/dbname=[a-z0-9_]*_test(?:;|$)/D', $dsn)) {
+        throw new RuntimeException('Supply an isolated *_test database in CNAM_TEST_DSN');
+    }
+    $db = new PDO($dsn, getenv('CNAM_TEST_USER') ?: '', getenv('CNAM_TEST_PASSWORD') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    foreach (explode(';', (string) file_get_contents(dirname(__DIR__) . '/schema.sql')) as $sql) {
+        if (trim($sql) !== '') {
+            $db->exec(str_replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE', $sql));
+        }
+    }
+
+    $settings = ['provider' => 'bulkvs', 'bulkvs_api_key' => 'fake', 'cache_days' => 14, 'default_country_code' => '43'];
+    $calls = 0;
+    $reply = [200, '{"cnam":null}'];
+    CnamProvider::$http = static function ($method, $url) use ($assert, &$calls, &$reply): array {
+        $calls++;
+        $assert(str_contains($url, 'did=43160010'), 'Provider receives the normalized international number');
+        return $reply;
+    };
+    foreach (['+4316001001', '004316001001', '016001001'] as $form) {
+        $assert(Cnam::resolve($db, $settings, $form)['status'] === 'not_found', 'Equivalent number shares the no-name result');
+    }
+    $assert($calls === 1, 'No-name result consumes one lookup across all three formats');
+    $db->exec("UPDATE plg_cnam_cache SET expires_at = NOW() - INTERVAL 1 SECOND WHERE caller_number = '+4316001001'");
+    $reply = [200, '{"cnam":"Example Caller"}'];
+    $assert(Cnam::resolve($db, $settings, '016001001')['name'] === 'Example Caller' && $calls === 2, 'Expired no-name entry is refreshed');
+    $assert(Cnam::resolve($db, $settings, '004316001001')['source'] === 'cache' && $calls === 2, 'Successful name is cached across formats');
+
+    $reply = [429, 'rate limited'];
+    for ($i = 0; $i < 3; $i++) {
+        $assert(Cnam::resolve($db, $settings, '+4316001002')['status'] === 'provider_error', 'Repeated errors are never negatively cached');
+    }
+    $assert($calls === 5 && Cnam::resolve($db, $settings, '+4316001003')['status'] === 'provider_cooldown' && $calls === 5, 'Three failures open the circuit for other numbers');
+    $assert(Cnam::resolve($db, $settings, '+4316001001')['name'] === 'Example Caller', 'A cached positive result is usable during cooldown');
+    $db->exec('UPDATE plg_cnam_provider_health SET blocked_until = NOW(6) - INTERVAL 1 SECOND');
+    $reply = [200, '{"cnam":"Recovered Caller"}'];
+    $assert(Cnam::resolve($db, $settings, '+4316001002')['name'] === 'Recovered Caller' && $calls === 6, 'The provider retries after cooldown without waiting for a negative entry to expire');
+    $assert((int) $db->query('SELECT COUNT(*) FROM plg_cnam_provider_health')->fetchColumn() === 0, 'A successful response closes the circuit');
+}
+
 echo "\nAll {$asserts} CNAM provider & logic tests passed successfully!\n";

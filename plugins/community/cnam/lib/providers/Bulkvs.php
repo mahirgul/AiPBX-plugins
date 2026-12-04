@@ -27,7 +27,7 @@ final class CnamBulkvs extends CnamProvider
         return $this->setting('bulkvs_api_key') !== '';
     }
 
-    public function lookup(string $number): ?string
+    protected function lookupName(string $number): ?string
     {
         $apiKey = $this->setting('bulkvs_api_key');
         if ($apiKey === '') {
@@ -35,10 +35,7 @@ final class CnamBulkvs extends CnamProvider
         }
 
         // BulkVS expects 10 or 11 digits (e.g. 1XXXXXXXXXX or XXXXXXXXXX)
-        $digits = self::digits($number);
-        if (strlen($digits) === 10) {
-            $digits = '1' . $digits;
-        }
+        $digits = self::digits(self::e164($number));
         if ($digits === '') {
             return null;
         }
@@ -54,22 +51,11 @@ final class CnamBulkvs extends CnamProvider
             'format' => 'json',
         ]);
 
-        try {
-            [$code, $body] = $this->request('GET', $url, [], null, 1);
-            if ($code !== 200 || $body === '') {
-                return null;
-            }
-
-            $data = json_decode($body, true);
-            if (is_array($data)) {
-                $name = $data['cnam'] ?? $data['name'] ?? null;
-                return self::sanitizeName(is_string($name) ? $name : null);
-            }
-
-            // Fallback if plain text was returned
-            return self::sanitizeName($body);
-        } catch (\Throwable $e) {
+        $body = $this->request('GET', $url, []);
+        if ($body === null) {
             return null;
         }
+
+        return self::textOrJsonName($body, checkStatus: true);
     }
 }

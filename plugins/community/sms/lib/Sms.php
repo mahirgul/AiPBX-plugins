@@ -17,6 +17,7 @@ final class Sms
     public const SLUG = 'sms';
     public const MAX_MEDIA = 3;
     public const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+    private const MAX_BODY_BYTES = 65535; // MariaDB TEXT, including UTF-8 bytes.
 
     /** @return array<string, class-string<SmsProvider>> id => class, in the order shown */
     public static function providers(): array
@@ -292,6 +293,9 @@ final class Sms
         if ($text === '' && $files === []) {
             throw new \InvalidArgumentException('Write a message or add a picture.');
         }
+        if (strlen($text) > self::MAX_BODY_BYTES) {
+            throw new \InvalidArgumentException('This message is too long to store. Shorten it before sending.');
+        }
         if (count($files) > self::MAX_MEDIA) {
             throw new \InvalidArgumentException('At most ' . self::MAX_MEDIA . ' pictures per message.');
         }
@@ -306,7 +310,7 @@ final class Sms
         }
         $db = getDB();
         $db->prepare("INSERT INTO plg_sms_messages (number_id, peer, direction, body, status, user_id, is_read) VALUES (?, ?, 'out', ?, 'sending', ?, 1)")
-            ->execute([(int) $number['id'], $peer, mb_substr($text, 0, 5000), $userId]);
+            ->execute([(int) $number['id'], $peer, $text, $userId]);
         $messageId = (int) $db->lastInsertId();
         foreach ($files as $f) {
             $type = (new \finfo(FILEINFO_MIME_TYPE))->file((string) $f['tmp_name']) ?: 'application/octet-stream';
@@ -317,7 +321,12 @@ final class Sms
             $id = $provider->send((string) $number['number'], $peer, $text, array_map(static fn(array $m): string => self::mediaUrl($m, true), $media));
             $db->prepare("UPDATE plg_sms_messages SET status = 'sent', provider_id = ? WHERE id = ?")->execute([mb_substr($id, 0, 100), $messageId]);
         } catch (\Throwable $e) {
-            $db->prepare("UPDATE plg_sms_messages SET status = 'failed', error = ? WHERE id = ?")->execute([mb_substr($e->getMessage(), 0, 255), $messageId]);
+            $status = $e instanceof SmsDeliveryUnconfirmed ? 'unconfirmed' : 'failed';
+            $db->prepare('UPDATE plg_sms_messages SET status = ?, error = ? WHERE id = ?')
+                ->execute([$status, mb_substr($e->getMessage(), 0, 255), $messageId]);
+            if ($e instanceof SmsDeliveryUnconfirmed) {
+                throw $e;
+            }
             throw new \RuntimeException('Not sent: ' . $e->getMessage());
         }
         return $messageId;

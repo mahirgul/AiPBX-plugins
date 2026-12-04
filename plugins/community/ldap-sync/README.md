@@ -23,6 +23,17 @@ Requires AiPBX 1.77.1 or newer (the shared phonebook, its LDAP server and `php-l
 - When the directory answers with nobody (a wrong base or filter), the phonebook is left as it is.
 - The certificate of the directory is checked unless you turn that off for a test server.
 
+## Preview and approval
+
+Use **Preview changes** to see how many contacts the next read would add, update,
+or remove. A changed directory source or contact mapping requires approval when
+contacts are already present. A read also requires approval if it would remove
+at least 50 contacts, or at least two contacts and 20% of the synchronized list.
+On the first read after installing this safeguard, existing deletions require
+approval until a successful read establishes a baseline. An empty directory
+result keeps the phonebook as it is. Approval expires after 15 minutes and
+applies only if the next read produces the same plan.
+
 ## Tests
 
 ```bash

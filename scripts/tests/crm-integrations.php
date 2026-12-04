@@ -10,7 +10,7 @@ if (!preg_match('/public static function parseAndValidatePluginSchemaSql\(string
     throw new RuntimeException('Could not locate PluginManager::parseAndValidatePluginSchemaSql in ' . $core);
 }
 $validateSchema = eval('return static function (string $rawSql): array {' . $schemaMatch[1] . "\n};");
-require_once $root . '/plugins/community/hubspot/lib/HubSpotCalls.php';
+require_once $root . '/plugins/community/hubspot/lib/HubSpotDeliveryQueue.php';
 require_once $root . '/plugins/community/zendesk/lib/ZendeskCalls.php';
 
 function check(bool $ok, string $message): void
@@ -61,8 +61,11 @@ $db = new PDO($dsn, getenv('CRM_TEST_USER') ?: '', getenv('CRM_TEST_PASSWORD') ?
 foreach (['hubspot', 'zendesk'] as $slug) {
     $folder = $root . "/plugins/community/{$slug}";
     $schema = $validateSchema(file_get_contents($folder . '/schema.sql'));
-    check(count($schema) === 1 && $schema[0]['table'] === "plg_{$slug}_deliveries", 'The core must accept the plugin schema.');
-    $db->exec(str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', $schema[0]['sql']));
+    $expectedTables = $slug === 'hubspot' ? ['plg_hubspot_deliveries', 'plg_hubspot_queue'] : ['plg_zendesk_deliveries'];
+    check(array_column($schema, 'table') === $expectedTables, 'The core must accept the plugin schema.');
+    foreach ($schema as $table) {
+        $db->exec(str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', $table['sql']));
+    }
 
     $validate = require $folder . '/admin/validate-settings.php';
     $validate(['send_calls' => '0']);
@@ -113,48 +116,77 @@ try {
 } catch (InvalidArgumentException $expected) {
 }
 
-check(HubSpotCalls::deliver($db, $hubRequest, $hub) === ['status' => 'sent', 'remote_id' => '900'], 'HubSpot delivery must persist the remote ID.');
-check(HubSpotCalls::deliver($db, $hubRequest, $hub)['status'] === 'duplicate' && $hubWrites === 1, 'HubSpot replay must not create another call.');
 check(ZendeskCalls::deliver($db, $zenRequest, $zen) === ['status' => 'sent', 'remote_id' => '901'], 'Zendesk delivery must persist the ticket ID.');
 check(ZendeskCalls::deliver($db, $zenRequest, $zen)['status'] === 'duplicate' && $zenWrites === 1, 'Zendesk replay must not create another ticket.');
 
-$uncertain = array_replace($hub, ['key' => hash('sha256', 'timeout')]);
+$credential = hash('sha256', 'test-credential');
+$queue = new HubSpotDeliveryQueue($db, $hubRequest, $credential);
+$enqueue = static fn(array $call): bool => HubSpotDeliveryQueue::enqueue($db, $call, $credential);
+$makeCall = static fn(string $id): array => array_replace($hub, ['key' => hash('sha256', $id)]);
+check($enqueue($hub) && !$enqueue($hub) && $hubWrites === 0, 'Event capture must queue once and perform no write.');
+$otherWorker = new PDO($dsn, getenv('CRM_TEST_USER') ?: '', getenv('CRM_TEST_PASSWORD') ?: '');
+$lock = "CONCAT('aipbx_hubspot_', LEFT(SHA2(DATABASE(), 256), 24))";
+check((int) $otherWorker->query("SELECT GET_LOCK({$lock}, 0)")->fetchColumn() === 1, 'Second worker must hold the scheduler lock.');
 try {
-    HubSpotCalls::deliver($db, static function (string $path) use ($hubContact): array {
-        if (str_ends_with($path, '/search')) {
-            return ['results' => [$hubContact]];
-        }
-        throw new RuntimeException('Response lost after create.');
-    }, $uncertain);
-    throw new LogicException('The transport error must surface.');
-} catch (RuntimeException $error) {
-    check($error->getMessage() === 'Response lost after create.', 'Unexpected delivery error.');
+    check($queue->tick() === null && $hubWrites === 0, 'Overlapping workers must not dispatch the same call.');
+} finally {
+    $otherWorker->exec("DO RELEASE_LOCK({$lock})");
 }
-check(HubSpotCalls::deliver($db, $hubRequest, $uncertain)['status'] === 'duplicate' && $hubWrites === 1, 'An ambiguous remote write must not be repeated.');
+check($queue->tick() === ['status' => 'sent', 'remote_id' => '900'], 'HubSpot worker must persist the remote ID.');
+check(!$enqueue($hub) && $queue->tick() === null && $hubWrites === 1, 'Replay must not create another call.');
 
-$race = array_replace($hub, ['key' => hash('sha256', 'race')]);
-$competingLookup = static function (string $path, array $payload) use ($db, $hubRequest, $race): array {
-    check(str_ends_with($path, '/search'), 'The competing handler must stop before issuing a write.');
-    check(HubSpotCalls::deliver($db, $hubRequest, $race)['status'] === 'sent', 'The competing delivery must claim and write the call.');
-    return $hubRequest($path, $payload);
-};
-check(HubSpotCalls::deliver($db, $competingLookup, $race)['status'] === 'duplicate' && $hubWrites === 2, 'The unique claim must also handle overlapping lookups.');
+$uncertain = $makeCall('timeout');
+$referenceBody = '';
+$searchResults = [];
+$unknownWrites = 0;
+$uncertainQueue = new HubSpotDeliveryQueue($db, static function (string $path, array $payload) use ($hubContact, &$referenceBody, &$searchResults, &$unknownWrites): array {
+    if ($path === '/crm/v3/objects/contacts/search') {
+        return ['results' => [$hubContact]];
+    }
+    if ($path === '/crm/v3/objects/calls/search') {
+        check($payload['filterGroups'][0]['filters'][0]['value'] === '500', 'Review must look on the original contact.');
+        return ['results' => $searchResults];
+    }
+    $unknownWrites++;
+    $referenceBody = $payload['properties']['hs_call_body'];
+    throw new RuntimeException('Response lost after create.');
+}, $credential);
+check($enqueue($uncertain) && $uncertainQueue->tick()['status'] === 'review', 'A timeout during a write must enter review.');
+check(!$enqueue($uncertain) && $uncertainQueue->tick() === null && $unknownWrites === 1, 'Ambiguous writes must not be replayed.');
+check($uncertainQueue->review($uncertain['key'])['status'] === 'review_no_match', 'No CRM match must persist without resending.');
+$searchResults = [
+    ['id' => '710', 'properties' => ['hs_call_body' => $referenceBody]],
+    ['id' => '711', 'properties' => ['hs_call_body' => $referenceBody]],
+];
+check($uncertainQueue->review($uncertain['key'])['status'] === 'review_multiple', 'Review must leave multiple matches unresolved.');
+$searchResults[1]['properties']['hs_call_body'] = 'Unrelated call';
+check($uncertainQueue->review($uncertain['key']) === ['status' => 'sent', 'remote_id' => '710'], 'A unique exact reference should link the existing call.');
+check($unknownWrites === 1, 'Review must never send a create request.');
 
-$rejectedKey = hash('sha256', 'rejected-retry');
-$rejectedCall = array_replace($hub, ['key' => $rejectedKey]);
-try {
-    HubSpotCalls::deliver($db, static function (string $path) use ($hubContact): array {
-        if (str_ends_with($path, '/search')) {
-            return ['results' => [$hubContact]];
-        }
-        throw new HubSpotRejected('HubSpot rejected request with HTTP 429.');
-    }, $rejectedCall);
-    throw new LogicException('Definite rejection must surface.');
-} catch (HubSpotRejected $expected) {
-}
-$rowStatus = $db->prepare('SELECT status FROM plg_hubspot_deliveries WHERE call_key = ?');
-$rowStatus->execute([$rejectedKey]);
-check($rowStatus->fetchColumn() === false, 'Definite 4xx/429 rejection must clear the claimed row so a retry can succeed.');
-check(HubSpotCalls::deliver($db, $hubRequest, $rejectedCall)['status'] === 'sent' && $hubWrites === 3, 'Retry after definite rejection must succeed.');
+$limited = $makeCall('rate-limit');
+$rateQueue = new HubSpotDeliveryQueue($db, static function (string $path) use ($hubContact): array {
+    if ($path === '/crm/v3/objects/contacts/search') {
+        return ['results' => [$hubContact]];
+    }
+    throw new HubSpotRateLimited(120);
+}, $credential);
+check($enqueue($limited) && $rateQueue->tick()['status'] === 'rate_limited', 'A definitive 429 must defer the delivery.');
+check($queue->tick() === null && $hubWrites === 1, 'The worker must wait for the account cooldown.');
+$db->exec('UPDATE plg_hubspot_queue SET due_at = NOW() - INTERVAL 1 SECOND');
+check($queue->tick()['status'] === 'sent' && $hubWrites === 2, 'The same delivery should run once the quota wait ends.');
+
+$crashed = $makeCall('worker-crash');
+check($enqueue($crashed), 'Crash fixture must be queued.');
+$db->prepare("UPDATE plg_hubspot_deliveries d JOIN plg_hubspot_queue q USING (call_key)
+              SET d.status = 'claimed', q.claimed_at = NOW() - INTERVAL 2 MINUTE, q.contact_id = '500' WHERE d.call_key = ?")
+   ->execute([$crashed['key']]);
+check($queue->tick() === null && $hubWrites === 2, 'An interrupted worker must never resend its claim.');
+$status = $db->prepare('SELECT status FROM plg_hubspot_deliveries WHERE call_key = ?');
+$status->execute([$crashed['key']]);
+check($status->fetchColumn() === 'review', 'A stale claim must become reviewable.');
+
+$old = $makeCall('old-credential');
+check(HubSpotDeliveryQueue::enqueue($db, $old, hash('sha256', 'old-credential')), 'Old credential fixture must be queued.');
+check($queue->tick()['status'] === 'configuration_changed' && $hubWrites === 2, 'Queued calls must not cross HubSpot credentials.');
 
 echo "CRM integrations OK\n";

@@ -8,3 +8,11 @@ CREATE TABLE IF NOT EXISTS `plg_cnam_cache` (
     PRIMARY KEY (`caller_number`),
     INDEX `idx_cnam_expires` (`expires_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `plg_cnam_provider_health` (
+    `provider` VARCHAR(32) NOT NULL,
+    `failures` TINYINT UNSIGNED NOT NULL,
+    `last_failure` DATETIME(6) NOT NULL,
+    `blocked_until` DATETIME(6) DEFAULT NULL,
+    PRIMARY KEY (`provider`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -309,7 +309,7 @@ final class TelegramInbox
             $this->thread($bot, $id, true);
             $revision = $this->revision();
             $this->query('UPDATE plg_tg_messages SET telegram_id=?,state=?,error_message=?,revision=? WHERE id=?',
-                [$remoteId, $failure ? 'failed' : 'sent', mb_substr($failure?->getMessage() ?? '', 0, 180), $revision, $job['message']]);
+                [$remoteId, $failure ? 'failed' : 'sent', mb_substr(($failure instanceof TelegramUnconfirmed ? '[unconfirmed] ' : '') . ($failure?->getMessage() ?? ''), 0, 180), $revision, $job['message']]);
             if ($remoteId && $upload) {
                 $this->query('INSERT INTO plg_tg_media VALUES (?,?,?,?)', [$job['message'], $upload['mime'], $upload['name'], $upload['data']]);
             }
@@ -362,6 +362,14 @@ final class TelegramInbox
             } else {
                 $messages = $this->rows($sql . ' AND m.revision>? ORDER BY m.id', [$id, $cursor, $threadSince]);
             }
+            foreach ($messages as &$message) {
+                $detail = (string) $message['error_message'];
+                if ($message['state'] === 'failed' && (str_starts_with($detail, '[unconfirmed] ') || $detail === 'Delivery unknown. Check before retrying.')) {
+                    $message['state'] = 'unconfirmed';
+                    $message['error_message'] = str_starts_with($detail, '[unconfirmed] ') ? substr($detail, 14) : $detail;
+                }
+            }
+            unset($message);
             if (!$before) {
                 $events = $this->rows("SELECT e.id,e.action,e.note,e.created_at,
                     COALESCE(NULLIF(a.full_name,''),a.username) AS actor,COALESCE(NULLIF(t.full_name,''),t.username) AS target
@@ -382,7 +390,7 @@ final class TelegramInbox
             $this->transaction(function () use ($item): void {
                 $this->thread((string) $item['bot_id'], (int) $item['thread_id'], true);
                 $rev = $this->revision();
-                if ($this->query("UPDATE plg_tg_messages SET state='failed',error_message='Delivery unknown. Check before retrying.',revision=?
+                if ($this->query("UPDATE plg_tg_messages SET state='failed',error_message='[unconfirmed] Delivery unknown. Check before retrying.',revision=?
                     WHERE id=? AND state='sending'", [$rev, $item['id']])->rowCount()) {
                     $this->query('UPDATE plg_tg_threads SET revision=? WHERE id=?', [$rev, $item['thread_id']]);
                 }

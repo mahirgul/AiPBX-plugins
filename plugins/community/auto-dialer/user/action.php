@@ -9,7 +9,7 @@ $adminAction = require dirname(__DIR__) . '/admin/action.php';
 
 return static function (string $slug, array $settings, array $user) use ($adminAction): array {
     $action = (string)($_POST['autodial_action'] ?? '');
-    if (!in_array($action, ['set_status', 'add_numbers', 'reset_numbers', 'import_db', 'export_csv'], true)) {
+    if (!in_array($action, ['set_status', 'add_numbers', 'reset_numbers', 'close_attempt_review', 'import_db', 'export_csv'], true)) {
         return [];
     }
     $campaignId = (int)($_POST['campaign_id'] ?? 0);

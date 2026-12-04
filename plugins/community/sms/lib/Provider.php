@@ -10,6 +10,8 @@ declare(strict_types=1);
  * A webhook request is passed as an array: url (as the provider called it), method, headers
  * (lower-case names), body (raw), post, query.
  */
+final class SmsDeliveryUnconfirmed extends RuntimeException {}
+
 abstract class SmsProvider
 {
     /** Sends HTTP requests; tests replace it. fn(string $method, string $url, array $headers, ?string $body): array{0: int, 1: string} */
@@ -83,6 +85,9 @@ abstract class SmsProvider
         $http = self::$http ?? [self::class, 'curl'];
         [$code, $answer] = $http($method, $url, $headers, $body);
         $json = json_decode($answer, true);
+        if ($code === 0 || $code >= 500) {
+            throw new SmsDeliveryUnconfirmed('The SMS provider did not confirm delivery. Check the conversation before retrying.');
+        }
         if ($code < 200 || $code >= 300) {
             // The providers' own words where they put them, else the answer as it came.
             $first = is_array($json) ? ($json['errors'][0] ?? $json['error'] ?? $json) : null;
@@ -90,7 +95,10 @@ abstract class SmsProvider
             $why = is_string($why) && $why !== '' ? $why : (is_array($json) ? json_encode($json, JSON_UNESCAPED_UNICODE) : trim($answer));
             throw new \RuntimeException(static::label() . " {$code}: " . mb_substr((string) $why, 0, 200));
         }
-        return is_array($json) ? $json : [];
+        if (!is_array($json)) {
+            throw new SmsDeliveryUnconfirmed('The SMS provider returned an incomplete response. Check the conversation before retrying.');
+        }
+        return $json;
     }
 
     /** @return array{0: int, 1: string} */
@@ -110,9 +118,8 @@ abstract class SmsProvider
         }
         $answer = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        $err = curl_error($ch);
         if ($answer === false) {
-            throw new \RuntimeException('SMS provider: ' . $err);
+            throw new SmsDeliveryUnconfirmed('The SMS provider did not confirm delivery. Check the conversation before retrying.');
         }
         return [$code, (string) $answer];
     }

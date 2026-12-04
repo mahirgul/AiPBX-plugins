@@ -471,6 +471,7 @@ final class WhatsAppInbox
 
         $mediaId = $provider = null;
         $failure = null;
+        $dispatchStarted = false;
         try {
             $payload = $job['payload'];
             if ($media) {
@@ -491,15 +492,20 @@ final class WhatsAppInbox
             if ($type !== 'template' && empty($current['window_open'])) {
                 throw new WhatsAppError('The 24-hour window is closed. Select an approved template.');
             }
+            $dispatchStarted = true;
             $provider = $api->send($job['number'], $job['peer'], $payload);
         } catch (Throwable $e) {
-            $failure = $e instanceof WhatsAppError ? $e : new WhatsAppError('Meta did not confirm the send.');
+            $failure = match (true) {
+                !$dispatchStarted => new WhatsAppError($e instanceof WhatsAppError ? $e->getMessage() : 'The message could not be prepared.'),
+                $e instanceof WhatsAppError => $e,
+                default => new WhatsAppUnconfirmed('Meta did not confirm the send.'),
+            };
         }
 
         $this->transaction(function () use ($job, $provider, $mediaId, $failure): void {
             $this->row('SELECT id FROM plg_wa_conversations WHERE id=? FOR UPDATE', [$job['conversation']]);
             $receipt = $provider !== null ? $this->receiptState($job['number_id'], $provider)
-                : ['status' => 'failed', 'error' => $failure?->getMessage() ?? 'Request failed'];
+                : ['status' => 'failed', 'error' => ($failure instanceof WhatsAppUnconfirmed ? '[unconfirmed] ' : '') . ($failure?->getMessage() ?? 'Request failed')];
             $rev = $this->revision();
             $this->query('UPDATE plg_wa_messages SET wa_message_id=?,wa_status=?,error_detail=?,media_id=?,revision=? WHERE id=?',
                 [$provider, $receipt['status'], mb_substr($receipt['error'], 0, 150), $mediaId, $rev, $job['message']]);
@@ -565,6 +571,14 @@ final class WhatsAppInbox
                 $messages = $this->rows($fields . ' AND m.revision>? AND m.revision<=? ORDER BY m.id',
                     [$conversation, $threadSince, $ceiling]);
             }
+            foreach ($messages as &$message) {
+                $detail = (string) $message['error_detail'];
+                if ($message['wa_status'] === 'failed' && (str_starts_with($detail, '[unconfirmed] ') || $detail === 'Delivery is unknown. Check before retrying.')) {
+                    $message['wa_status'] = 'unconfirmed';
+                    $message['error_detail'] = str_starts_with($detail, '[unconfirmed] ') ? substr($detail, 14) : $detail;
+                }
+            }
+            unset($message);
             if (!$before) {
                 $events = $this->rows("SELECT e.id,e.event_type,e.note,e.created_at,
                     COALESCE(NULLIF(a.full_name,''),a.username) AS actor,COALESCE(NULLIF(t.full_name,''),t.username) AS target
@@ -627,7 +641,7 @@ final class WhatsAppInbox
             $this->transaction(function () use ($item): void {
                 $this->row('SELECT id FROM plg_wa_conversations WHERE id=? FOR UPDATE', [$item['conversation_id']]);
                 $rev = $this->revision();
-                if ($this->query("UPDATE plg_wa_messages SET wa_status='failed',error_detail='Delivery is unknown. Check before retrying.',revision=?
+                if ($this->query("UPDATE plg_wa_messages SET wa_status='failed',error_detail='[unconfirmed] Delivery is unknown. Check before retrying.',revision=?
                     WHERE id=? AND wa_status='queued'", [$rev, $item['id']])->rowCount()) {
                     $this->query('UPDATE plg_wa_conversations SET revision=? WHERE id=?', [$rev, $item['conversation_id']]);
                 }

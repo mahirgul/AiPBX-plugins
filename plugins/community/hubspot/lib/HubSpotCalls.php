@@ -4,6 +4,14 @@ declare(strict_types=1);
 
 final class HubSpotRejected extends RuntimeException {}
 
+final class HubSpotRateLimited extends RuntimeException
+{
+    public function __construct(public readonly int $retryAfter)
+    {
+        parent::__construct('HubSpot rate limited the request.');
+    }
+}
+
 final class HubSpotCalls
 {
     private const API = 'https://api.hubapi.com';
@@ -28,6 +36,7 @@ final class HubSpotCalls
             $headers[] = 'Content-Type: application/json';
         }
         $body = '';
+        $retryAfter = null;
         $curl = curl_init(self::API . $path);
         if ($curl === false) {
             throw new RuntimeException('HubSpot HTTP client could not be initialized.');
@@ -42,6 +51,14 @@ final class HubSpotCalls
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_HEADERFUNCTION => static function ($handle, string $line) use (&$retryAfter): int {
+                if (str_starts_with($line, 'HTTP/')) {
+                    $retryAfter = null;
+                } elseif (stripos($line, 'Retry-After:') === 0) {
+                    $retryAfter = trim(substr($line, strlen('Retry-After:')));
+                }
+                return strlen($line);
+            },
             CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
                 if (strlen($body) + strlen($chunk) > 256 * 1024) {
                     return 0;
@@ -53,12 +70,17 @@ final class HubSpotCalls
         if ($payload !== null) {
             curl_setopt($curl, CURLOPT_POSTFIELDS, json_encode($payload, JSON_THROW_ON_ERROR));
         }
-        if (curl_exec($curl) === false) {
+        $complete = curl_exec($curl);
+        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        if ($status === 429) {
+            $date = $retryAfter === null ? false : strtotime($retryAfter);
+            $delay = ctype_digit((string) $retryAfter) ? (int) $retryAfter : ($date === false ? 60 : $date - time());
+            throw new HubSpotRateLimited(max(1, min(86400, $delay)));
+        }
+        if ($complete === false) {
             throw new RuntimeException('HubSpot did not return a complete response.');
         }
-
-        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        if (in_array($status, [400, 401, 403, 404, 422, 429], true)) {
+        if (in_array($status, [400, 401, 403, 404, 422], true)) {
             throw new HubSpotRejected("HubSpot rejected request with HTTP {$status}.");
         }
         if ($status < 200 || $status >= 300) {
@@ -167,54 +189,71 @@ final class HubSpotCalls
         return count($matches) === 1 ? $matches[0] : null;
     }
 
-    public static function deliver(PDO $db, callable $request, array $call): array
+    public static function writeCall(callable $request, array $call, string $contact): string
     {
-        $existing = $db->prepare('SELECT 1 FROM plg_hubspot_deliveries WHERE call_key = ?');
-        $existing->execute([$call['key']]);
-        if ($existing->fetchColumn()) {
-            return ['status' => 'duplicate'];
+        $properties = $call['properties'];
+        $properties['hs_call_body'] .= "\n" . self::reference($call['key']);
+        $result = $request('/crm/v3/objects/calls', [
+            'properties' => $properties,
+            'associations' => [[
+                'to' => ['id' => $contact],
+                'types' => [['associationCategory' => 'HUBSPOT_DEFINED', 'associationTypeId' => 194]],
+            ]],
+        ]);
+        $id = (string) ($result['id'] ?? '');
+        if (!preg_match('/\A[1-9][0-9]{0,31}\z/D', $id)) {
+            throw new RuntimeException('HubSpot did not return a call ID.');
         }
+        return $id;
+    }
 
-        $contact = self::findContact($request, $call['number'], $call['raw_number']);
-        if ($contact === null) {
-            return ['status' => 'no_unique_match'];
-        }
-
-        // Claim the call before the remote write. A timeout can mean the call was created.
-        // Keep ambiguous claims for review instead of sending a second write automatically.
-        try {
-            $db->prepare("INSERT INTO plg_hubspot_deliveries (call_key, status) VALUES (?, 'claimed')")
-                ->execute([$call['key']]);
-        } catch (PDOException $error) {
-            if (($error->errorInfo[1] ?? null) === 1062) {
-                return ['status' => 'duplicate'];
+    /** @return array{status: string, remote_id?: string} */
+    public static function reconcile(callable $request, string $key, string $contact, string $timestamp): array
+    {
+        $query = [
+            'filterGroups' => [['filters' => [
+                ['propertyName' => 'associations.contact', 'operator' => 'EQ', 'value' => $contact],
+                ['propertyName' => 'hs_timestamp', 'operator' => 'EQ', 'value' => (string) (strtotime($timestamp) * 1000)],
+            ]]],
+            'properties' => ['hs_call_body'],
+            'limit' => 50,
+        ];
+        $matches = [];
+        for ($page = 0; $page < 3; $page++) {
+            $response = $request('/crm/v3/objects/calls/search', $query);
+            if (!is_array($response['results'] ?? null)) {
+                throw new RuntimeException('HubSpot did not return a call search result.');
             }
-            throw $error;
-        }
-
-        try {
-            $result = $request('/crm/v3/objects/calls', [
-                'properties' => $call['properties'],
-                'associations' => [[
-                    'to' => ['id' => $contact],
-                    'types' => [['associationCategory' => 'HUBSPOT_DEFINED', 'associationTypeId' => 194]],
-                ]],
-            ]);
-            $id = (string) ($result['id'] ?? '');
-            if (!preg_match('/\A[0-9]{1,32}\z/D', $id)) {
-                throw new RuntimeException('HubSpot did not return a call ID.');
+            foreach ($response['results'] as $row) {
+                $body = $row['properties']['hs_call_body'] ?? '';
+                if (!is_string($body) || !in_array(self::reference($key), preg_split('/\R/', $body), true)) {
+                    continue;
+                }
+                $id = (string) ($row['id'] ?? '');
+                if (!preg_match('/\A[1-9][0-9]{0,31}\z/D', $id)) {
+                    throw new RuntimeException('HubSpot returned a call without a valid ID.');
+                }
+                $matches[$id] = $id;
             }
-        } catch (HubSpotRejected $error) {
-            $db->prepare('DELETE FROM plg_hubspot_deliveries WHERE call_key = ?')->execute([$call['key']]);
-            throw $error;
-        } catch (Throwable $error) {
-            $db->prepare("UPDATE plg_hubspot_deliveries SET status = 'review' WHERE call_key = ?")
-                ->execute([$call['key']]);
-            throw $error;
+            if (count($matches) > 1) {
+                return ['status' => 'review_multiple'];
+            }
+            $after = $response['paging']['next']['after'] ?? null;
+            if ($after === null) {
+                return $matches === []
+                    ? ['status' => 'review_no_match']
+                    : ['status' => 'sent', 'remote_id' => reset($matches)];
+            }
+            if (!ctype_digit((string) $after)) {
+                throw new RuntimeException('Invalid HubSpot call search pagination.');
+            }
+            $query['after'] = (int) $after;
         }
+        throw new RuntimeException('HubSpot search did not finish. Check the call in HubSpot.');
+    }
 
-        $db->prepare("UPDATE plg_hubspot_deliveries SET status = 'sent', remote_id = ? WHERE call_key = ?")
-            ->execute([$id, $call['key']]);
-        return ['status' => 'sent', 'remote_id' => $id];
+    private static function reference(string $key): string
+    {
+        return 'AiPBX reference: ' . $key;
     }
 }

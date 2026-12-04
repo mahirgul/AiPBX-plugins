@@ -114,7 +114,7 @@
         known.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.entry.localeCompare(b.entry) || Number(a.id) - Number(b.id));
         const view = byId('wa-timeline');
         view.replaceChildren();
-        const receipts = { queued: 'Sending', sent: '✓ Sent', delivered: '✓✓ Delivered', read: '✓✓ Read', failed: 'Failed' };
+        const receipts = { queued: 'Sending', sent: '✓ Sent', delivered: '✓✓ Delivered', read: '✓✓ Read', failed: 'Failed', unconfirmed: 'Delivery unconfirmed' };
         for (const item of known) {
             const line = document.createElement('li');
             if (item.entry === 'event') {
@@ -155,7 +155,9 @@
 
     function display() {
         const owns = !opening && thread?.status === 'assigned' && Number(thread.assigned_user_id) === owner;
-        const windowOpen = !!(thread && Number(thread.window_open));
+        const lastCustomer = Date.parse((thread?.last_customer_msg_at || '').replace(' ', 'T') + 'Z');
+        const minutesLeft = Math.max(0, Math.ceil((lastCustomer + 86400000 - Date.now()) / 60000));
+        const windowOpen = !!(thread && Number(thread.window_open)) && (!Number.isFinite(minutesLeft) || minutesLeft > 0);
         byId('wa-title').textContent = opening ? 'New template conversation' : (thread?.customer_name || (thread ? '+' + thread.customer_wa_id : 'Select a conversation'));
         if (!thread || opening) byId('wa-details').replaceChildren();
         byId('wa-actions').hidden = !thread || opening;
@@ -177,7 +179,8 @@
         composer.hidden = !(opening || owns);
         byId('wa-start').hidden = !opening;
         byId('wa-window').textContent = opening ? 'Select an approved template for a customer who has opted in.'
-            : (windowOpen ? '' : 'The 24-hour reply window is closed. Use an approved template.');
+            : (windowOpen && Number.isFinite(minutesLeft) ? 'Reply window closes in ' + Math.floor(minutesLeft / 60) + ' h ' + (minutesLeft % 60) + ' min.'
+                : (windowOpen ? '' : 'The 24-hour reply window is closed. Use an approved template.'));
         for (const option of mode.options) option.disabled = option.value !== 'template' && (opening || !windowOpen);
         if (mode.selectedOptions[0]?.disabled) mode.value = 'template';
         controls();

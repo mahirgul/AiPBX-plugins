@@ -28,7 +28,7 @@ final class CnamSignalwire extends CnamProvider
             && $this->setting('signalwire_token') !== '';
     }
 
-    public function lookup(string $number): ?string
+    protected function lookupName(string $number): ?string
     {
         $space = trim($this->setting('signalwire_space'));
         $projectId = trim($this->setting('signalwire_project_id'));
@@ -54,25 +54,17 @@ final class CnamSignalwire extends CnamProvider
             'Accept: application/json',
         ];
 
-        try {
-            [$code, $body] = $this->request('GET', $url, $headers, null, 1);
-            if ($code !== 200 || $body === '') {
-                return null;
-            }
-
-            $data = json_decode($body, true);
-            if (!is_array($data)) {
-                return null;
-            }
-
-            $name = $data['cnam']['caller_id'] ?? $data['cnam']['name'] ?? $data['cnam']['caller_name'] ?? $data['caller_name'] ?? null;
-            if (is_string($name) && $name !== '') {
-                return self::sanitizeName($name);
-            }
-
-            return null;
-        } catch (\Throwable $e) {
+        $body = $this->request('GET', $url, $headers);
+        if ($body === null) {
             return null;
         }
+
+        $data = self::jsonResponse($body);
+        $name = $data['cnam']['caller_id'] ?? $data['cnam']['name'] ?? $data['cnam']['caller_name'] ?? $data['caller_name'] ?? null;
+        if (is_string($name) && $name !== '') {
+            return self::sanitizeName($name);
+        }
+
+        return null;
     }
 }

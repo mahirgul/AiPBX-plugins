@@ -7,10 +7,10 @@ the community, so the list grows with what people actually use. Needs AiPBX 1.60
 
 1. Download this folder as a `.zip`, with `plugin.json` at its root, and upload it under **Integrations → Plugins**.
 2. Open **Integrations → SIP Provider Templates** and choose your provider.
-3. Read the settings, enter your server, login and country, and create the trunk.
+3. Enter your server, login and country. Select **Preview settings** to compare the template values with the proposed trunk, then enter the SIP password and confirm.
 4. Check it under **Trunks**, add an outbound route, and press **Apply**.
 
-The result is an ordinary trunk: you can change it, and it keeps working if you remove the plugin.
+The result is an ordinary trunk. You can edit it under **Trunks**. Template updates do not modify previously created trunks. Templates that fail to load are listed with their file name and validation errors.
 
 A template marked **Not tested with real calls** was written from the provider's documentation. Make a test call before
 you rely on it.

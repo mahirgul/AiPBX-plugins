@@ -47,24 +47,32 @@ final class UnifyWpiProvisioning
     }
 
     /** @return array{0: int, 1: string} HTTP status and optional WPI response */
-    public static function handle(array $settings, string $key, string $ip, string $body, callable $password): array
+    public static function handle(array $settings, string $key, string $ip, string $body, callable $password, ?callable $observe = null): array
     {
         $expected = strtolower(trim((string) ($settings['gateway_key'] ?? '')));
         if (!preg_match('/\A[0-9a-f]{64}\z/', $expected) || !hash_equals($expected, strtolower($key))) {
             return [404, ''];
         }
-        $device = self::devices((string) ($settings['devices'] ?? ''))[$ip] ?? null;
+        $device = self::enrollment((string) ($settings['devices'] ?? ''))['devices'][$ip] ?? null;
         if ($device === null) {
             return [404, ''];
         }
+        $report = static function (string $category, array $metadata = []) use ($observe, $device): void {
+            if ($observe !== null) {
+                $observe($device['mac'], $category, $metadata);
+            }
+        };
         if ($body === '' || strlen($body) > self::MAX_BODY) {
+            $report('invalid_request');
             return [$body === '' ? 400 : 413, ''];
         }
         $request = self::readMessage($body);
         if ($request === null) {
+            $report('invalid_request');
             return [400, ''];
         }
         if ($request['mac'] !== null && !hash_equals($device['mac'], $request['mac'])) {
+            $report('mac_mismatch');
             return [404, ''];
         }
 
@@ -73,52 +81,75 @@ final class UnifyWpiProvisioning
         }
         if ($request['mac'] === null || !preg_match('/\A(?:OpenStage \d|OpenScape Desk Phone IP\b)/i', $request['model'])
             || !preg_match('/\bSIP\b/i', $request['firmware']) || preg_match('/\bHFA\b/i', $request['firmware'])) {
+            $report('unsupported_device');
             return [404, ''];
         }
 
         $items = self::sipItems($settings, $device['extension']);
         if ($items === null) {
+            $report('invalid_registrar');
             return [503, ''];
         }
         if ($request['max_items'] >= 0 && $request['max_items'] < count($items) + 1) {
+            $report('phone_item_limit');
             // These related registrar and authentication items must go in one message.
             return [200, self::reply($request['nonce'])];
         }
         $secret = $password($device['extension']);
         if (!is_string($secret) || $secret === '' || preg_match('/[^\x20-\x7E]/', $secret)) {
+            $report('sip_identity_unavailable');
             return [404, ''];
         }
+        $report('configuration_sent', [
+            'model' => mb_substr($request['model'], 0, 60),
+            'firmware' => mb_substr($request['firmware'], 0, 60),
+        ]);
         return [200, self::reply($request['nonce'], $items + ['sip-pwd' => $secret])];
     }
 
-    private static function devices(string $source): array
+    /** Returns valid, unambiguous devices and row-numbered errors. */
+    public static function enrollment(string $source): array
     {
-        $rows = $ips = $macs = $extensions = [];
-        foreach (preg_split('/\R/', $source) ?: [] as $line) {
+        $rows = $errors = [];
+        $seen = ['ip' => [], 'mac' => [], 'extension' => []];
+        foreach (preg_split('/\R/', $source) ?: [] as $offset => $line) {
             if (trim($line) === '') {
                 continue;
             }
+            $number = $offset + 1;
             $parts = array_map('trim', explode(',', $line));
             if (count($parts) !== 3) {
+                $errors[$number][] = 'Use MAC, reserved IPv4 address, extension.';
                 continue;
             }
             [$mac, $ip, $extension] = $parts;
             $mac = self::mac($mac);
             if ($mac === null || !self::privateAddress($ip) || !preg_match('/\A[0-9]{3,6}\z/', $extension)) {
+                $errors[$number][] = 'Expected a valid MAC, private IPv4 address and 3–6 digit extension.';
                 continue;
             }
-            $ips[$ip] = ($ips[$ip] ?? 0) + 1;
-            $macs[$mac] = ($macs[$mac] ?? 0) + 1;
-            $extensions[$extension] = ($extensions[$extension] ?? 0) + 1;
-            $rows[] = [$ip, $mac, $extension];
-        }
-        $devices = [];
-        foreach ($rows as [$ip, $mac, $extension]) {
-            if ($ips[$ip] === 1 && $macs[$mac] === 1 && $extensions[$extension] === 1) {
-                $devices[$ip] = ['mac' => $mac, 'extension' => $extension];
+            $rows[$number] = ['ip' => $ip, 'mac' => $mac, 'extension' => $extension];
+            foreach ($rows[$number] as $field => $value) {
+                $seen[$field][$value][] = $number;
             }
         }
-        return $devices;
+        foreach ($seen as $field => $values) {
+            foreach ($values as $lines) {
+                if (count($lines) > 1) {
+                    foreach ($lines as $line) {
+                        $errors[$line][] = "Duplicate {$field} on lines " . implode(', ', $lines) . '.';
+                    }
+                }
+            }
+        }
+        $devices = [];
+        foreach ($rows as $line => $device) {
+            if (!isset($errors[$line])) {
+                $devices[$device['ip']] = $device;
+            }
+        }
+        ksort($errors);
+        return ['devices' => $devices, 'errors' => $errors];
     }
 
     private static function privateAddress(string $ip): bool

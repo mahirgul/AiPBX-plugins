@@ -43,6 +43,14 @@ return static function (string $path, array $settings): void {
             }
             $provisionedExtension = $extension;
             return !empty($phone['sip_secret']) ? (string) $phone['sip_secret'] : (string) $phone['sip_password'];
+        },
+        static function (string $mac, string $category, array $metadata): void {
+            try {
+                PluginManager::kvSet('unify-provisioning', $category === 'configuration_sent' ? 'device_success' : 'device_error',
+                    $mac, ['category' => $category, 'at' => time()] + $metadata);
+            } catch (Throwable $error) {
+                // A statistics write must never interrupt the phone response.
+            }
         }
     );
     if ($status === 200 && $provisionedExtension !== null && $xml !== '') {

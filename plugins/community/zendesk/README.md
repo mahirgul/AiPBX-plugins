@@ -18,3 +18,12 @@ check Zendesk before creating a replacement. The plugin stores the OAuth token e
 does not send recordings or transcripts.
 
 [Zendesk Ticketing API](https://developer.zendesk.com/api-reference/ticketing/introduction/#idempotency)
+
+
+Optional ticket routing is a JSON object such as
+\`{"did:+431234567":{"group_id":123,"priority":"high","tags":["sales"]}}\`.
+A matching queue rule takes precedence. The repeat-call window uses fixed UTC
+time buckets and one ticket per requester, DID and queue. Repeated calls in the
+same bucket share the ticket and do not append duplicate comments. An
+unconfirmed creation stays in review. Enter the existing Zendesk ticket ID to
+verify its external ID and link it without creating a replacement.

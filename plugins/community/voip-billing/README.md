@@ -34,3 +34,8 @@ php plugins/community/voip-billing/tests/billing.php
 ```
 
 > Note: `tests/billing.php` uses mocked HTTP responses (`BillingProvider::$http`) and an isolated DNS subprocess check; it does not send requests to a live ClientFence server or require a live MariaDB instance.
+
+Ledger amounts use integer ten-thousandths. Each call is rounded half-up to
+four decimal places, then the amounts in each rate tier are summed. Invoice
+lines round half-up to cents and the draft subtotal is the sum of those lines.
+The preview and ClientFence payload share the same line-item calculation.

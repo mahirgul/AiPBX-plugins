@@ -523,10 +523,24 @@ final class VoipBilling
     private static function parseDecimalRate(string $raw, string $fieldLabel): string
     {
         $val = str_replace(',', '.', trim($raw));
-        if (!preg_match('/^\d+(?:\.\d{1,4})?$/', $val)) {
-            throw new \InvalidArgumentException("{$fieldLabel} must be a non-negative number (up to 4 decimals).");
+        if (!preg_match('/^0*\d{1,6}(?:\.\d{1,4})?$/D', $val)) {
+            throw new \InvalidArgumentException("{$fieldLabel} must be a non-negative number within 999999.9999 (up to 4 decimals).");
         }
-        return number_format((float) $val, 4, '.', '');
+        return self::decimal(self::scaled($val), 4);
+    }
+
+    /** Convert a database decimal or a numeric API value to fixed-scale units. */
+    private static function scaled(int|float|string $value, int $scale = 4): int
+    {
+        $value = is_float($value) ? number_format($value, $scale, '.', '') : (string) $value;
+        [$whole, $fraction] = array_pad(explode('.', $value, 2), 2, '');
+        return (int) $whole * (10 ** $scale) + (int) substr(str_pad($fraction, $scale, '0'), 0, $scale);
+    }
+
+    private static function decimal(int $units, int $scale): string
+    {
+        $factor = 10 ** $scale;
+        return intdiv($units, $factor) . '.' . str_pad((string) ($units % $factor), $scale, '0', STR_PAD_LEFT);
     }
 
     /** @param array<string, mixed> $data */
@@ -589,9 +603,9 @@ final class VoipBilling
      * and finally global default rate.
      *
      * @param list<array<string, mixed>> $rates
-     * @return array{rate: float, prefix: string, label: string}
+     * @return array{rate: float, rate_units: int, prefix: string, label: string}
      */
-    public static function resolveRate(string $destination, array $rates, ?float $customerRate, float $defaultRate): array
+    public static function resolveRate(string $destination, array $rates, int|float|string|null $customerRate, int|float|string $defaultRate): array
     {
         $normalized = self::normalizeNumber($destination);
         $bestPrefix = '';
@@ -605,18 +619,18 @@ final class VoipBilling
             }
             if (str_starts_with($normalized, $prefix) && strlen($prefix) > strlen($bestPrefix)) {
                 $bestPrefix = $prefix;
-                $bestRate = (float) ($r['rate_per_minute'] ?? 0);
+                $bestRate = self::scaled($r['rate_per_minute'] ?? 0);
                 $bestLabel = trim((string) ($r['label'] ?? ''));
             }
         }
 
         if ($bestRate !== null) {
-            return ['rate' => $bestRate, 'prefix' => $bestPrefix, 'label' => $bestLabel];
+            return ['rate' => $bestRate / 10000.0, 'rate_units' => $bestRate, 'prefix' => $bestPrefix, 'label' => $bestLabel];
         }
         if ($customerRate !== null) {
-            return ['rate' => $customerRate, 'prefix' => '', 'label' => 'Customer rate'];
+            return ['rate' => (float) $customerRate, 'rate_units' => self::scaled($customerRate), 'prefix' => '', 'label' => 'Customer rate'];
         }
-        return ['rate' => $defaultRate, 'prefix' => '', 'label' => 'Default rate'];
+        return ['rate' => (float) $defaultRate, 'rate_units' => self::scaled($defaultRate), 'prefix' => '', 'label' => 'Default rate'];
     }
 
     /**
@@ -626,17 +640,30 @@ final class VoipBilling
      */
     public static function calculateCallBilling(int $billsec, float $ratePerMinute, int $incrementSeconds = 60): array
     {
+        $bill = self::priceCall($billsec, self::scaled(max(0.0, $ratePerMinute)), $incrementSeconds);
+        return ['billed_seconds' => $bill['billed_seconds'], 'billed_units' => $bill['billed_units'], 'amount' => $bill['amount_units'] / 10000.0];
+    }
+
+    private static function priceCall(int $billsec, int $rateUnits, int $incrementSeconds): array
+    {
         if ($billsec <= 0) {
-            return ['billed_seconds' => 0, 'billed_units' => 0, 'amount' => 0.0];
+            return ['billed_seconds' => 0, 'billed_units' => 0, 'amount_units' => 0];
         }
         $inc = $incrementSeconds === 1 ? 1 : 60;
-        $units = (int) ceil($billsec / $inc);
+        $units = intdiv($billsec, $inc) + (int) ($billsec % $inc !== 0);
         $billedSeconds = $units * $inc;
-        $amount = round(($billedSeconds / 60.0) * max(0.0, $ratePerMinute), 4);
+        $minutes = intdiv($billedSeconds, 60);
+        if ($rateUnits > 0 && $minutes > intdiv(999999999999, $rateUnits)) {
+            throw new OverflowException('The call charge exceeds the supported billing amount.');
+        }
+        $amount = $minutes * $rateUnits + intdiv(($billedSeconds % 60) * $rateUnits + 30, 60);
+        if ($amount > 999999999999) {
+            throw new OverflowException('The call charge exceeds the supported billing amount.');
+        }
         return [
             'billed_seconds' => $billedSeconds,
             'billed_units' => $units,
-            'amount' => $amount,
+            'amount_units' => $amount,
         ];
     }
 
@@ -679,7 +706,11 @@ final class VoipBilling
             $currency = 'USD';
         }
         $defaultRateRaw = trim((string) ($settings['default_rate_per_minute'] ?? '0.05'));
-        $defaultRate = is_numeric($defaultRateRaw) ? max(0.0, (float) $defaultRateRaw) : 0.05;
+        try {
+            $defaultRate = self::parseDecimalRate($defaultRateRaw, 'Default rate');
+        } catch (InvalidArgumentException $error) {
+            $defaultRate = '0.0500';
+        }
         $incrementSeconds = ((int) ($settings['billing_increment_seconds'] ?? 60)) === 1 ? 1 : 60;
         $defaultTaxed = ((string) ($settings['default_taxed'] ?? '1')) === '1';
 
@@ -705,7 +736,7 @@ final class VoipBilling
         $grouped = [];
         $totalCalls = 0;
         $totalBilledSeconds = 0;
-        $totalAmount = 0.0;
+        $totalCents = 0;
 
         foreach ($legsByLinkedId as $linkedid => $legs) {
             $lid = (string) $linkedid;
@@ -768,11 +799,11 @@ final class VoipBilling
             $cid = $extToCustomer[$originExt];
             $customer = $customerById[$cid];
             $custRate = ($customer['rate_per_minute'] !== null && $customer['rate_per_minute'] !== '')
-                ? (float) $customer['rate_per_minute']
+                ? (string) $customer['rate_per_minute']
                 : null;
 
             $rateInfo = self::resolveRate($destination, $rates, $custRate, $defaultRate);
-            $calc = self::calculateCallBilling($billsec, $rateInfo['rate'], $incrementSeconds);
+            $calc = self::priceCall($billsec, $rateInfo['rate_units'], $incrementSeconds);
 
             if (!isset($grouped[$cid])) {
                 $custTaxed = $customer['taxed'];
@@ -801,7 +832,9 @@ final class VoipBilling
                 'rate_per_minute' => $rateInfo['rate'],
                 'rate_prefix' => $rateInfo['prefix'],
                 'rate_label' => $rateInfo['label'],
-                'amount' => $calc['amount'],
+                'amount' => $calc['amount_units'] / 10000.0,
+                'amount_units' => $calc['amount_units'],
+                'rate_units' => $rateInfo['rate_units'],
             ];
 
             $grouped[$cid]['calls'][] = $callRecord;
@@ -809,7 +842,7 @@ final class VoipBilling
             $grouped[$cid]['raw_billsec'] += $billsec;
             $grouped[$cid]['billed_seconds'] += $calc['billed_seconds'];
 
-            $tierKey = $rateInfo['prefix'] . '|' . number_format($rateInfo['rate'], 4, '.', '');
+            $tierKey = $rateInfo['prefix'] . '|' . self::decimal($rateInfo['rate_units'], 4);
             if (!isset($grouped[$cid]['tiers'][$tierKey])) {
                 $grouped[$cid]['tiers'][$tierKey] = [
                     'prefix' => $rateInfo['prefix'],
@@ -818,22 +851,27 @@ final class VoipBilling
                     'call_count' => 0,
                     'billed_seconds' => 0,
                     'billed_units' => 0,
-                    'amount' => 0.0,
+                    'amount_units' => 0,
                 ];
             }
             $grouped[$cid]['tiers'][$tierKey]['call_count']++;
             $grouped[$cid]['tiers'][$tierKey]['billed_seconds'] += $calc['billed_seconds'];
             $grouped[$cid]['tiers'][$tierKey]['billed_units'] += $calc['billed_units'];
-            $grouped[$cid]['tiers'][$tierKey]['amount'] = round($grouped[$cid]['tiers'][$tierKey]['amount'] + $calc['amount'], 4);
+            $grouped[$cid]['tiers'][$tierKey]['amount_units'] += $calc['amount_units'];
 
             $totalCalls++;
             $totalBilledSeconds += $calc['billed_seconds'];
         }
 
         foreach ($grouped as &$g) {
+            foreach ($g['tiers'] as &$tier) {
+                $tier['amount'] = $tier['amount_units'] / 10000.0;
+            }
+            unset($tier);
             $g['items'] = self::buildInvoiceItems($g['tiers'], $g['taxed'], $incrementSeconds, $currency);
-            $g['total_amount'] = self::invoiceSubtotal($g['items']);
-            $totalAmount = round($totalAmount + $g['total_amount'], 2);
+            $cents = self::invoiceCents($g['items']);
+            $g['total_amount'] = $cents / 100.0;
+            $totalCents += $cents;
         }
         unset($g);
 
@@ -841,7 +879,7 @@ final class VoipBilling
             'customers' => $grouped,
             'total_calls' => $totalCalls,
             'total_billed_seconds' => $totalBilledSeconds,
-            'total_amount' => $totalAmount,
+            'total_amount' => $totalCents / 100.0,
             'currency' => $currency,
             'increment_seconds' => $incrementSeconds,
         ];
@@ -859,31 +897,31 @@ final class VoipBilling
         foreach ($tiers as $tier) {
             $prefix = (string) $tier['prefix'];
             $label = (string) $tier['label'];
-            $rate = (float) $tier['rate_per_minute'];
+            $rate = self::scaled($tier['rate_per_minute']);
             $calls = (int) $tier['call_count'];
             $billedSec = (int) $tier['billed_seconds'];
             $units = (int) $tier['billed_units'];
-            $tierAmount = (float) $tier['amount'];
+            $tierAmount = $tier['amount_units'] ?? self::scaled($tier['amount']);
 
             $desc = $label !== '' ? $label : ($prefix !== '' ? 'Prefix +' . $prefix : 'Standard');
             if ($prefix !== '' && !str_contains($desc, $prefix)) {
                 $desc .= ' (+' . $prefix . ')';
             }
 
-            if ($incrementSeconds === 60 && abs($rate - round($rate, 2)) < 0.00001) {
+            if ($incrementSeconds === 60 && $rate % 100 === 0) {
                 $items[] = [
                     'title' => sprintf('VoIP Outbound Calls — %s (%d calls)', $desc, $calls),
-                    'price' => round($rate, 2),
+                    'price' => intdiv($rate, 100) / 100.0,
                     'quantity' => $units,
                     'taxed' => $taxed,
                     'unit' => 'min',
                 ];
             } else {
                 $mins = number_format($billedSec / 60.0, 2, '.', '');
-                $rateStr = number_format($rate, 4, '.', '');
+                $rateStr = self::decimal($rate, 4);
                 $items[] = [
                     'title' => sprintf('VoIP Outbound Calls — %s (%d calls, %s min @ %s %s/min)', $desc, $calls, $mins, $rateStr, $currency),
-                    'price' => round($tierAmount, 2),
+                    'price' => intdiv($tierAmount + 50, 100) / 100.0,
                     'quantity' => 1,
                     'taxed' => $taxed,
                     'unit' => 'calls',
@@ -893,12 +931,12 @@ final class VoipBilling
         return $items;
     }
 
-    private static function invoiceSubtotal(array $items): float
+    private static function invoiceCents(array $items): int
     {
-        return round(array_sum(array_map(
-            static fn(array $item): float => round($item['price'] * $item['quantity'], 2),
+        return array_sum(array_map(
+            static fn(array $item): int => self::scaled($item['price'], 2) * $item['quantity'],
             $items
-        )), 2);
+        ));
     }
 
     /** Validates YYYY-MM-DD period dates. */
@@ -1074,7 +1112,7 @@ final class VoipBilling
         $created = 0;
         $failed = 0;
         $totalCalls = 0;
-        $totalAmount = 0.0;
+        $totalCents = 0;
         $errors = [];
         $invoices = [];
 
@@ -1164,8 +1202,8 @@ final class VoipBilling
                             (string) $call['calldate'],
                             (int) $call['billsec'],
                             (int) $call['billed_units'],
-                            number_format((float) $call['rate_per_minute'], 4, '.', ''),
-                            number_format((float) $call['amount'], 4, '.', ''),
+                            self::decimal($call['rate_units'], 4),
+                            self::decimal($call['amount_units'], 4),
                         ]);
                     } catch (\PDOException $dupEx) {
                         if ((string) $dupEx->getCode() === '23000' || str_contains($dupEx->getMessage(), 'Duplicate')) {
@@ -1177,7 +1215,7 @@ final class VoipBilling
                     $claimedCalls[] = $call;
                     $claimedBilledSec += (int) $call['billed_seconds'];
 
-                    $tierKey = $call['rate_prefix'] . '|' . number_format((float) $call['rate_per_minute'], 4, '.', '');
+                    $tierKey = $call['rate_prefix'] . '|' . self::decimal($call['rate_units'], 4);
                     if (!isset($claimedTiers[$tierKey])) {
                         $claimedTiers[$tierKey] = [
                             'prefix' => $call['rate_prefix'],
@@ -1186,13 +1224,13 @@ final class VoipBilling
                             'call_count' => 0,
                             'billed_seconds' => 0,
                             'billed_units' => 0,
-                            'amount' => 0.0,
+                            'amount_units' => 0,
                         ];
                     }
                     $claimedTiers[$tierKey]['call_count']++;
                     $claimedTiers[$tierKey]['billed_seconds'] += (int) $call['billed_seconds'];
                     $claimedTiers[$tierKey]['billed_units'] += (int) $call['billed_units'];
-                    $claimedTiers[$tierKey]['amount'] = round($claimedTiers[$tierKey]['amount'] + (float) $call['amount'], 4);
+                    $claimedTiers[$tierKey]['amount_units'] += $call['amount_units'];
                 }
 
                 if ($claimedCalls === []) {
@@ -1201,7 +1239,8 @@ final class VoipBilling
                 }
 
                 $items = self::buildInvoiceItems($claimedTiers, (bool) $group['taxed'], $incrementSeconds, $currency);
-                $claimedAmount = self::invoiceSubtotal($items);
+                $claimedCents = self::invoiceCents($items);
+                $claimedAmount = $claimedCents / 100.0;
                 $submissionLocked = self::lockSubmission($db, $invoiceId);
                 if (!$submissionLocked) {
                     throw new \RuntimeException('Draft submission is already in progress.');
@@ -1209,7 +1248,7 @@ final class VoipBilling
                 $reference = "VoIP {$start} to {$end} AiPBX " . bin2hex(random_bytes(12));
                 $db->prepare(
                     'UPDATE plg_billing_invoices SET external_invoice_id = ?, call_count = ?, billed_seconds = ?, total_amount = ? WHERE id = ?'
-                )->execute([$reference, count($claimedCalls), $claimedBilledSec, number_format($claimedAmount, 2, '.', ''), $invoiceId]);
+                )->execute([$reference, count($claimedCalls), $claimedBilledSec, self::decimal($claimedCents, 2), $invoiceId]);
                 $db->commit();
 
                 $extInvoiceId = $providerObj->createDraftInvoice(
@@ -1221,7 +1260,7 @@ final class VoipBilling
 
                 $created++;
                 $totalCalls += count($claimedCalls);
-                $totalAmount = round($totalAmount + $claimedAmount, 2);
+                $totalCents += $claimedCents;
                 $invoices[] = [
                     'id' => $invoiceId,
                     'customer_id' => (int) $customerId,
@@ -1281,7 +1320,7 @@ final class VoipBilling
             'created' => $created,
             'failed' => $failed,
             'total_calls' => $totalCalls,
-            'total_amount' => $totalAmount,
+            'total_amount' => $totalCents / 100.0,
             'errors' => $errors,
             'invoices' => $invoices,
         ];

@@ -34,4 +34,23 @@ check(Sms::receive($p, incoming('15550001111',''),$settings) === 1, 'Independent
 check(Sms::receive($p, incoming('15550001111','attack',['https://127.0.0.1/private']),$settings) === 1, 'Message lost on bad attachment');
 check((int)$db->query('SELECT COUNT(*) FROM plg_sms_media')->fetchColumn() === 0, 'Private media stored');
 check(str_contains($db->query("SELECT error FROM plg_sms_messages WHERE provider_id='attack'")->fetchColumn(), 'public address'), 'Attachment failure not recorded');
+$sentText = null;
+SmsProvider::$http = static function (string $method, string $url, array $headers, ?string $body) use (&$sentText): array {
+    $sentText = json_decode((string) $body, true)['Message'];
+    return [200, '{"status":"success","data":{"messageId":"long-outbound"}}'];
+};
+$text = str_repeat('Türkçe mesaj 🙂 ', 450);
+$messageId = Sms::send(['id' => 1, 'provider' => 'bulkvs', 'number' => '+15550001111'], '+15552223333', $text, [], 1,
+    ['bulkvs_username' => 'test', 'bulkvs_password' => 'test']);
+$stored = $db->prepare('SELECT body FROM plg_sms_messages WHERE id = ?');
+$stored->execute([$messageId]);
+check($stored->fetchColumn() === $sentText && $sentText === trim($text), 'Outgoing history differs from the full provider payload');
+$sentText = null;
+try {
+    Sms::send(['id' => 1, 'provider' => 'bulkvs', 'number' => '+15550001111'], '+15552223333', str_repeat('🙂', 17000), [], 1,
+        ['bulkvs_username' => 'test', 'bulkvs_password' => 'test']);
+    throw new RuntimeException('An oversized message was accepted');
+} catch (InvalidArgumentException $e) {
+    check($sentText === null, 'Oversized message reached the provider');
+}
 echo "OK: real schema, destination/provider scope, retries, long/missing IDs, attachment rejection\n";

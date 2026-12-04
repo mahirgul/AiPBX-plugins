@@ -86,7 +86,7 @@ echo uiPageHeader('fas fa-comment-sms', 'Messages');
                         endforeach; ?>
                         <div class="sms-meta">
                             <?php echo $h($m['created_at']); ?>
-                            <?php if ($m['direction'] === 'out'): ?> · <?php echo $h($m['status']); ?><?php endif; ?>
+                            <?php if ($m['direction'] === 'out'): ?> · <?php echo $h($m['status'] === 'unconfirmed' ? 'Delivery unconfirmed' : $m['status']); ?><?php endif; ?>
                             <?php if ($m['error'] !== ''): ?><div class="text-danger"><?php echo $h($m['error']); ?></div><?php endif; ?>
                         </div>
                     </div>
@@ -99,6 +99,7 @@ echo uiPageHeader('fas fa-comment-sms', 'Messages');
                     <input type="hidden" name="peer" value="<?php echo $h($peer); ?>">
                     <div class="form-group">
                         <textarea name="text" id="smsText" class="form-control" rows="3" maxlength="1600" placeholder="Message"></textarea>
+                        <small class="u-hint" id="sms-segments" aria-live="polite"></small>
                     </div>
                     <div class="form-group">
                         <input type="file" name="media[]" multiple accept="image/*,video/*,audio/*">

@@ -5,20 +5,21 @@
         "en": "Caller Name (CNAM)",
         "tr": "Arayan Adı (CNAM)"
     },
-    "version": "1.2.2",
+    "version": "1.2.3",
     "requires_aipbx": "1.72.12",
     "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/cnam",
     "type": "community",
     "category": "integration",
     "icon": "fas fa-id-card u-info",
-    "description": "Caller ID name lookup for inbound calls: checks active extensions & SMS contacts, then queries BulkVS, Telnyx, Twilio, Vonage, OpenCNAM, SignalWire, NumVerify, AbstractAPI, Openapi.com or custom URL with local caching to reduce costs.",
+    "description": "Caller ID name lookup for inbound calls: checks active extensions, PBX phonebook and SMS contacts, then queries BulkVS, Telnyx, Twilio, Vonage, OpenCNAM, SignalWire, NumVerify, AbstractAPI, Openapi.com or custom URL with local caching to reduce costs.",
     "description_i18n": {
-        "en": "Caller ID name lookup for inbound calls: checks active extensions & SMS contacts, then queries BulkVS, Telnyx, Twilio, Vonage, OpenCNAM, SignalWire, NumVerify, AbstractAPI, Openapi.com or custom URL with local caching to reduce costs.",
+        "en": "Caller ID name lookup for inbound calls: checks active extensions, PBX phonebook and SMS contacts, then queries BulkVS, Telnyx, Twilio, Vonage, OpenCNAM, SignalWire, NumVerify, AbstractAPI, Openapi.com or custom URL with local caching to reduce costs.",
         "tr": "Gelen aramalarda arayan adı sorgulaması: önce dahili rehberi kontrol eder, ardından BulkVS, Telnyx, Twilio, Vonage, OpenCNAM, SignalWire, NumVerify, AbstractAPI, Openapi.com veya özel URL ile sorgulayıp maliyeti düşürmek için önbelleğe alır."
     },
     "tables": [
-        "plg_cnam_cache"
+        "plg_cnam_cache",
+        "plg_cnam_provider_health"
     ],
     "scopes": [],
     "hooks": {
@@ -47,6 +48,18 @@
                 "custom": "Custom URL",
                 "phonebook_only": "Local Phonebook Only (Free)"
             }
+        },
+        {
+            "key": "provider_timeout_ms",
+            "type": "number",
+            "default": "1000",
+            "label": "Active provider timeout (100–1000 ms)"
+        },
+        {
+            "key": "default_country_code",
+            "type": "text",
+            "default": "",
+            "label": "Country calling code for local numbers starting with 0 (e.g. 43)"
         },
         {
             "key": "cache_days",

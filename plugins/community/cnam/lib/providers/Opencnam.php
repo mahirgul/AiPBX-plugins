@@ -26,7 +26,7 @@ final class CnamOpencnam extends CnamProvider
         return $this->setting('opencnam_account_sid') !== '' && $this->setting('opencnam_auth_token') !== '';
     }
 
-    public function lookup(string $number): ?string
+    protected function lookupName(string $number): ?string
     {
         $sid = $this->setting('opencnam_account_sid');
         $token = $this->setting('opencnam_auth_token');
@@ -45,19 +45,15 @@ final class CnamOpencnam extends CnamProvider
             'auth_token' => $token,
         ]);
 
-        try {
-            [$code, $body] = $this->request('GET', $url, [], null, 1);
-            if ($code !== 200 || $body === '') {
-                return null;
-            }
-
-            $data = json_decode($body, true);
-            if (is_array($data) && !empty($data['name'])) {
-                return self::sanitizeName((string) $data['name']);
-            }
-            return null;
-        } catch (\Throwable $e) {
+        $body = $this->request('GET', $url, []);
+        if ($body === null) {
             return null;
         }
+
+        $data = self::jsonResponse($body);
+        if (!empty($data['name'])) {
+            return self::sanitizeName((string) $data['name']);
+        }
+        return null;
     }
 }

@@ -85,14 +85,14 @@ if ($dsn !== '' || extension_loaded('pdo_sqlite')) {
         id ' . $idColumn . ',
         source VARCHAR(32) NOT NULL,
         external_id ' . $externalId . ',
-        display_name TEXT NOT NULL DEFAULT "",
-        first_name TEXT NOT NULL DEFAULT "",
-        last_name TEXT NOT NULL DEFAULT "",
-        company TEXT NOT NULL DEFAULT "",
-        phone_work TEXT NOT NULL DEFAULT "",
-        phone_mobile TEXT NOT NULL DEFAULT "",
-        phone_other TEXT NOT NULL DEFAULT "",
-        email TEXT NOT NULL DEFAULT "",
+        display_name VARCHAR(150) NOT NULL DEFAULT "",
+        first_name VARCHAR(80) NOT NULL DEFAULT "",
+        last_name VARCHAR(80) NOT NULL DEFAULT "",
+        company VARCHAR(120) NOT NULL DEFAULT "",
+        phone_work VARCHAR(40) NOT NULL DEFAULT "",
+        phone_mobile VARCHAR(40) NOT NULL DEFAULT "",
+        phone_other VARCHAR(40) NOT NULL DEFAULT "",
+        email VARCHAR(191) NOT NULL DEFAULT "",
         UNIQUE(source, external_id)
     )' . ($mysql ? ' DEFAULT CHARSET=utf8mb4' : ''));
     $pdo->exec("INSERT INTO phonebook_contacts (source, external_id, display_name, phone_work) VALUES ('ldap-sync', 'UserA', 'User A', '100')");

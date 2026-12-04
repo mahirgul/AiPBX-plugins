@@ -1,0 +1,1 @@
+../../../shared/inbox_core.js

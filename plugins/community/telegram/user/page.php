@@ -47,4 +47,5 @@ echo uiPageHeader('fab fa-telegram', 'Telegram Inbox');
         </form>
     </div>
 </section>
+<script src="/api/plugins/telegram/inbox_core.js?v=<?= filemtime(dirname(__DIR__) . '/public/inbox_core.js') ?>" defer></script>
 <script src="/api/plugins/telegram/inbox.js?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.js') ?>" defer></script>

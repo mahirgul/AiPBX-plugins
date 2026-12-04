@@ -4,7 +4,7 @@ require_once dirname(__DIR__) . '/lib/Inbox.php';
 
 return static function (string $path, array $settings): void {
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
-    if (in_array($path, ['inbox.js', 'admin.js'], true) && $method === 'GET') {
+    if (in_array($path, ['inbox.js', 'inbox_core.js', 'admin.js'], true) && $method === 'GET') {
         header('Content-Type: application/javascript; charset=utf-8');
         header('X-Content-Type-Options: nosniff');
         readfile(__DIR__ . '/' . $path);

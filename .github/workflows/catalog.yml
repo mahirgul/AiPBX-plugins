@@ -5,7 +5,7 @@ name: Community catalog
 on:
   push:
     branches: [main]
-    paths: ['plugins/community/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
+    paths: ['plugins/community/**', 'plugins/shared/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
   workflow_dispatch:
 
 permissions:
@@ -80,11 +80,15 @@ jobs:
           for dir in plugins/community/*/; do
             python3 .aipbx-core/scripts/check_plugins.py --path "$dir"
           done
+          node --check plugins/shared/inbox_core.js
+          node scripts/tests/inbox-core.mjs
           node --check plugins/community/telegram/public/inbox.js
+          node --check plugins/community/telegram/public/inbox_core.js
           node --check plugins/community/telegram/public/admin.js
           php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("TG_TEST_USER"), getenv("TG_TEST_PASSWORD")); $db->exec("CREATE DATABASE telegram_test CHARACTER SET utf8mb4");'
           php plugins/community/telegram/tests/database.php
           node --check plugins/community/whatsapp/public/inbox.js
+          node --check plugins/community/whatsapp/public/inbox_core.js
           node --check plugins/community/whatsapp/public/admin.js
           php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("WA_TEST_USER"), getenv("WA_TEST_PASSWORD")); $db->exec("CREATE DATABASE whatsapp_test CHARACTER SET utf8mb4");'
           php plugins/community/whatsapp/tests/database.php
@@ -121,6 +125,9 @@ jobs:
             test "$(sha256sum "dist/$asset" | cut -d' ' -f1)" = "$sha"
             test "$(unzip -p "dist/$asset" "$slug/plugin.json" | jq -r .version)" = "$version"
             test "$(unzip -p "dist/$asset" "$slug/plugin.json" | jq -r .slug)" = "$slug"
+            case "$slug" in
+              telegram|whatsapp) unzip -p "dist/$asset" "$slug/public/inbox_core.js" | cmp - plugins/shared/inbox_core.js ;;
+            esac
           done < <(jq -r '.plugins[] | [.slug, .version, .asset, .sha256] | @tsv' dist/catalog.json)
       - name: Publish
         env:

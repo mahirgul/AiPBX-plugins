@@ -1,9 +1,16 @@
 'use strict';
 
 (() => {
-    const element = id => document.getElementById(id);
-    const root = element('tg-inbox');
+    const root = document.getElementById('tg-inbox');
     if (!root) return;
+    const element = id => root.querySelector('#' + id);
+
+    // The transport, DOM helpers and the attachment download come from the shared inbox core;
+    // everything below it is Telegram's own rendering and controls.
+    const core = window.AiPBXInboxCore;
+    const {text, button} = core;
+    const request = core.transport({root, endpoint: '/apps/telegram', actionField: 'tg_action',
+        errorPrefix: 'The Telegram action failed.'});
 
     const owner = Number(root.dataset.agent);
     const threads = new Map(), messages = new Map(), events = new Map();
@@ -15,37 +22,6 @@
     let polling = false, sending = false, reachedStart = false, nonce = null;
 
     const feedback = value => { element('tg-feedback').textContent = value; };
-
-    async function request(action, params = {}, form = new FormData()) {
-        form.set('csrf_token', root.dataset.csrf);
-        form.set('tg_action', action);
-        for (const [key, value] of Object.entries(params)) form.set(key, value);
-        const response = await fetch('/apps/telegram', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
-            headers: {Accept: 'application/json'}, body: form});
-        if (action === 'attachment' && response.ok && response.headers.get('Content-Disposition')?.startsWith('attachment')) return response;
-        let data;
-        try { data = await response.json(); } catch { throw new Error('Refresh the inbox and sign in again if required.'); }
-        if (!response.ok || !data.success) {
-            const error = new Error(data.error || 'The Telegram action failed.');
-            error.confirmed = !data.unconfirmed && response.status < 500;
-            throw error;
-        }
-        return data;
-    }
-
-    function text(tag, value) {
-        const node = document.createElement(tag);
-        node.textContent = value;
-        return node;
-    }
-
-    function button(label, fn) {
-        const node = text('button', label);
-        node.type = 'button';
-        node.className = 'btn btn-secondary btn-sm';
-        node.addEventListener('click', fn);
-        return node;
-    }
 
     const title = entry => entry.customer_name || (entry.username ? '@' + entry.username : 'Telegram conversation ' + entry.id);
 
@@ -73,15 +49,7 @@
 
     async function attachment(id) {
         try {
-            const response = await request('attachment', {message: id});
-            const url = URL.createObjectURL(await response.blob());
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = response.headers.get('Content-Disposition').match(/filename="([A-Za-z0-9._-]+)"/)?.[1] || 'attachment';
-            document.body.append(link);
-            link.click();
-            link.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            await core.download(await request('attachment', {message: id}));
         } catch (error) { feedback(error.message); }
     }
 
@@ -150,6 +118,7 @@
 
     async function poll(force = false) {
         clearTimeout(timer);
+        if (!root.isConnected) return;
         if (polling || (document.hidden && !force)) {
             timer = setTimeout(poll, 3000);
             return;
@@ -158,6 +127,7 @@
         const id = selected;
         try {
             const data = await request('poll', {since: cursor, thread: id, thread_since: threadCursor});
+            if (!root.isConnected) return;
             if (bot && bot !== data.bot) {
                 bot = data.bot;
                 cursor = 0;
@@ -193,7 +163,7 @@
         } finally {
             polling = false;
             clearTimeout(timer);
-            timer = setTimeout(poll, 3000);
+            if (root.isConnected) timer = setTimeout(poll, 3000);
         }
     }
 
@@ -236,7 +206,7 @@
         event.preventDefault();
         if (sending) return;
         const control = element('tg-send');
-        nonce ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+        nonce ??= core.nonce();
         sending = true;
         control.disabled = true;
         try {
@@ -254,6 +224,6 @@
         }
     });
 
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(true); });
+    core.watchPage(root, poll, () => clearTimeout(timer));
     poll(true);
 })();

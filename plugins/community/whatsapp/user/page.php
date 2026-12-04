@@ -3,9 +3,10 @@
 $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
 ?>
-<section id="wa-inbox" class="u-grid-2" data-agent="<?= (int) $user['id'] ?>"
+<link rel="stylesheet" href="/api/plugins/whatsapp/inbox.css?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.css') ?>">
+<section id="wa-inbox" class="wa-app" data-agent="<?= (int) $user['id'] ?>"
     data-csrf="<?= $h($csrf_token) ?>" data-contact="<?= (string) ($settings['phonebook_match'] ?? '0') === '1' ? '1' : '0' ?>">
-    <aside class="card">
+    <aside class="card wa-side">
         <?= uiTabs([
             'queue' => ['label' => 'Queue', 'icon' => 'fa-inbox'],
             'mine' => ['label' => 'Mine', 'icon' => 'fa-user'],
@@ -15,23 +16,30 @@ echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
             <label class="form-group">Inbox
                 <select id="wa-number" class="form-control"><option value="">All available inboxes</option></select>
             </label>
-            <button type="button" class="btn btn-secondary btn-sm u-mb-10" id="wa-new">New template conversation</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="wa-new">New template conversation</button>
             <label class="form-group">Find conversations
                 <input id="wa-search" type="search" class="form-control" autocomplete="off">
             </label>
-            <div id="wa-list"></div>
+            <div id="wa-list" class="wa-thread-list"></div>
         </div>
     </aside>
-    <div class="card u-p-16">
-        <h3 id="wa-title">Select a conversation</h3>
-        <p id="wa-details" class="u-muted"></p>
+    <div class="card wa-chat">
+        <header class="wa-chat-head">
+            <div>
+                <h3 id="wa-title">Select a conversation</h3>
+                <p id="wa-details" class="u-muted"></p>
+            </div>
+            <div class="wa-chat-head-side">
+                <p id="wa-window" class="wa-window-note"></p>
+                <div id="wa-actions" class="u-flex-gap u-wrap" hidden>
+                    <button type="button" class="btn btn-primary btn-sm" data-thread-action="claim">Claim</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-thread-action="release">Release</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-thread-action="close">Resolve</button>
+                </div>
+            </div>
+        </header>
         <div id="wa-feedback" role="status" aria-live="polite"></div>
-        <div id="wa-actions" class="u-flex-gap u-wrap" hidden>
-            <button type="button" class="btn btn-primary btn-sm" data-thread-action="claim">Claim</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-thread-action="release">Release</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-thread-action="close">Resolve</button>
-        </div>
-        <form id="wa-transfer" class="u-flex-gap u-wrap u-mt-10" hidden>
+        <form id="wa-transfer" class="u-flex-gap u-wrap" hidden>
             <label>Hand off to
                 <select id="wa-agent" class="form-control" name="target" required></select>
             </label>
@@ -40,12 +48,15 @@ echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
             </label>
             <button type="submit" class="btn btn-secondary btn-sm">Transfer</button>
         </form>
-        <div id="wa-history" hidden>
-            <button type="button" class="btn btn-secondary btn-sm u-mt-10" id="wa-older" hidden>Load earlier messages</button>
-            <ol id="wa-timeline"></ol>
+        <div id="wa-history" class="wa-scroll" hidden>
+            <button type="button" class="btn btn-secondary btn-sm wa-older" id="wa-older" hidden>Load earlier messages</button>
+            <ol id="wa-timeline" class="wa-timeline"></ol>
         </div>
-        <form id="wa-composer" class="u-mt-10" hidden>
-            <p id="wa-window"></p>
+        <div id="wa-empty" class="wa-empty" hidden>
+            <i class="fab fa-whatsapp"></i>
+            <p>Select a conversation to read and answer it here.</p>
+        </div>
+        <form id="wa-composer" class="wa-composer" hidden>
             <div id="wa-start" hidden>
                 <label class="form-group">Recipient number
                     <input class="form-control" name="peer" type="tel" placeholder="+15551234567">
@@ -60,9 +71,15 @@ echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
             <label id="wa-text-label" class="form-group">Message or caption
                 <textarea class="form-control" name="text" rows="3" maxlength="4096"></textarea>
             </label>
-            <label id="wa-file-label" class="form-group" hidden>Attachment (up to 10 MB)
-                <input type="file" class="form-control" name="attachment" accept="image/jpeg,image/png,application/pdf,audio/ogg,audio/mpeg,audio/mp4,video/mp4">
-            </label>
+            <div id="wa-file-label" hidden>
+                <div id="wa-drop" class="wa-drop">
+                    <i class="fas fa-paperclip"></i>
+                    <span>Choose a file or drop it here — pictures, voice notes, video or PDF, up to 10 MB</span>
+                    <input type="file" id="wa-file" name="attachment"
+                        accept="image/jpeg,image/png,application/pdf,audio/ogg,audio/mpeg,audio/mp4,video/mp4">
+                </div>
+                <div id="wa-file-preview" class="wa-chip" hidden></div>
+            </div>
             <div id="wa-templates" hidden>
                 <label class="form-group">Approved template
                     <select class="form-control" id="wa-template"></select>
@@ -70,8 +87,12 @@ echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
                 <p id="wa-template-preview" class="u-muted"></p>
                 <div id="wa-variables"></div>
             </div>
-            <button type="submit" class="btn btn-primary" id="wa-send">Send</button>
+            <div class="wa-send-row">
+                <button type="submit" class="btn btn-primary" id="wa-send">Send</button>
+                <span class="wa-send-hint">Enter sends, Shift+Enter adds a line</span>
+            </div>
         </form>
     </div>
 </section>
+<script src="/api/plugins/whatsapp/inbox_core.js?v=<?= filemtime(dirname(__DIR__) . '/public/inbox_core.js') ?>" defer></script>
 <script src="/api/plugins/whatsapp/inbox.js?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.js') ?>" defer></script>

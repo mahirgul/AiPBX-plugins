@@ -3,6 +3,7 @@
 $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
 ?>
+<link rel="stylesheet" href="/api/plugins/whatsapp/inbox-lightbox.css?v=<?= filemtime(dirname(__DIR__) . '/public/inbox-lightbox.css') ?>">
 <link rel="stylesheet" href="/api/plugins/whatsapp/inbox.css?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.css') ?>">
 <section id="wa-inbox" class="wa-app" data-agent="<?= (int) $user['id'] ?>"
     data-csrf="<?= $h($csrf_token) ?>" data-contact="<?= (string) ($settings['phonebook_match'] ?? '0') === '1' ? '1' : '0' ?>">

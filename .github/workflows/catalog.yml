@@ -126,7 +126,11 @@ jobs:
             test "$(unzip -p "dist/$asset" "$slug/plugin.json" | jq -r .version)" = "$version"
             test "$(unzip -p "dist/$asset" "$slug/plugin.json" | jq -r .slug)" = "$slug"
             case "$slug" in
-              telegram|whatsapp) unzip -p "dist/$asset" "$slug/public/inbox_core.js" | cmp - plugins/shared/inbox_core.js ;;
+              telegram|whatsapp)
+                for shared in inbox_core.js inbox-lightbox.css; do
+                  unzip -p "dist/$asset" "$slug/public/$shared" | cmp - "plugins/shared/$shared"
+                done
+                ;;
             esac
           done < <(jq -r '.plugins[] | [.slug, .version, .asset, .sha256] | @tsv' dist/catalog.json)
       - name: Publish

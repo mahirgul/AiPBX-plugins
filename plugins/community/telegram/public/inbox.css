@@ -1,0 +1,60 @@
+/* Telegram inbox (user page) — inline media.
+   Uses the portal's CSS variables so it follows the theme; scoped to the timeline. */
+
+.tg-media {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 6px 0;
+}
+
+.tg-media img,
+.tg-media video {
+    display: block;
+    max-width: min(300px, 100%);
+    max-height: 320px;
+    border-radius: 8px;
+    background: var(--bg-input);
+}
+
+.tg-media img { cursor: zoom-in; }
+
+.tg-media audio { width: min(280px, 100%); }
+
+.tg-media-loading { font-size: 12px; color: var(--text-muted); padding: 6px 0; }
+
+.tg-media-row { display: flex; align-items: center; gap: 10px; }
+
+.tg-media-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--bg-input);
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.tg-media-doc { min-width: 0; display: flex; flex-direction: column; }
+
+.tg-media-doc span { font-size: 12.5px; font-weight: 600; word-break: break-all; }
+.tg-media-doc small { font-size: 11px; color: var(--text-muted); }
+
+.tg-media-save {
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 4px;
+    border-radius: 6px;
+    flex-shrink: 0;
+    align-self: flex-start;
+}
+
+.tg-media-save:hover { background: var(--bg-hover, var(--bg-input)); color: var(--text-main); }
+
+.tg-media-preview { border: 0; padding: 0; background: transparent; cursor: zoom-in; }
+
+.tg-media-error { font-size: 11px; color: var(--danger); margin: 2px 0 0; }

@@ -38,10 +38,8 @@
     let opening = false;
     let cursor = 0;
     let threadCursor = 0;
-    let busy = false;
     let sending = false;
     let pendingNonce = null;
-    let timer;
     let templateNumber = 0;
     let templates = [];
     let oldestFirst = false;
@@ -51,25 +49,9 @@
     const report = value => { byId('wa-feedback').textContent = value; };
 
     const receipts = { queued: 'Sending', sent: '✓ Sent', delivered: '✓✓ Delivered', read: '✓✓ Read', failed: 'Failed', unconfirmed: 'Delivery unconfirmed' };
-    const fileIcons = {pdf: 'fa-file-pdf', jpg: 'fa-file-image', jpeg: 'fa-file-image', png: 'fa-file-image',
-        ogg: 'fa-microphone', oga: 'fa-microphone', mp3: 'fa-file-audio', m4a: 'fa-file-audio', mp4: 'fa-file-video'};
     const acceptTypes = new Set(['image/jpeg', 'image/png', 'application/pdf', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4']);
     const acceptExtensions = {jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf',
         ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4'};
-
-    function iconFor(name, mime) {
-        const extension = String(name || '').split('.').pop().toLowerCase();
-        if (fileIcons[extension]) return fileIcons[extension];
-        if (mime === 'application/pdf') return 'fa-file-pdf';
-        if (mime === 'video/mp4') return 'fa-file-video';
-        if (String(mime || '').startsWith('audio/')) return 'fa-microphone';
-        if (String(mime || '').startsWith('image/')) return 'fa-file-image';
-        return 'fa-file';
-    }
-
-    function human(bytes) {
-        return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
-    }
 
     function clock(stamp) {
         if (!stamp) return '';
@@ -132,7 +114,7 @@
     // view — a long history of voice notes is not downloaded until it is looked at.
 
     function mediaBlob(item) {
-        return core.media.blob(String(item.id), async () => (await request('attachment', {message: item.id})).blob());
+        return core.media.attachment(String(item.id), () => request('attachment', {message: item.id}));
     }
 
     async function mountMedia(slot) {
@@ -167,9 +149,9 @@
             } else {
                 const row = node('div', 'wa-media-row');
                 const icon = node('div', 'wa-media-icon');
-                icon.append(node('i', 'fas ' + iconFor(item.filename, entry.blob.type)));
+                icon.append(node('i', 'fas ' + core.attachmentIcon(item.filename, entry.blob.type)));
                 const info = node('div', 'wa-media-doc');
-                info.append(node('span', null, item.filename || 'Document'), node('small', null, human(entry.blob.size)));
+                info.append(node('span', null, item.filename || 'Document'), node('small', null, core.attachmentSize(entry.blob.size)));
                 row.append(icon, info);
                 media.append(row);
             }
@@ -191,13 +173,9 @@
     async function saveMedia(item) {
         try {
             const entry = await mediaBlob(item);
-            const link = document.createElement('a');
-            link.href = entry.url;
-            link.download = item.filename
+            const name = item.filename
                 || 'whatsapp-' + item.msg_type + '.' + (String(entry.blob.type).split('/')[1] || 'bin');
-            document.body.append(link);
-            link.click();
-            link.remove();
+            core.saveAttachment(entry, name);
         } catch (error) { report(error.message); }
     }
 
@@ -261,11 +239,10 @@
         for (const media of timelineEl.querySelectorAll('audio, video')) {
             if (!media.paused) playing.set(media.closest('li')?.id, media.currentTime);
         }
-        const known = [...messages.values()].map(item => ({ ...item, entry: 'message' }))
-            .concat([...events.values()].map(item => ({ ...item, entry: 'event' })));
-        known.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.entry.localeCompare(b.entry) || Number(a.id) - Number(b.id));
         timelineEl.replaceChildren();
-        for (const item of known) timelineEl.append(item.entry === 'event' ? event(item) : bubble(item));
+        for (const {kind, row} of core.timelineRows(messages, events)) {
+            timelineEl.append(kind === 'event' ? event(row) : bubble(row));
+        }
         if (follow) historyEl.scrollTop = historyEl.scrollHeight;
         for (const [id, at] of playing) {
             const media = document.getElementById(id)?.querySelector('audio, video');
@@ -415,18 +392,7 @@
         }
     }
 
-    async function poll(force = false) {
-        clearTimeout(timer);
-        if (!root.isConnected) return;
-        if (document.hidden && !force) {
-            timer = setTimeout(poll, 3000);
-            return;
-        }
-        if (busy) {
-            timer = setTimeout(poll, 3000);
-            return;
-        }
-        busy = true;
+    const poll = core.polling(root, async () => {
         const id = selected;
         try {
             const data = await request('poll', { since: cursor, conversation: id, thread_since: threadCursor });
@@ -452,13 +418,13 @@
             }
             if (membershipChanged || data.threads.length || cursor === 0 || !byId('wa-list').children.length) list();
             display();
-        } catch (error) { report(error.message); }
-        finally {
-            busy = false;
-            clearTimeout(timer);
-            if (root.isConnected) timer = setTimeout(poll, 3000);
+        } catch (error) {
+            if (root.isConnected) report(error.message);
         }
-    }
+    }, () => {
+        core.media.clear();
+        clearChip();
+    });
 
     root.querySelector('.ui-tabs').addEventListener('tabchange', event => {
         queueMode = event.detail;
@@ -548,11 +514,11 @@
             fileChip.append(image);
         } else {
             const icon = node('div', 'wa-media-icon');
-            icon.append(node('i', 'fas ' + iconFor(file.name, file.type)));
+            icon.append(node('i', 'fas ' + core.attachmentIcon(file.name, file.type)));
             fileChip.append(icon);
         }
         const info = node('div', 'wa-media-doc');
-        info.append(node('span', null, file.name), node('small', null, human(file.size)));
+        info.append(node('span', null, file.name), node('small', null, core.attachmentSize(file.size)));
         const remove = node('button', null);
         remove.type = 'button';
         remove.title = 'Remove attachment';
@@ -667,10 +633,5 @@
         }
     });
 
-    core.watchPage(root, poll, () => {
-        clearTimeout(timer);
-        core.media.clear();
-        clearChip();
-    });
     poll(true);
 })();

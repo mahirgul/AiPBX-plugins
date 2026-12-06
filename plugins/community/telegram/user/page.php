@@ -3,6 +3,8 @@
 $h = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 echo uiPageHeader('fab fa-telegram', 'Telegram Inbox');
 ?>
+<link rel="stylesheet" href="/api/plugins/telegram/inbox-lightbox.css?v=<?= filemtime(dirname(__DIR__) . '/public/inbox-lightbox.css') ?>">
+<link rel="stylesheet" href="/api/plugins/telegram/inbox.css?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.css') ?>">
 <section id="tg-inbox" class="u-grid-2" data-agent="<?= (int) $user['id'] ?>" data-csrf="<?= $h($csrf_token) ?>">
     <aside class="card">
         <?= uiTabs([

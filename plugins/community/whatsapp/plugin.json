@@ -5,7 +5,7 @@
         "en": "WhatsApp Business",
         "tr": "WhatsApp Business"
     },
-    "version": "0.2.0",
+    "version": "0.2.1",
     "requires_aipbx": "1.71.0",
     "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/whatsapp",

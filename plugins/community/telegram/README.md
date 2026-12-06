@@ -40,9 +40,11 @@ registration again. Each bot's conversation history is kept separately.
   transfer or resolve.
 - Send text up to 4,096 characters or a supported attachment up to 10 MB, subject
   to PHP upload settings. Captions allow up to 1,024 characters. Supported files
-  include JPEG, PNG, WebP, PDF, Ogg audio, MP3, MP4 and M4A. Attachments are shared
-  as documents when sent, and are served only through the authenticated inbox.
-  Validated attachments are stored in the plugin database.
+  include JPEG, PNG, WebP, PDF, Ogg audio, MP3, MP4 and M4A. Images, audio and
+  video play inline in the timeline; other files show a name and size card. Media
+  loads when the message scrolls into view and can be saved from the same row.
+  Attachments are shared as documents when sent, and are served only through the
+  authenticated inbox. Validated attachments are stored in the plugin database.
 - Telegram acceptance is shown as **Sent to Telegram**. The plugin does not
   present a customer read or delivery receipt.
 - Optional email alerts notify eligible agents about queue arrivals and handoffs

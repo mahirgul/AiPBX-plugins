@@ -340,24 +340,7 @@
 .wa-send-row .btn { margin: 0; }
 .wa-send-hint { font-size: 11px; color: var(--text-muted); }
 
-/* Full-screen media viewer (shared core lightbox) */
-
-.inbox-lightbox {
-    position: fixed;
-    inset: 0;
-    z-index: 1200;
-    background: rgba(0, 0, 0, 0.85);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: zoom-out;
-    padding: 24px;
-}
-
 .wa-media-preview { border: 0; padding: 0; background: transparent; cursor: zoom-in; }
-.inbox-lightbox > .btn { position: absolute; top: 16px; right: 16px; }
-
-.inbox-lightbox img { max-width: 100%; max-height: 100%; border-radius: 6px; }
 
 /* Narrow screens: the conversation list collapses above the chat panel */
 

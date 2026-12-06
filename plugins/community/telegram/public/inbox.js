@@ -5,7 +5,7 @@
     if (!root) return;
     const element = id => root.querySelector('#' + id);
 
-    // The transport, DOM helpers and the attachment download come from the shared inbox core;
+    // The transport, DOM helpers and the shared media cache come from the inbox core;
     // everything below it is Telegram's own rendering and controls.
     const core = window.AiPBXInboxCore;
     const {text, button} = core;
@@ -16,10 +16,11 @@
     const threads = new Map(), messages = new Map(), events = new Map();
     const composer = element('tg-compose');
     const transfer = element('tg-transfer');
+    const timelineEl = element('tg-timeline');
     let bot = '', filter = 'queued';
     let selected = Number(new URLSearchParams(location.search).get('thread')) || 0;
-    let thread = null, cursor = 0, threadCursor = 0, timer;
-    let polling = false, sending = false, reachedStart = false, nonce = null;
+    let thread = null, cursor = 0, threadCursor = 0;
+    let sending = false, reachedStart = false, nonce = null;
 
     const feedback = value => { element('tg-feedback').textContent = value; };
 
@@ -47,20 +48,121 @@
         }
     }
 
-    async function attachment(id) {
+    // --- Inline media -------------------------------------------------------
+    // Attachments are served only through the signed-in POST action, so they are
+    // fetched once as blobs (core.media caches the object URLs) and mounted when
+    // the message scrolls into view; a long history is not downloaded up front.
+
+    function mediaBlob(row) {
+        return core.media.attachment(String(row.id), () => request('attachment', {message: row.id}));
+    }
+
+    // Playback continues when the timeline re-renders because a new message arrived.
+    const resume = new Map();
+
+    function player(kind, row, entry) {
+        const media = document.createElement(kind);
+        media.controls = true;
+        media.preload = 'metadata';
+        media.src = entry.url;
+        const state = resume.get(String(row.id));
+        if (state) {
+            media.addEventListener('loadedmetadata', () => {
+                media.currentTime = state.time;
+                if (state.playing) media.play().catch(() => {});
+            }, {once: true});
+        }
+        return media;
+    }
+
+    function mediaNode(row, entry) {
+        const media = document.createElement('div');
+        media.className = 'tg-media';
+        const name = entry.filename || row.file_name || 'Attachment';
+        const kind = String(entry.blob.type || '').split('/')[0];
+        if (kind === 'image') {
+            const image = document.createElement('img');
+            image.src = entry.url;
+            image.alt = name;
+            const open = document.createElement('button');
+            open.type = 'button';
+            open.className = 'tg-media-preview';
+            open.setAttribute('aria-label', 'Open attachment preview');
+            open.addEventListener('click', () => core.lightbox(entry.url));
+            open.append(image);
+            media.append(open);
+        } else if (kind === 'audio' || kind === 'video') {
+            media.append(player(kind, row, entry));
+        } else {
+            const wrap = document.createElement('div');
+            wrap.className = 'tg-media-row';
+            const icon = document.createElement('div');
+            icon.className = 'tg-media-icon';
+            const glyph = document.createElement('i');
+            glyph.className = 'fas ' + core.attachmentIcon(name, entry.blob.type);
+            icon.append(glyph);
+            const info = document.createElement('div');
+            info.className = 'tg-media-doc';
+            info.append(text('span', name), text('small', core.attachmentSize(entry.blob.size)));
+            wrap.append(icon, info);
+            media.append(wrap);
+        }
+        const save = document.createElement('button');
+        save.type = 'button';
+        save.className = 'tg-media-save';
+        save.title = 'Save attachment';
+        save.setAttribute('aria-label', 'Save ' + name);
+        const download = document.createElement('i');
+        download.className = 'fas fa-download';
+        save.append(download);
+        save.addEventListener('click', () => core.saveAttachment(entry));
+        media.append(save);
+        return media;
+    }
+
+    const lazy = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            lazy.unobserve(entry.target);
+            mountMedia(entry.target);
+        }
+    }, {rootMargin: '320px'}) : null;
+
+    async function mountMedia(slot) {
+        const row = slot.item;
         try {
-            await core.download(await request('attachment', {message: id}));
-        } catch (error) { feedback(error.message); }
+            const entry = await mediaBlob(row);
+            if (!slot.isConnected) return;
+            slot.replaceWith(mediaNode(row, entry));
+        } catch (error) {
+            if (!slot.isConnected) return;
+            slot.className = 'tg-media-error';
+            slot.textContent = error.message;
+        }
+    }
+
+    function mediaSlot(row) {
+        const slot = document.createElement('div');
+        slot.className = 'tg-media-loading';
+        slot.textContent = 'Loading ' + (row.file_name || 'attachment') + '…';
+        slot.item = row;
+        if (lazy) lazy.observe(slot); else mountMedia(slot);
+        return slot;
     }
 
     function renderTimeline() {
-        const rows = [...messages.values()].map(item => ({...item, kind: 'message'}))
-            .concat([...events.values()].map(item => ({...item, kind: 'event'})));
-        rows.sort((a,b) => a.created_at.localeCompare(b.created_at) || a.kind.localeCompare(b.kind) || Number(a.id) - Number(b.id));
+        for (const media of timelineEl.querySelectorAll('audio, video')) {
+            const id = media.closest('li')?.dataset.id;
+            if (id && media.readyState > 0) {
+                resume.set(id, {time: media.currentTime, playing: !media.paused && !media.ended});
+            }
+        }
+        // The timeline is rebuilt on each new message; re-observe the fresh slots only.
+        lazy?.disconnect();
         const nodes = [];
-        for (const row of rows) {
+        for (const {kind, row} of core.timelineRows(messages, events)) {
             const line = document.createElement('li');
-            if (row.kind === 'event') {
+            if (kind === 'event') {
                 const actions = {claimed:'claimed', released:'released', resolved:'resolved', reopened:'reopened', transferred:'handed off'};
                 line.append(text('small', row.created_at + ' UTC · ' + (row.actor || 'System') + ' ' + actions[row.action]
                     + ' the conversation' + (row.target && row.action === 'transferred' ? ' to ' + row.target : '')));
@@ -68,13 +170,15 @@
             } else {
                 const states = {sending:'Sending', sent:'Sent to Telegram', failed:'Failed', unconfirmed:'Delivery unconfirmed'};
                 const label = row.direction === 'out' ? (row.sender || 'Agent') + ' · ' + states[row.state] : 'Customer';
-                line.append(text('small', row.created_at + ' UTC · ' + label), text('p', row.body || row.file_name));
+                line.dataset.id = String(row.id);
+                line.append(text('small', row.created_at + ' UTC · ' + label));
+                if (row.body) line.append(text('p', row.body));
                 if (row.error_message) line.append(text('small', row.error_message));
-                if (Number(row.has_file)) line.append(button('Download ' + (row.file_name || 'attachment'), () => attachment(row.id)));
+                if (Number(row.has_file)) line.append(mediaSlot(row));
             }
             nodes.push(line);
         }
-        element('tg-timeline').replaceChildren(...nodes);
+        timelineEl.replaceChildren(...nodes);
         element('tg-older').hidden = messages.size < 50 || reachedStart;
     }
 
@@ -100,11 +204,13 @@
         threadCursor = 0;
         reachedStart = false;
         messages.clear(); events.clear();
+        core.media.clear();
         composer.reset();
         transfer.reset();
         nonce = null;
         display();
         renderTimeline();
+        resume.clear();
     }
 
     function choose(id) {
@@ -116,14 +222,7 @@
         poll(true);
     }
 
-    async function poll(force = false) {
-        clearTimeout(timer);
-        if (!root.isConnected) return;
-        if (polling || (document.hidden && !force)) {
-            timer = setTimeout(poll, 3000);
-            return;
-        }
-        polling = true;
+    const poll = core.polling(root, async () => {
         const id = selected;
         try {
             const data = await request('poll', {since: cursor, thread: id, thread_since: threadCursor});
@@ -153,6 +252,7 @@
                 display(data.agents);
             }
         } catch (error) {
+            if (!root.isConnected) return;
             if (error.confirmed) {
                 cursor = 0;
                 threads.clear();
@@ -160,12 +260,12 @@
                 renderList();
             }
             feedback(error.message);
-        } finally {
-            polling = false;
-            clearTimeout(timer);
-            if (root.isConnected) timer = setTimeout(poll, 3000);
         }
-    }
+    }, () => {
+        lazy?.disconnect();
+        core.media.clear();
+        resume.clear();
+    });
 
     async function change(action, control, form) {
         control.disabled = true;
@@ -224,6 +324,5 @@
         }
     });
 
-    core.watchPage(root, poll, () => clearTimeout(timer));
     poll(true);
 })();

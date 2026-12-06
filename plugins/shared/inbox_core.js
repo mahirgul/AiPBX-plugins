@@ -2,7 +2,7 @@
 
 /**
  * Shared core of the WhatsApp and Telegram inboxes: the POST transport with the CSRF token and
- * the JSON error unwrap, the small DOM helpers, the attachment download and the send nonce.
+ * the JSON error unwrap, polling, timeline ordering, DOM helpers, downloads and send nonces.
  * One file, symlinked into public/ of every inbox plugin and shipped inside its ZIP that way.
  *
  * Each inbox keeps its own rendering and controls on top of it: the two providers name their
@@ -38,18 +38,64 @@ window.AiPBXInboxCore = {
         };
     },
 
-    watchPage(root, refresh, dispose) {
+    /**
+     * Run one refresh at a time. If an agent changes thread or completes an
+     * action during a request, queue a single forced refresh for its result.
+     */
+    polling(root, refresh, dispose = () => {}) {
         const life = new AbortController();
-        const check = () => {
-            if (root.isConnected) return true;
+        let timer, running = false, queued = false;
+        const stopIfDetached = () => {
+            if (life.signal.aborted) return true;
+            if (root.isConnected) return false;
             life.abort();
+            clearTimeout(timer);
             dispose();
-            return false;
+            return true;
         };
-        document.addEventListener('spa:pageLoaded', check, {signal: life.signal});
+        const schedule = () => { timer = setTimeout(poll, 3000); };
+
+        async function poll(force = false) {
+            clearTimeout(timer);
+            if (stopIfDetached()) return;
+            if (running) {
+                if (force) queued = true;
+                return;
+            }
+            if (document.hidden && !force) {
+                schedule();
+                return;
+            }
+            running = true;
+            try {
+                await refresh();
+            } finally {
+                running = false;
+                if (!stopIfDetached()) {
+                    if (queued) {
+                        queued = false;
+                        void poll(true);
+                    } else {
+                        schedule();
+                    }
+                }
+            }
+        }
+
+        document.addEventListener('spa:pageLoaded', stopIfDetached, {signal: life.signal});
         document.addEventListener('visibilitychange', () => {
-            if (check() && !document.hidden) refresh(true);
+            if (!stopIfDetached() && !document.hidden) poll(true);
         }, {signal: life.signal});
+        return poll;
+    },
+
+    timelineRows(messages, events) {
+        const rows = [
+            ...Array.from(messages.values(), row => ({kind: 'message', row})),
+            ...Array.from(events.values(), row => ({kind: 'event', row})),
+        ];
+        return rows.sort((a, b) => a.row.created_at.localeCompare(b.row.created_at)
+            || a.kind.localeCompare(b.kind) || Number(a.row.id) - Number(b.row.id));
     },
 
     text(tag, value) {
@@ -67,19 +113,32 @@ window.AiPBXInboxCore = {
         return node;
     },
 
-    /**
-     * Saves an attachment response as a download: a blob URL clicked programmatically and
-     * revoked ten seconds later, with the file name the server sent.
-     */
-    async download(response) {
-        const url = URL.createObjectURL(await response.blob());
+    /** Save an already loaded attachment using its cached object URL. */
+    saveAttachment(entry, filename = entry.filename || 'attachment') {
         const link = document.createElement('a');
-        link.href = url;
-        link.download = response.headers.get('Content-Disposition')?.match(/filename="([A-Za-z0-9._-]+)"/)?.[1] || 'attachment';
+        link.href = entry.url;
+        link.download = filename;
         document.body.append(link);
         link.click();
         link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
+    },
+
+    attachmentIcon(name, mime) {
+        const extension = String(name || '').split('.').pop().toLowerCase();
+        const icons = {
+            pdf: 'fa-file-pdf', jpg: 'fa-file-image', jpeg: 'fa-file-image', png: 'fa-file-image',
+            ogg: 'fa-microphone', oga: 'fa-microphone', mp3: 'fa-file-audio', m4a: 'fa-file-audio', mp4: 'fa-file-video',
+        };
+        if (Object.hasOwn(icons, extension)) return icons[extension];
+        if (mime === 'application/pdf') return 'fa-file-pdf';
+        if (mime === 'video/mp4') return 'fa-file-video';
+        if (String(mime || '').startsWith('audio/')) return 'fa-microphone';
+        if (String(mime || '').startsWith('image/')) return 'fa-file-image';
+        return 'fa-file';
+    },
+
+    attachmentSize(bytes) {
+        return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
     },
 
     /**
@@ -96,7 +155,7 @@ window.AiPBXInboxCore = {
      * POST action, so they cannot be <img src> URLs: they are fetched once as blobs and turned
      * into page-local object URLs, which are cached here per message id. Rendering the timeline
      * again then costs no new request, and saving/dropping a URL keeps it valid until clear().
-     * trim() evicts the oldest entries so one thread of voice notes cannot grow without bound.
+     * The cache evicts the oldest entries so one thread of voice notes cannot grow without bound.
      */
     media: {
         entries: new Map(),
@@ -110,7 +169,7 @@ window.AiPBXInboxCore = {
          * its save button is clicked) share a single fetch, and the finished entry is cached
          * until the budget (48 entries or 64 MB) or clear() drops it.
          */
-        async blob(id, fetcher) {
+        async attachment(id, fetcher) {
             if (this.entries.has(id)) {
                 return this.entries.get(id);
             }
@@ -118,9 +177,11 @@ window.AiPBXInboxCore = {
             if (!load) {
                 const generation = this.generation;
                 load = (async () => {
-                    const blob = await fetcher();
+                    const response = await fetcher();
+                    const blob = await response.blob();
                     if (generation !== this.generation) throw new DOMException('Conversation changed', 'AbortError');
-                    const entry = {url: URL.createObjectURL(blob), blob};
+                    const filename = response.headers.get('Content-Disposition')?.match(/filename="([A-Za-z0-9._-]+)"/)?.[1];
+                    const entry = {url: URL.createObjectURL(blob), blob, filename};
                     this.entries.set(id, entry);
                     this.bytes += blob.size;
                     for (const [key, oldest] of this.entries) {

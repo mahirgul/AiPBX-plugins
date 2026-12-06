@@ -10,6 +10,12 @@ return static function (string $path, array $settings): void {
         readfile(__DIR__ . '/' . $path);
         return;
     }
+    if (in_array($path, ['inbox.css', 'inbox-lightbox.css'], true) && $method === 'GET') {
+        header('Content-Type: text/css; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        readfile(__DIR__ . '/' . $path);
+        return;
+    }
     header('Content-Type: text/plain; charset=utf-8');
     if ($path !== 'webhook') {
         http_response_code(404);

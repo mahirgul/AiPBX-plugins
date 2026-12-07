@@ -46,14 +46,12 @@ CREATE TABLE IF NOT EXISTS `plg_autodial_campaign_ext` (
     `manager_users` VARCHAR(500) NOT NULL DEFAULT '',
     `manager_roles` VARCHAR(500) NOT NULL DEFAULT '',
     `source_type` VARCHAR(10) NOT NULL DEFAULT 'text',
-    `db_id` INT DEFAULT NULL,
-    `query_sql` TEXT NULL,
+    `query_key` VARCHAR(40) NOT NULL DEFAULT '',
     `refresh_min` INT NOT NULL DEFAULT 0,
     `last_refresh_at` DATETIME DEFAULT NULL,
     `last_error` VARCHAR(255) NOT NULL DEFAULT '',
     `webhook` TINYINT(1) NOT NULL DEFAULT 1,
-    `writeback_db_id` INT DEFAULT NULL,
-    `writeback_sql` TEXT NULL
+    `writeback_key` VARCHAR(40) NOT NULL DEFAULT ''
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 1.3.0: per number: its key for duplicates (external_id, else the number), the agent

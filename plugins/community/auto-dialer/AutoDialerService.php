@@ -929,8 +929,8 @@ final class AutoDialerService
         $row = $st->fetch(PDO::FETCH_ASSOC) ?: [];
         return $row + [
             'campaign_id' => $campaignId, 'owner_user_id' => null, 'manager_users' => '', 'manager_roles' => '',
-            'source_type' => 'text', 'db_id' => null, 'query_sql' => '', 'refresh_min' => 0, 'last_refresh_at' => null,
-            'last_error' => '', 'webhook' => 1, 'writeback_db_id' => null, 'writeback_sql' => '',
+            'source_type' => 'text', 'query_key' => '', 'refresh_min' => 0, 'last_refresh_at' => null,
+            'last_error' => '', 'webhook' => 1, 'writeback_key' => '',
         ];
     }
 
@@ -942,33 +942,28 @@ final class AutoDialerService
     public static function validateCampaignExt(array $input): void
     {
         $source = in_array($input['source_type'] ?? 'text', self::SOURCE_TYPES, true) ? (string)($input['source_type'] ?? 'text') : 'text';
-        $dbId = (int)($input['db_id'] ?? 0);
-        $sql = trim((string)($input['query_sql'] ?? ''));
+        $queryKey = trim((string)($input['query_key'] ?? ''));
         if ($source === 'db') {
-            if ($dbId <= 0 || !preg_match('/^(SELECT|WITH)\b/i', $sql)) {
-                throw new \InvalidArgumentException('A database source needs a connection and a SELECT query (columns: phone, name, external_id, notes).');
-            }
             if (!self::hasPluginData()) {
                 throw new \InvalidArgumentException('Database sources need AiPBX 1.80 or later.');
             }
+            if ($queryKey === '' || PluginData::savedQuery('auto-dialer', $queryKey, 'read') === null) {
+                throw new \InvalidArgumentException('Select an active saved read query from Integration -> Database Connections.');
+            }
         }
-        $wbDb = (int)($input['writeback_db_id'] ?? 0);
-        $wbSql = trim((string)($input['writeback_sql'] ?? ''));
-        if ($wbDb > 0 && $wbSql !== '') {
+        $wbKey = trim((string)($input['writeback_key'] ?? ''));
+        if ($wbKey !== '') {
             if (!self::hasPluginData()) {
                 throw new \InvalidArgumentException('Writing results back needs AiPBX 1.80 or later.');
             }
-            $problem = PluginData::writeProblem($wbSql, self::RESULT_VARS);
-            if ($problem !== null) {
-                throw new \InvalidArgumentException($problem);
+            if (PluginData::savedQuery('auto-dialer', $wbKey, 'write') === null) {
+                throw new \InvalidArgumentException('Select an active saved write query from Integration -> Database Connections.');
             }
         }
     }
 
     /**
      * Saves who manages the campaign, where its numbers come from and where results go.
-     * Checked here: a database source needs a read query, a write-back one INSERT/UPDATE
-     * on a connection that allows writing.
      *
      * @param array<string, mixed> $input
      */
@@ -983,24 +978,19 @@ final class AutoDialerService
         $roles = static fn($v): string => implode(',', array_unique(array_filter(array_map(
             static fn($r): string => preg_replace('/[^a-z0-9_-]/', '', strtolower((string)$r)) ?? '', (array)$v))));
         $source = in_array($input['source_type'] ?? 'text', self::SOURCE_TYPES, true) ? (string)($input['source_type'] ?? 'text') : 'text';
-        $dbId = (int)($input['db_id'] ?? 0);
-        $sql = trim((string)($input['query_sql'] ?? ''));
-        $wbDb = (int)($input['writeback_db_id'] ?? 0);
-        $wbSql = trim((string)($input['writeback_sql'] ?? ''));
-        if ($wbDb <= 0 || $wbSql === '') {
-            [$wbDb, $wbSql] = [0, ''];
-        }
+        $queryKey = trim((string)($input['query_key'] ?? ''));
+        $wbKey = trim((string)($input['writeback_key'] ?? ''));
         getDB()->prepare(
             'REPLACE INTO plg_autodial_campaign_ext
-             (campaign_id, owner_user_id, manager_users, manager_roles, source_type, db_id, query_sql, refresh_min,
-              last_refresh_at, last_error, webhook, writeback_db_id, writeback_sql)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+             (campaign_id, owner_user_id, manager_users, manager_roles, source_type, query_key, refresh_min,
+              last_refresh_at, last_error, webhook, writeback_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([
             $campaignId, $ownerId ?? $old['owner_user_id'], $ids($input['manager_users'] ?? []), $roles($input['manager_roles'] ?? []),
-            $source, $source === 'db' ? $dbId : null, $source === 'db' ? $sql : null,
+            $source, $source === 'db' ? $queryKey : '',
             $source === 'db' ? max(0, min(1440, (int)($input['refresh_min'] ?? 0))) : 0,
             $old['last_refresh_at'], (string)$old['last_error'], empty($input['webhook']) ? 0 : 1,
-            $wbDb > 0 ? $wbDb : null, $wbSql !== '' ? $wbSql : null,
+            $wbKey,
         ]);
     }
 
@@ -1062,7 +1052,7 @@ final class AutoDialerService
         $added = 0;
         $error = '';
         try {
-            $rows = PluginData::query('auto-dialer', (int)$ext['db_id'], (string)$ext['query_sql'], ['campaign' => (string)$campaignId]);
+            $rows = PluginData::runSavedQuery('auto-dialer', (string)$ext['query_key'], ['campaign' => (string)$campaignId]);
             foreach ($rows as $row) {
                 $row = array_change_key_case($row, CASE_LOWER);
                 $phone = (string)($row['phone'] ?? $row['number'] ?? reset($row));
@@ -1110,7 +1100,7 @@ final class AutoDialerService
     {
         $db = getDB();
         $rows = $db->query(
-            "SELECT n.*, e.external_id, e.agent, c.name AS campaign_name, x.webhook, x.writeback_db_id, x.writeback_sql
+            "SELECT n.*, e.external_id, e.agent, c.name AS campaign_name, x.webhook, x.writeback_key
              FROM plg_autodial_number_ext e
              JOIN plg_autodial_numbers n ON n.id = e.number_id
              JOIN plg_autodial_campaigns c ON c.id = e.campaign_id
@@ -1131,9 +1121,9 @@ final class AutoDialerService
             if ((int)($r['webhook'] ?? 1) === 1 && class_exists('WebhookService')) {
                 WebhookService::emit('autodial.result', $values + ['campaign_name' => (string)$r['campaign_name'], 'number_id' => (int)$r['id']]);
             }
-            if (!empty($r['writeback_db_id']) && (string)$r['writeback_sql'] !== '' && self::hasPluginData()) {
+            if ((string)($r['writeback_key'] ?? '') !== '' && self::hasPluginData()) {
                 try {
-                    PluginData::write('auto-dialer', (int)$r['writeback_db_id'], (string)$r['writeback_sql'], $values);
+                    PluginData::runSavedWrite('auto-dialer', (string)$r['writeback_key'], $values);
                 } catch (\Throwable $e) {
                     $error = mb_substr($e->getMessage(), 0, 255);
                 }

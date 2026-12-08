@@ -23,12 +23,13 @@ if (!in_array($selectedCampId, $adIds, true)) {
 $selectedCampaign = $selectedCampId > 0 ? AutoDialerService::getCampaign($selectedCampId) : null;
 $selectedExt = $selectedCampaign ? AutoDialerService::campaignExt($selectedCampId) : null;
 
-// Database connections (names only; AiPBX 1.80+), users and roles for the managers list.
-$adConnections = [];
+// Saved queries (from Integrations -> Database Connections -> Saved Queries), users and roles for the managers list.
+$adReadQueries = $adWriteQueries = [];
 try {
     if (class_exists('PluginData') || is_file(dirname((string)(new ReflectionClass('PluginManager'))->getFileName()) . '/PluginData.php')) {
         require_once dirname((string)(new ReflectionClass('PluginManager'))->getFileName()) . '/PluginData.php';
-        $adConnections = PluginData::connections('auto-dialer');
+        $adReadQueries = PluginData::savedQueries('auto-dialer', 'read');
+        $adWriteQueries = PluginData::savedQueries('auto-dialer', 'write');
     }
 } catch (\Throwable $e) {
 }
@@ -42,14 +43,13 @@ if (!$adManagerView) {
 }
 
 /** Number source, managers and result fields: the same on the new-campaign form and a campaign's settings. */
-$adExtFields = static function (array $ext) use ($h, $isTr, $adConnections, $adUsers, $adRoles): string {
-    $conn = static function (string $name, $selected, bool $writableOnly) use ($h, $isTr, $adConnections): string {
+$adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adWriteQueries, $adUsers, $adRoles): string {
+    $querySelect = static function (string $name, string $selected, array $list) use ($h, $isTr): string {
         $o = '<select name="' . $name . '" class="form-control"><option value="">' . ($isTr ? '— Yok —' : '— None —') . '</option>';
-        foreach ($adConnections as $c) {
-            if ($writableOnly && !$c['allow_write']) {
-                continue;
-            }
-            $o .= '<option value="' . (int)$c['id'] . '"' . ((int)$selected === (int)$c['id'] ? ' selected' : '') . '>' . $h($c['name'] . ' (' . $c['driver'] . ')') . '</option>';
+        foreach ($list as $q) {
+            $k = (string)$q['query_key'];
+            $label = $k . ($q['description'] !== '' ? ' — ' . $q['description'] : '') . ' (' . $q['connection_name'] . ')';
+            $o .= '<option value="' . $h($k) . '"' . ($selected === $k ? ' selected' : '') . '>' . $h($label) . '</option>';
         }
         return $o . '</select>';
     };
@@ -61,18 +61,17 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adConnections, $adU
             <label class="form-label"><?php echo $isTr ? 'Numaralar nereden' : 'Numbers from'; ?></label>
             <select name="source_type" class="form-control">
                 <option value="text"><?php echo $isTr ? 'Liste / CSV' : 'List / CSV'; ?></option>
-                <option value="db" <?php echo $ext['source_type'] === 'db' ? 'selected' : ''; ?> <?php echo $adConnections ? '' : 'disabled'; ?>><?php echo $isTr ? 'Dış veritabanı sorgusu' : 'External database query'; ?></option>
+                <option value="db" <?php echo $ext['source_type'] === 'db' ? 'selected' : ''; ?> <?php echo $adReadQueries ? '' : 'disabled'; ?>><?php echo $isTr ? 'Kayıtlı veritabanı sorgusu' : 'Saved database query'; ?></option>
             </select>
         </div>
         <div class="form-group">
-            <label class="form-label"><?php echo $isTr ? 'Veritabanı bağlantısı' : 'Database connection'; ?></label>
-            <?php echo $conn('db_id', $ext['db_id'], false); ?>
+            <label class="form-label"><?php echo $isTr ? 'Kayıtlı okuma sorgusu' : 'Saved read query'; ?></label>
+            <?php echo $querySelect('query_key', (string)($ext['query_key'] ?? ''), $adReadQueries); ?>
+            <small class="u-hint">
+                <a href="/external-dbs?tab=queries"><?php echo $isTr ? 'Entegrasyon → Veritabanı Bağlantıları → Kayıtlı Sorgular' : 'Integration → Database Connections → Saved Queries'; ?></a>
+                <?php echo $isTr ? ' (sütunlar: phone, name, external_id, notes; :campaign)' : ' (columns: phone, name, external_id, notes; :campaign)'; ?>
+            </small>
         </div>
-    </div>
-    <div class="form-group">
-        <label class="form-label"><?php echo $isTr ? 'Sorgu (sütunlar: phone, name, external_id, notes)' : 'Query (columns: phone, name, external_id, notes)'; ?></label>
-        <textarea name="query_sql" class="form-control u-mono" rows="2" placeholder="SELECT phone, name, id AS external_id FROM leads WHERE called_at IS NULL"><?php echo $h($ext['query_sql']); ?></textarea>
-        <small class="u-hint"><?php echo $isTr ? 'Kampanya başlatılınca okunur. Aynı external_id (yoksa numara) iki kez eklenmez. :campaign kampanya numarasıdır.' : 'Read when the campaign starts. The same external_id (else number) is never added twice. :campaign is the campaign id.'; ?></small>
     </div>
     <div class="form-group">
         <label class="form-label"><?php echo $isTr ? 'Çalışırken yeniden oku (dakika, 0 = yalnız başlatırken)' : 'Read again while running (minutes, 0 = only at start)'; ?></label>
@@ -103,16 +102,10 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adConnections, $adU
             <span><?php echo $isTr ? 'Her sonucu webhook olarak gönder (autodial.result; Bağlantılar / n8n / CRM)' : 'Send each result as a webhook (autodial.result; Connections / n8n / CRM)'; ?></span>
         </label>
     </div>
-    <div class="u-grid-2">
-        <div class="form-group">
-            <label class="form-label"><?php echo $isTr ? 'Sonucu geri yaz: bağlantı (yazma izni olanlar)' : 'Write the result back: connection (writable ones)'; ?></label>
-            <?php echo $conn('writeback_db_id', $ext['writeback_db_id'], true); ?>
-        </div>
-        <div class="form-group">
-            <label class="form-label"><?php echo $isTr ? 'Geri yazma şablonu (tek INSERT/UPDATE)' : 'Write-back template (one INSERT/UPDATE)'; ?></label>
-            <textarea name="writeback_sql" class="form-control u-mono" rows="2" placeholder="UPDATE leads SET result = :result, called_at = :called_at WHERE id = :external_id"><?php echo $h($ext['writeback_sql']); ?></textarea>
-            <small class="u-hint">:result :attempts :duration :amd :agent :called_at :campaign :phone :name :external_id</small>
-        </div>
+    <div class="form-group">
+        <label class="form-label"><?php echo $isTr ? 'Sonucu geri yaz: kayıtlı yazma sorgusu (opsiyonel)' : 'Write the result back: saved write query (optional)'; ?></label>
+        <?php echo $querySelect('writeback_key', (string)($ext['writeback_key'] ?? ''), $adWriteQueries); ?>
+        <small class="u-hint">:result :attempts :duration :amd :agent :called_at :campaign :phone :name :external_id</small>
     </div>
     <?php return (string)ob_get_clean();
 };

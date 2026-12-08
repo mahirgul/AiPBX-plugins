@@ -152,7 +152,10 @@ $versions = json_decode((string)file_get_contents(dirname(__DIR__) . '/migration
 check(is_array($versions) && ($versions[0]['version'] ?? 0) === 1, 'versions.json version 1 missing');
 foreach ($versions[0]['steps'] as $step) {
     if ($step['operation'] === 'add_column') {
-        $testDB->exec("ALTER TABLE `{$step['table']}` ADD COLUMN IF NOT EXISTS `{$step['name']}` VARCHAR(255) NULL");
+        $cols = $testDB->query("SHOW COLUMNS FROM `{$step['table']}`")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array($step['name'], $cols, true)) {
+            $testDB->exec("ALTER TABLE `{$step['table']}` ADD COLUMN `{$step['name']}` VARCHAR(255) NULL");
+        }
     }
 }
 

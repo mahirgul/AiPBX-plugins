@@ -904,7 +904,7 @@ final class AutoDialerService
     /** Results delivered per worker tick; the rest follow on the next ones. */
     public const REPORT_BATCH = 100;
 
-    /** PluginData (external databases for plugins) is in AiPBX 1.80 and later. */
+    /** Saved queries API (PluginData::savedQuery) was introduced in AiPBX 1.82.29. */
     private static function hasPluginData(): bool
     {
         if (!class_exists('PluginData')) {
@@ -913,25 +913,115 @@ final class AutoDialerService
                 require_once $file;
             }
         }
-        return class_exists('PluginData');
+        return class_exists('PluginData') && method_exists('PluginData', 'savedQuery') && method_exists('PluginData', 'savedQueries');
+    }
+
+    public static function normalizeSql(string $sql): string
+    {
+        return (string) preg_replace('/\s+/', ' ', trim(rtrim(trim($sql), ';')));
+    }
+
+    private static function matchSavedQuery(int $dbId, string $sql, string $mode): ?string
+    {
+        if ($dbId <= 0 || trim($sql) === '' || !self::hasPluginData()) {
+            return null;
+        }
+        $target = self::normalizeSql($sql);
+        try {
+            foreach (PluginData::savedQueries('auto-dialer', $mode) as $summary) {
+                if ((int)($summary['external_db_id'] ?? 0) !== $dbId) {
+                    continue;
+                }
+                $key = (string)($summary['query_key'] ?? '');
+                if ($key === '') {
+                    continue;
+                }
+                $full = PluginData::savedQuery('auto-dialer', $key, $mode);
+                if ($full && self::normalizeSql((string)($full['query_sql'] ?? '')) === $target) {
+                    return $key;
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+        return null;
     }
 
     /**
-     * The campaign's 1.3 settings; defaults for a campaign made before (text, admin only).
+     * The campaign's 1.3+ settings; defaults for a campaign made before (text, admin only).
+     * Automatically maps legacy 1.3.x SQL queries to matching Saved Queries and preserves
+     * any unmatched SQL so it can be shown in the panel.
      *
      * @return array<string, mixed>
      */
     public static function campaignExt(int $campaignId): array
     {
         self::ensureSchema();
-        $st = getDB()->prepare('SELECT * FROM plg_autodial_campaign_ext WHERE campaign_id = ?');
+        $db = getDB();
+        $st = $db->prepare('SELECT * FROM plg_autodial_campaign_ext WHERE campaign_id = ?');
         $st->execute([$campaignId]);
         $row = $st->fetch(PDO::FETCH_ASSOC) ?: [];
-        return $row + [
-            'campaign_id' => $campaignId, 'owner_user_id' => null, 'manager_users' => '', 'manager_roles' => '',
-            'source_type' => 'text', 'query_key' => '', 'refresh_min' => 0, 'last_refresh_at' => null,
-            'last_error' => '', 'webhook' => 1, 'writeback_key' => '',
+        $ext = [
+            'campaign_id' => $campaignId,
+            'owner_user_id' => $row['owner_user_id'] ?? null,
+            'manager_users' => (string)($row['manager_users'] ?? ''),
+            'manager_roles' => (string)($row['manager_roles'] ?? ''),
+            'source_type' => (string)($row['source_type'] ?? 'text'),
+            'query_key' => (string)($row['query_key'] ?? ''),
+            'refresh_min' => (int)($row['refresh_min'] ?? 0),
+            'last_refresh_at' => $row['last_refresh_at'] ?? null,
+            'last_error' => (string)($row['last_error'] ?? ''),
+            'webhook' => array_key_exists('webhook', $row) ? (int)$row['webhook'] : 1,
+            'writeback_key' => (string)($row['writeback_key'] ?? ''),
+            'legacy_db_id' => (int)($row['db_id'] ?? 0),
+            'legacy_query_sql' => trim((string)($row['query_sql'] ?? '')),
+            'legacy_writeback_db_id' => (int)($row['writeback_db_id'] ?? 0),
+            'legacy_writeback_sql' => trim((string)($row['writeback_sql'] ?? '')),
+            'legacy_read_unmatched' => false,
+            'legacy_write_unmatched' => false,
         ];
+        if ($campaignId > 0 && $row !== []) {
+            if ($ext['source_type'] === 'db' && $ext['query_key'] === '' && $ext['legacy_db_id'] > 0 && $ext['legacy_query_sql'] !== '') {
+                $matched = self::matchSavedQuery($ext['legacy_db_id'], $ext['legacy_query_sql'], 'read');
+                if ($matched !== null) {
+                    $db->prepare('UPDATE plg_autodial_campaign_ext SET query_key = ? WHERE campaign_id = ?')->execute([$matched, $campaignId]);
+                    $ext['query_key'] = $matched;
+                } else {
+                    $ext['legacy_read_unmatched'] = true;
+                }
+            }
+            if ($ext['writeback_key'] === '' && $ext['legacy_writeback_db_id'] > 0 && $ext['legacy_writeback_sql'] !== '') {
+                $matched = self::matchSavedQuery($ext['legacy_writeback_db_id'], $ext['legacy_writeback_sql'], 'write');
+                if ($matched !== null) {
+                    $db->prepare('UPDATE plg_autodial_campaign_ext SET writeback_key = ? WHERE campaign_id = ?')->execute([$matched, $campaignId]);
+                    $ext['writeback_key'] = $matched;
+                } else {
+                    $ext['legacy_write_unmatched'] = true;
+                }
+            }
+        }
+        return $ext;
+    }
+
+    /**
+     * Campaigns upgraded from <=1.3.6 that still have unmapped legacy read/write-back SQL.
+     *
+     * @param list<array<string, mixed>> $campaigns
+     * @return array<int, array<string, mixed>> keyed by campaign_id
+     */
+    public static function legacyUnmatchedCampaigns(array $campaigns): array
+    {
+        $out = [];
+        foreach ($campaigns as $c) {
+            $cid = (int)($c['id'] ?? 0);
+            if ($cid <= 0) {
+                continue;
+            }
+            $ext = self::campaignExt($cid);
+            if (!empty($ext['legacy_read_unmatched']) || !empty($ext['legacy_write_unmatched'])) {
+                $out[$cid] = $ext + ['campaign_name' => (string)($c['name'] ?? "#{$cid}")];
+            }
+        }
+        return $out;
     }
 
     /**
@@ -945,7 +1035,7 @@ final class AutoDialerService
         $queryKey = trim((string)($input['query_key'] ?? ''));
         if ($source === 'db') {
             if (!self::hasPluginData()) {
-                throw new \InvalidArgumentException('Database sources need AiPBX 1.80 or later.');
+                throw new \InvalidArgumentException('Database sources need AiPBX 1.82.29 or later.');
             }
             if ($queryKey === '' || PluginData::savedQuery('auto-dialer', $queryKey, 'read') === null) {
                 throw new \InvalidArgumentException('Select an active saved read query from Integration -> Database Connections.');
@@ -954,7 +1044,7 @@ final class AutoDialerService
         $wbKey = trim((string)($input['writeback_key'] ?? ''));
         if ($wbKey !== '') {
             if (!self::hasPluginData()) {
-                throw new \InvalidArgumentException('Writing results back needs AiPBX 1.80 or later.');
+                throw new \InvalidArgumentException('Writing results back needs AiPBX 1.82.29 or later.');
             }
             if (PluginData::savedQuery('auto-dialer', $wbKey, 'write') === null) {
                 throw new \InvalidArgumentException('Select an active saved write query from Integration -> Database Connections.');
@@ -964,6 +1054,8 @@ final class AutoDialerService
 
     /**
      * Saves who manages the campaign, where its numbers come from and where results go.
+     * Uses ON DUPLICATE KEY UPDATE instead of REPLACE INTO so legacy 1.3.x SQL columns
+     * remain intact on upgraded installations.
      *
      * @param array<string, mixed> $input
      */
@@ -981,10 +1073,21 @@ final class AutoDialerService
         $queryKey = trim((string)($input['query_key'] ?? ''));
         $wbKey = trim((string)($input['writeback_key'] ?? ''));
         getDB()->prepare(
-            'REPLACE INTO plg_autodial_campaign_ext
+            'INSERT INTO plg_autodial_campaign_ext
              (campaign_id, owner_user_id, manager_users, manager_roles, source_type, query_key, refresh_min,
               last_refresh_at, last_error, webhook, writeback_key)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE
+              owner_user_id = VALUES(owner_user_id),
+              manager_users = VALUES(manager_users),
+              manager_roles = VALUES(manager_roles),
+              source_type = VALUES(source_type),
+              query_key = VALUES(query_key),
+              refresh_min = VALUES(refresh_min),
+              last_refresh_at = VALUES(last_refresh_at),
+              last_error = VALUES(last_error),
+              webhook = VALUES(webhook),
+              writeback_key = VALUES(writeback_key)'
         )->execute([
             $campaignId, $ownerId ?? $old['owner_user_id'], $ids($input['manager_users'] ?? []), $roles($input['manager_roles'] ?? []),
             $source, $source === 'db' ? $queryKey : '',
@@ -1052,7 +1155,11 @@ final class AutoDialerService
         $added = 0;
         $error = '';
         try {
-            $rows = PluginData::runSavedQuery('auto-dialer', (string)$ext['query_key'], ['campaign' => (string)$campaignId]);
+            $queryKey = (string)($ext['query_key'] ?? '');
+            if ($queryKey === '' && !empty($ext['legacy_read_unmatched'])) {
+                throw new \RuntimeException('Legacy 1.3.x read query must be saved under Integration -> Database Connections -> Saved Queries.');
+            }
+            $rows = PluginData::runSavedQuery('auto-dialer', $queryKey, ['campaign' => (string)$campaignId]);
             foreach ($rows as $row) {
                 $row = array_change_key_case($row, CASE_LOWER);
                 $phone = (string)($row['phone'] ?? $row['number'] ?? reset($row));
@@ -1100,7 +1207,7 @@ final class AutoDialerService
     {
         $db = getDB();
         $rows = $db->query(
-            "SELECT n.*, e.external_id, e.agent, c.name AS campaign_name, x.webhook, x.writeback_key
+            "SELECT n.*, e.external_id, e.agent, c.name AS campaign_name, x.webhook, COALESCE(x.writeback_key, '') AS writeback_key
              FROM plg_autodial_number_ext e
              JOIN plg_autodial_numbers n ON n.id = e.number_id
              JOIN plg_autodial_campaigns c ON c.id = e.campaign_id
@@ -1111,6 +1218,7 @@ final class AutoDialerService
         // Each row is claimed (reported = 2) before delivery: a second worker or the page's
         // "run now" running at the same moment skips it, so a result goes out at most once.
         $claim = $db->prepare('UPDATE plg_autodial_number_ext SET reported = 2 WHERE number_id = ? AND reported = 0');
+        $extCache = [];
         foreach ($rows as $r) {
             $claim->execute([(int)$r['id']]);
             if ($claim->rowCount() !== 1) {
@@ -1121,12 +1229,20 @@ final class AutoDialerService
             if ((int)($r['webhook'] ?? 1) === 1 && class_exists('WebhookService')) {
                 WebhookService::emit('autodial.result', $values + ['campaign_name' => (string)$r['campaign_name'], 'number_id' => (int)$r['id']]);
             }
-            if ((string)($r['writeback_key'] ?? '') !== '' && self::hasPluginData()) {
+            $cid = (int)$r['campaign_id'];
+            $wbKey = (string)($r['writeback_key'] ?? '');
+            if ($wbKey === '') {
+                $extCache[$cid] ??= self::campaignExt($cid);
+                $wbKey = (string)($extCache[$cid]['writeback_key'] ?? '');
+            }
+            if ($wbKey !== '' && self::hasPluginData()) {
                 try {
-                    PluginData::runSavedWrite('auto-dialer', (string)$r['writeback_key'], $values);
+                    PluginData::runSavedWrite('auto-dialer', $wbKey, $values);
                 } catch (\Throwable $e) {
                     $error = mb_substr($e->getMessage(), 0, 255);
                 }
+            } elseif (!empty($extCache[$cid]['legacy_write_unmatched'])) {
+                $error = 'Legacy 1.3.x write-back SQL must be saved under Integration -> Database Connections -> Saved Queries.';
             }
             $db->prepare('UPDATE plg_autodial_number_ext SET reported = 1, report_error = ? WHERE number_id = ?')->execute([$error, (int)$r['id']]);
         }

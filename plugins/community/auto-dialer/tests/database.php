@@ -120,6 +120,89 @@ AutoDialerService::setCampaignStatus($uncertain, 'running');
 AutoDialerService::$originator = static fn (): string => 'rejected';
 AutoDialerService::tickCampaigns();
 check($attemptRow()['status'] === 'pending' && $attemptRow()['call_result'] === 'ORIGINATE_FAILED', 'Explicit AMI rejection was treated as uncertain');
-echo "OK: uncertain AMI dispatch, live-channel reconciliation, no duplicate, manual review and verified retry
-";
+echo "OK: uncertain AMI dispatch, live-channel reconciliation, no duplicate, manual review and verified retry\n";
+
+// --- 1.3.6 -> 1.4.1 upgrade migration test ---
+$testDB->exec('DROP TEMPORARY TABLE `plg_autodial_campaign_ext`');
+$testDB->exec("CREATE TEMPORARY TABLE `plg_autodial_campaign_ext` (
+    `campaign_id` INT PRIMARY KEY,
+    `owner_user_id` INT DEFAULT NULL,
+    `manager_users` VARCHAR(500) NOT NULL DEFAULT '',
+    `manager_roles` VARCHAR(500) NOT NULL DEFAULT '',
+    `source_type` VARCHAR(10) NOT NULL DEFAULT 'text',
+    `db_id` INT DEFAULT NULL,
+    `query_sql` TEXT NULL,
+    `refresh_min` INT NOT NULL DEFAULT 0,
+    `last_refresh_at` DATETIME DEFAULT NULL,
+    `last_error` VARCHAR(255) NOT NULL DEFAULT '',
+    `webhook` TINYINT(1) NOT NULL DEFAULT 1,
+    `writeback_db_id` INT DEFAULT NULL,
+    `writeback_sql` TEXT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+// Simulate upgraded rows from 1.3.6 before migration columns are added:
+// 1) Text campaign ($id), 2) DB campaign whose SQL matches a Saved Query ($named),
+// 3) DB + writeback campaign whose SQL has no matching Saved Query ($ai).
+$testDB->prepare("INSERT INTO plg_autodial_campaign_ext (campaign_id, source_type, webhook) VALUES (?, 'text', 1)")->execute([$id]);
+$testDB->prepare("INSERT INTO plg_autodial_campaign_ext (campaign_id, source_type, db_id, query_sql, refresh_min, webhook, writeback_db_id, writeback_sql) VALUES (?, 'db', 5, 'SELECT phone, name FROM leads WHERE campaign_id = :campaign;', 10, 1, 7, 'UPDATE leads SET result = :result WHERE id = :external_id')")->execute([$named]);
+$testDB->prepare("INSERT INTO plg_autodial_campaign_ext (campaign_id, source_type, db_id, query_sql, refresh_min, webhook, writeback_db_id, writeback_sql) VALUES (?, 'db', 5, 'SELECT phone FROM custom_unmatched', 5, 1, 7, 'UPDATE custom_unmatched SET result = :result')")->execute([$ai]);
+
+// Apply migrations/versions.json steps exactly as PluginSchemaMigrations does.
+$versions = json_decode((string)file_get_contents(dirname(__DIR__) . '/migrations/versions.json'), true, 16, JSON_THROW_ON_ERROR);
+check(is_array($versions) && ($versions[0]['version'] ?? 0) === 1, 'versions.json version 1 missing');
+foreach ($versions[0]['steps'] as $step) {
+    if ($step['operation'] === 'add_column') {
+        $testDB->exec("ALTER TABLE `{$step['table']}` ADD COLUMN IF NOT EXISTS `{$step['name']}` VARCHAR(255) NULL");
+    }
+}
+
+// Configure matching Saved Queries on the stub host.
+require_once __DIR__ . '/host/core/PluginData.php';
+PluginData::$queries = [
+    'leads_by_camp' => [
+        'query_key' => 'leads_by_camp', 'description' => 'Matched leads query',
+        'connection_name' => 'CRM RO', 'external_db_id' => 5, 'access_mode' => 'public', 'allow_write' => false,
+        'query_sql' => "SELECT  phone, name\nFROM leads WHERE campaign_id = :campaign",
+        'rows' => [['phone' => '15559990001', 'name' => 'Imported Lead', 'external_id' => 'ext-1']],
+    ],
+    'leads_wb' => [
+        'query_key' => 'leads_wb', 'description' => 'Matched writeback',
+        'connection_name' => 'CRM RW', 'external_db_id' => 7, 'access_mode' => 'write', 'allow_write' => true,
+        'query_sql' => 'UPDATE leads SET result = :result WHERE id = :external_id;',
+    ],
+];
+PluginData::$writes = [];
+
+// Text campaign saves cleanly after upgrade without destroying table rows.
+AutoDialerService::saveCampaignExt($id, ['source_type' => 'text', 'manager_users' => [1], 'webhook' => 1]);
+$extText = AutoDialerService::campaignExt($id);
+check($extText['source_type'] === 'text' && $extText['query_key'] === '' && $extText['manager_users'] === '1', 'Upgraded text campaign save failed');
+
+// Matched DB campaign auto-maps both query_key and writeback_key and imports numbers.
+$extMatched = AutoDialerService::campaignExt($named);
+check($extMatched['query_key'] === 'leads_by_camp' && $extMatched['writeback_key'] === 'leads_wb', 'Legacy SQL did not auto-map to Saved Queries');
+check(!$extMatched['legacy_read_unmatched'] && !$extMatched['legacy_write_unmatched'], 'Matched legacy SQL flagged unmatched');
+check(AutoDialerService::importFromDb($named) === 1, 'Matched upgraded DB campaign failed to import');
+
+// Unmatched DB campaign preserves original SQL and surfaces legacy_read_unmatched / legacy_write_unmatched.
+$extUnmatched = AutoDialerService::campaignExt($ai);
+check($extUnmatched['legacy_read_unmatched'] && $extUnmatched['legacy_write_unmatched'], 'Unmatched legacy SQL was not flagged');
+check($extUnmatched['legacy_query_sql'] === 'SELECT phone FROM custom_unmatched', 'Legacy query_sql was not preserved');
+check($extUnmatched['legacy_writeback_sql'] === 'UPDATE custom_unmatched SET result = :result', 'Legacy writeback_sql was not preserved');
+AutoDialerService::saveCampaignExt($ai, ['source_type' => 'text', 'webhook' => 1]);
+$extStillPreserved = AutoDialerService::campaignExt($ai);
+check($extStillPreserved['legacy_writeback_sql'] === 'UPDATE custom_unmatched SET result = :result', 'saveCampaignExt wiped legacy columns');
+check(array_key_exists($ai, AutoDialerService::legacyUnmatchedCampaigns([['id' => $ai, 'name' => 'Confirm']])), 'legacyUnmatchedCampaigns missed campaign');
+
+// reportResults delivers auto-matched writeback AND records error for unmatched writeback.
+$testDB->prepare("INSERT INTO plg_autodial_numbers (campaign_id, phone_number, contact_name, status, call_result) VALUES (?, '15559990001', 'Matched Finished', 'completed', 'ANSWERED')")->execute([$named]);
+$matchedNumId = (int)$testDB->lastInsertId();
+$testDB->prepare("INSERT INTO plg_autodial_number_ext (number_id, campaign_id, ext_key, external_id, reported) VALUES (?, ?, 'ext-1', 'ext-1', 0)")->execute([$matchedNumId, $named]);
+$testDB->exec("UPDATE plg_autodial_number_ext SET reported = 0 WHERE number_id = {$an}");
+AutoDialerService::reportResults(20);
+check(count(PluginData::$writes) === 1 && PluginData::$writes[0]['key'] === 'leads_wb', 'Matched campaign writeback did not fire');
+$unmatchedReportErr = (string)$testDB->query("SELECT report_error FROM plg_autodial_number_ext WHERE number_id = {$an}")->fetchColumn();
+check(str_contains($unmatchedReportErr, 'Legacy 1.3.x write-back SQL'), 'Unmatched writeback did not record clear report_error');
+
+echo "OK: 1.3.6 -> 1.4.1 upgrade migration, text campaign preservation, SQL auto-mapping, unmatched warnings and writeback\n";
 echo "OK: package bootstrap, real schema, campaign pacing, stale callbacks, hangup, endpoint access, campaign names and AI campaigns\n";

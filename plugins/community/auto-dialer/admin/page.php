@@ -22,6 +22,7 @@ if (!in_array($selectedCampId, $adIds, true)) {
 }
 $selectedCampaign = $selectedCampId > 0 ? AutoDialerService::getCampaign($selectedCampId) : null;
 $selectedExt = $selectedCampaign ? AutoDialerService::campaignExt($selectedCampId) : null;
+$adLegacyUnmatched = AutoDialerService::legacyUnmatchedCampaigns($campaigns);
 
 // Saved queries (from Integrations -> Database Connections -> Saved Queries), users and roles for the managers list.
 $adReadQueries = $adWriteQueries = [];
@@ -107,6 +108,26 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adW
         <?php echo $querySelect('writeback_key', (string)($ext['writeback_key'] ?? ''), $adWriteQueries); ?>
         <small class="u-hint">:result :attempts :duration :amd :agent :called_at :campaign :phone :name :external_id</small>
     </div>
+    <?php if (!empty($ext['legacy_read_unmatched']) || !empty($ext['legacy_write_unmatched'])): ?>
+        <div class="alert alert-warning u-mb-12 u-fs-12">
+            <strong><?php echo $isTr ? 'Eski sürüm (1.3.x) SQL sorgusu korunuyor — Kayıtlı Sorgular ile eşleştirin:' : 'Legacy (1.3.x) SQL query preserved — map it to Saved Queries:'; ?></strong>
+            <?php if (!empty($ext['legacy_read_unmatched'])): ?>
+                <div class="u-mt-8">
+                    <?php echo $isTr ? 'Okuma (Bağlantı #' . (int)$ext['legacy_db_id'] . '):' : 'Read (Connection #' . (int)$ext['legacy_db_id'] . '):'; ?>
+                    <pre class="u-mono u-mt-8"><?php echo $h($ext['legacy_query_sql']); ?></pre>
+                </div>
+            <?php endif; ?>
+            <?php if (!empty($ext['legacy_write_unmatched'])): ?>
+                <div class="u-mt-8">
+                    <?php echo $isTr ? 'Geri Yazma (Bağlantı #' . (int)$ext['legacy_writeback_db_id'] . '):' : 'Write-back (Connection #' . (int)$ext['legacy_writeback_db_id'] . '):'; ?>
+                    <pre class="u-mono u-mt-8"><?php echo $h($ext['legacy_writeback_sql']); ?></pre>
+                </div>
+            <?php endif; ?>
+            <div class="u-mt-8">
+                <a href="/external-dbs?tab=queries"><?php echo $isTr ? 'Entegrasyon → Veritabanı Bağlantıları → Kayıtlı Sorgular sayfasında oluşturun' : 'Create it under Integration → Database Connections → Saved Queries'; ?></a>
+            </div>
+        </div>
+    <?php endif; ?>
     <?php return (string)ob_get_clean();
 };
 $campaignNumbers = $selectedCampaign ? AutoDialerService::listNumbers($selectedCampId, reviewFirst: true) : [];
@@ -183,6 +204,21 @@ if (!$adManagerView) {
     }
 }
 ?>
+
+<?php if (!empty($adLegacyUnmatched)): ?>
+<div class="alert alert-warning u-mb-16">
+    <i class="fas fa-triangle-exclamation"></i>
+    <strong><?php echo $isTr ? 'Bazı kampanyalar eski 1.3.x veritabanı sorgularını bekliyor:' : 'Some campaigns still have unmapped legacy 1.3.x SQL queries:'; ?></strong>
+    <?php echo $isTr ? 'Yeni sürüm güvenliği için sorguları' : 'Save matching queries under'; ?>
+    <a href="/external-dbs?tab=queries"><strong><?php echo $isTr ? 'Entegrasyon → Veritabanı Bağlantıları → Kayıtlı Sorgular' : 'Integration → Database Connections → Saved Queries'; ?></strong></a>
+    <?php echo $isTr ? 'altında oluşturun:' : 'to resume DB import/write-back:'; ?>
+    <ul class="u-mt-8 u-mb-0">
+        <?php foreach ($adLegacyUnmatched as $ucid => $uext): ?>
+            <li><a href="<?php echo $adBase; ?>?campaign_id=<?php echo (int)$ucid; ?>#ad-results"><strong>#<?php echo (int)$ucid; ?> · <?php echo $h($uext['campaign_name']); ?></strong></a></li>
+        <?php endforeach; ?>
+    </ul>
+</div>
+<?php endif; ?>
 
 <?php if (!$adManagerView): ?>
 <section id="ad-create" class="u-pt-16 u-mb-20">
@@ -337,6 +373,9 @@ if (!$adManagerView) {
                                 <a href="<?php echo $adBase; ?>?campaign_id=<?php echo $cid; ?>#ad-results" class="u-fw-600">
                                     <?php echo $h($c['name']); ?>
                                 </a>
+                                <?php if (isset($adLegacyUnmatched[$cid])): ?>
+                                    <span class="badge badge-warning u-ml-4"><?php echo $isTr ? 'Sorgu eşlenmedi' : 'Unmapped SQL'; ?></span>
+                                <?php endif; ?>
                                 <div class="text-muted u-fs-11">
                                     <?php echo $isTr ? 'Eşzamanlı:' : 'Concurrent:'; ?> <?php echo (int)$c['max_concurrent']; ?> |
                                     <?php echo $isTr ? 'Tekrar:' : 'Retries:'; ?> <?php echo (int)$c['max_retries']; ?>
@@ -468,7 +507,7 @@ if (!$adManagerView) {
         </div>
     <?php endif; ?>
     <?php if (!$adManagerView): ?>
-        <details class="u-p-12">
+        <details class="u-p-12"<?php echo (!empty($selectedExt['legacy_read_unmatched']) || !empty($selectedExt['legacy_write_unmatched'])) ? ' open' : ''; ?>>
             <summary class="u-fw-700"><i class="fas fa-sliders u-primary"></i> <?php echo $isTr ? 'Kaynak, yöneticiler ve sonuçlar' : 'Source, managers and results'; ?></summary>
             <form method="POST">
                 <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">

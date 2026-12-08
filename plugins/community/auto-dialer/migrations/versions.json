@@ -1,0 +1,19 @@
+[
+  {
+    "version": 1,
+    "steps": [
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "query_key",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "writeback_key",
+        "type": "string"
+      }
+    ]
+  }
+]

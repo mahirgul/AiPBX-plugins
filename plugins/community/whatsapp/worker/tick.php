@@ -1,6 +1,7 @@
 <?php
 
 require_once dirname(__DIR__) . '/lib/Webhook.php';
+require_once dirname(__DIR__) . '/lib/Inbox.php';
 
 return static function (string $slug, array $settings): void {
     $inbox = new WhatsAppInbox(getDB());

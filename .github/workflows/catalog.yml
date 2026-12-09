@@ -5,7 +5,7 @@ name: Community catalog
 on:
   push:
     branches: [main]
-    paths: ['plugins/community/**', 'plugins/shared/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
+    paths: ['plugins/community/**', 'plugins/shared/**', 'templates/crm/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,12 @@ jobs:
       WA_TEST_DSN: mysql:host=127.0.0.1;dbname=whatsapp_test;charset=utf8mb4
       WA_TEST_USER: root
       WA_TEST_PASSWORD: test-only
+      MSG_TEST_DSN: mysql:host=127.0.0.1;dbname=messenger_test;charset=utf8mb4
+      MSG_TEST_USER: root
+      MSG_TEST_PASSWORD: test-only
+      OUTLOOK_TEST_DSN: mysql:host=127.0.0.1;dbname=plugins_test
+      OUTLOOK_TEST_USER: root
+      OUTLOOK_TEST_PASSWORD: test-only
       SMS_TEST_DSN: mysql:host=127.0.0.1;dbname=plugins_test
       SMS_TEST_USER: root
       SMS_TEST_PASSWORD: test-only
@@ -81,6 +87,7 @@ jobs:
             python3 .aipbx-core/scripts/check_plugins.py --path "$dir"
           done
           node --check plugins/shared/inbox_core.js
+          node --check plugins/shared/inbox-admin.js
           node scripts/tests/inbox-core.mjs
           node --check plugins/community/telegram/public/inbox.js
           node --check plugins/community/telegram/public/inbox_core.js
@@ -92,16 +99,25 @@ jobs:
           node --check plugins/community/whatsapp/public/admin.js
           php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("WA_TEST_USER"), getenv("WA_TEST_PASSWORD")); $db->exec("CREATE DATABASE whatsapp_test CHARACTER SET utf8mb4");'
           php plugins/community/whatsapp/tests/database.php
+          php plugins/community/whatsapp/tests/webhook_test.php
+          node --check plugins/community/messenger/public/inbox.js
+          node --check plugins/community/messenger/public/inbox_core.js
+          node --check plugins/community/messenger/public/admin.js
+          php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("MSG_TEST_USER"), getenv("MSG_TEST_PASSWORD")); $db->exec("CREATE DATABASE messenger_test CHARACTER SET utf8mb4");'
+          php plugins/community/messenger/tests/database.php
+          php plugins/community/messenger/tests/webhook_test.php
           php plugins/community/provider-templates/tests/validate.php
           CNAM_TEST_DSN="$SMS_TEST_DSN" CNAM_TEST_USER="$SMS_TEST_USER" CNAM_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/cnam/tests/cnam_test.php
           php plugins/community/cnam/tests/security_test.php
           LDAP_TEST_DSN="$SMS_TEST_DSN" LDAP_TEST_USER="$SMS_TEST_USER" LDAP_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/ldap-sync/tests/ldap_sync_test.php
+          php plugins/community/outlook-sync/tests/outlook_sync_test.php
           php plugins/community/sms/tests/providers.php
           php plugins/community/sms/tests/media_security.php
           php plugins/community/sms/tests/receive.php
           php plugins/community/sms/tests/concurrent_receive.php
           php plugins/community/auto-dialer/tests/database.php
           php plugins/community/unify-provisioning/tests/wpi.php
+          php scripts/tests/crm-templates.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/crm-integrations.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-isolation-runners.php
@@ -127,10 +143,12 @@ jobs:
             test "$(unzip -p "dist/$asset" "$slug/plugin.json" | jq -r .version)" = "$version"
             test "$(unzip -p "dist/$asset" "$slug/plugin.json" | jq -r .slug)" = "$slug"
             case "$slug" in
-              telegram|whatsapp)
+              telegram|whatsapp|messenger)
                 for shared in inbox_core.js inbox-lightbox.css; do
                   unzip -p "dist/$asset" "$slug/public/$shared" | cmp - "plugins/shared/$shared"
                 done
+                unzip -p "dist/$asset" "$slug/public/admin.js" | cmp - "plugins/shared/inbox-admin.js"
+                unzip -p "dist/$asset" "$slug/admin/agent-picker.php" | cmp - "plugins/shared/agent-picker.php"
                 ;;
             esac
           done < <(jq -r '.plugins[] | [.slug, .version, .asset, .sha256] | @tsv' dist/catalog.json)

@@ -26,20 +26,40 @@ return static function (string $path, array $settings): void {
         header('Allow: POST');
         return;
     }
-    $secret = (string) ($settings['webhook_secret'] ?? '');
-    if (!TelegramClient::acceptsWebhook($secret, (string) ($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? ''))) {
-        http_response_code(403);
-        return;
-    }
-    $limit = 2 * 1024 * 1024;
+    $limit = TelegramClient::MAX_WEBHOOK_BYTES;
     $raw = file_get_contents('php://input', false, null, 0, $limit + 1);
     if (!is_string($raw) || strlen($raw) > $limit) {
         http_response_code(413);
         return;
     }
-    $update = json_decode($raw, true, 64, JSON_BIGINT_AS_STRING);
-    if (!is_array($update)) {
-        http_response_code(400);
+    $secret = (string) ($settings['webhook_secret'] ?? '');
+    $ipcPayload = [
+        'method'         => $method,
+        'secret_header'  => (string) ($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? ''),
+        'webhook_secret' => $secret,
+        'body_b64'       => base64_encode($raw),
+    ];
+    try {
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('telegram')
+        ) {
+            $parsed = PluginManager::callServiceHook('telegram', 'parseWebhook', $ipcPayload, 5000);
+        } else {
+            $parsed = TelegramClient::parseWebhook($ipcPayload);
+        }
+    } catch (Throwable $error) {
+        error_log('telegram webhook parse failed (' . get_class($error) . ')');
+        http_response_code(503);
+        return;
+    }
+    $status = (int) ($parsed['status'] ?? 500);
+    if (empty($parsed['ok'])) {
+        if ($status === 405) {
+            header('Allow: POST');
+        }
+        http_response_code($status >= 400 ? $status : 500);
         return;
     }
     try {
@@ -49,7 +69,9 @@ return static function (string $path, array $settings): void {
             http_response_code(503);
             return;
         }
-        $inbox->receive($bot['id'], $update, (string) ($settings['email_notify'] ?? '0') === '1');
+        if (is_array($parsed['message'] ?? null)) {
+            $inbox->storeIncoming($bot['id'], $parsed['message'], (string) ($settings['email_notify'] ?? '0') === '1');
+        }
         echo 'OK';
     } catch (Throwable $error) {
         error_log('telegram webhook failed (' . get_class($error) . ')');

@@ -33,6 +33,21 @@ $token = '100:fixture_token_only_abcdefghijklmnopqrstuvwxyz';
 $secret = 'fixture-webhook-secret';
 checkTelegram(TelegramClient::acceptsWebhook($secret, $secret), 'matching secret');
 checkTelegram(!TelegramClient::acceptsWebhook($secret, 'wrong') && !TelegramClient::acceptsWebhook('', ''), 'invalid secrets refused');
+$tgRaw = json_encode(['message' => ['message_id' => 9, 'chat' => ['id' => 41234567890, 'type' => 'private'],
+    'from' => ['id' => 41234567890, 'first_name' => 'Pure', 'is_bot' => false], 'date' => time(), 'text' => 'Hi']], JSON_THROW_ON_ERROR);
+$tgParsed = TelegramClient::parseWebhook([
+    'method' => 'POST', 'secret_header' => $secret, 'webhook_secret' => $secret, 'body_b64' => base64_encode($tgRaw),
+]);
+checkTelegram($tgParsed['ok'] && $tgParsed['status'] === 200 && ($tgParsed['message']['text'] ?? '') === 'Hi', 'parseWebhook decodes signed update');
+checkTelegram(TelegramClient::parseWebhook([
+    'method' => 'POST', 'secret_header' => 'wrong', 'webhook_secret' => $secret, 'body_b64' => base64_encode($tgRaw),
+])['status'] === 403, 'parseWebhook rejects tampered secret');
+checkTelegram(TelegramClient::parseWebhook([
+    'method' => 'POST', 'secret_header' => $secret, 'webhook_secret' => $secret, 'body_b64' => base64_encode('{bad-json'),
+])['status'] === 400, 'parseWebhook rejects malformed JSON');
+checkTelegram(TelegramClient::parseWebhook([
+    'method' => 'POST', 'secret_header' => $secret, 'webhook_secret' => $secret, 'body_b64' => base64_encode(str_repeat('x', TelegramClient::MAX_WEBHOOK_BYTES + 1)),
+])['status'] === 413, 'parseWebhook rejects oversized payload');
 function portalEnv(string $name, string $fallback): string
 {
     return $name === 'PORTAL_DOMAIN' ? 'pbx.example.test' : $fallback;

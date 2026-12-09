@@ -4,10 +4,7 @@ declare(strict_types=1);
 
 // php tests/providers.php: every provider's request, webhook reading and proof check, with the shapes
 // from the providers' public documentation. No network, no database.
-require dirname(__DIR__) . '/lib/Provider.php';
-foreach (glob(dirname(__DIR__) . '/lib/providers/*.php') ?: [] as $f) {
-    require $f;
-}
+require dirname(__DIR__) . '/lib/Sms.php';
 
 $failed = 0;
 $check = static function (bool $ok, string $what) use (&$failed): void {
@@ -181,6 +178,46 @@ try {
 } catch (\RuntimeException $e) {
     $check(str_contains($e->getMessage(), 'Telnyx 401') && str_contains($e->getMessage(), 'bad key'), 'error text');
 }
+
+// --- Pure parseWebhookLocal ---
+$telnyxBody = '{"data":{"event_type":"message.received","id":"e1","payload":{"id":"m1","from":{"phone_number":"+15552223333"},"to":[{"phone_number":"+15550001111"}],"text":"isolated","media":[]}}}';
+$telnyxCfg = ['telnyx_public_key' => base64_encode(sodium_crypto_sign_publickey($keys))] + $settings;
+$telnyxTs = (string) time();
+$telnyxSig = base64_encode(sodium_crypto_sign_detached($telnyxTs . '|' . $telnyxBody, sodium_crypto_sign_secretkey($keys)));
+$parsedOk = Sms::parseWebhookLocal([
+    'provider' => 'telnyx',
+    'settings' => $telnyxCfg,
+    'url'      => 'https://pbx.example.com/api/plugins/sms/telnyx/key',
+    'method'   => 'POST',
+    'headers'  => ['telnyx-signature-ed25519' => $telnyxSig, 'telnyx-timestamp' => $telnyxTs, 'content-type' => 'application/json'],
+    'body_b64' => base64_encode($telnyxBody),
+]);
+$check($parsedOk['status'] === 200 && $parsedOk['verified'] === true && count($parsedOk['messages']) === 1 && $parsedOk['messages'][0]['text'] === 'isolated', 'parseWebhookLocal parses signed Telnyx webhook');
+$parsedBadSig = Sms::parseWebhookLocal([
+    'provider' => 'telnyx',
+    'settings' => $telnyxCfg,
+    'method'   => 'POST',
+    'headers'  => ['telnyx-signature-ed25519' => base64_encode(str_repeat("\x00", 64)), 'telnyx-timestamp' => $telnyxTs],
+    'body_b64' => base64_encode($telnyxBody),
+]);
+$check($parsedBadSig['status'] === 403 && $parsedBadSig['verified'] === false, 'parseWebhookLocal rejects tampered Telnyx signature');
+$badSmsJson = '{invalid-json';
+$badSmsSig = base64_encode(sodium_crypto_sign_detached($telnyxTs . '|' . $badSmsJson, sodium_crypto_sign_secretkey($keys)));
+$parsedBadJson = Sms::parseWebhookLocal([
+    'provider' => 'telnyx',
+    'settings' => $telnyxCfg,
+    'method'   => 'POST',
+    'headers'  => ['telnyx-signature-ed25519' => $badSmsSig, 'telnyx-timestamp' => $telnyxTs, 'content-type' => 'application/json'],
+    'body_b64' => base64_encode($badSmsJson),
+]);
+$check($parsedBadJson['status'] === 400 && $parsedBadJson['verified'] === true, 'parseWebhookLocal rejects malformed JSON');
+$parsedTooBig = Sms::parseWebhookLocal([
+    'provider' => 'telnyx',
+    'settings' => $telnyxCfg,
+    'method'   => 'POST',
+    'body_b64' => base64_encode(str_repeat('a', Sms::MAX_WEBHOOK_BYTES + 1)),
+]);
+$check($parsedTooBig['status'] === 413 && $parsedTooBig['verified'] === false, 'parseWebhookLocal rejects oversized payload');
 
 echo $failed === 0 ? "OK\n" : "{$failed} failed\n";
 exit($failed === 0 ? 0 : 1);

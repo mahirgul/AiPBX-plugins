@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * Boots AiPBX's isolated plugin Unix-socket runner against every isolated community plugin
- * and verifies /healthz, 401 auth rejection, and in-sandbox SSRF/input guardrails without
+ * and verifies /healthz, 401 auth rejection, and in-sandbox SSRF/webhook guardrails without
  * touching the internet or requiring MariaDB.
  */
 
@@ -29,9 +29,11 @@ $isolatedSlugs = [
     'zendesk'      => 'outbound_public',
     'cnam'         => 'outbound',
     'ldap-sync'    => 'outbound',
+    'outlook-sync' => 'outbound_public',
     'sms'          => 'outbound_public',
     'whatsapp'     => 'outbound_public',
     'telegram'     => 'outbound_public',
+    'messenger'    => 'outbound_public',
     'voip-billing' => 'outbound_public',
 ];
 
@@ -122,43 +124,227 @@ try {
                     failIsolationCheck('hubspot runner accepted invalid protocol-relative path');
                 }
                 break;
+
             case 'zendesk':
                 $res = $client->callHook($slug, 'httpRequest', ['subdomain' => 'evil.zendesk.com/x', 'token' => 'valid-token-123456', 'path' => '/api/v2/users/me.json']);
                 if ($res['ok'] || $res['status'] !== 500) {
                     failIsolationCheck('zendesk runner accepted invalid subdomain');
                 }
                 break;
+
             case 'cnam':
                 $res = $client->callHook($slug, 'httpRequest', ['method' => 'GET', 'url' => 'file:///etc/passwd', 'headers' => [], 'timeout_ms' => 500]);
                 if (!$res['ok'] || !empty($res['json']['ok'])) {
                     failIsolationCheck('cnam runner did not reject non-HTTP(S) scheme');
                 }
                 break;
+
             case 'ldap-sync':
                 $res = $client->callHook($slug, 'ldapFetch', ['config' => ['host' => ''], 'max' => 10, 'preview' => true]);
                 if (!$res['ok'] || !empty($res['json']['ok'])) {
                     failIsolationCheck('ldap-sync runner did not cleanly fail on empty directory host');
                 }
                 break;
+
+            case 'outlook-sync':
+                $rEmpty = $client->callHook($slug, 'graphFetch', ['config' => ['tenant_id' => ''], 'max' => 10, 'preview' => true]);
+                $rBadTok = $client->callHook($slug, 'graphFetch', [
+                    'config'    => ['tenant_id' => 'contoso.onmicrosoft.com', 'client_id' => 'cid', 'client_secret' => 'sec', 'mailbox_upn' => 'u@contoso.com'],
+                    'token_url' => 'https://127.0.0.1/tenant/oauth2/v2.0/token',
+                ]);
+                $rBadGraph = $client->callHook($slug, 'graphFetch', [
+                    'config'    => ['tenant_id' => 'contoso.onmicrosoft.com', 'client_id' => 'cid', 'client_secret' => 'sec', 'mailbox_upn' => 'u@contoso.com'],
+                    'graph_url' => 'https://evil.example/v1.0/users/u@contoso.com/contacts',
+                ]);
+                $rBadScope = $client->callHook($slug, 'graphFetch', [
+                    'config'    => ['tenant_id' => 'contoso.onmicrosoft.com', 'client_id' => 'cid', 'client_secret' => 'sec', 'mailbox_upn' => 'u@contoso.com'],
+                    'graph_url' => 'https://graph.microsoft.com/v1.0/me/messages',
+                ]);
+                if (!$rEmpty['ok'] || !empty($rEmpty['json']['ok'])
+                    || !$rBadTok['ok'] || !empty($rBadTok['json']['ok'])
+                    || !$rBadGraph['ok'] || !empty($rBadGraph['json']['ok'])
+                    || !$rBadScope['ok'] || !empty($rBadScope['json']['ok'])) {
+                    failIsolationCheck('outlook-sync runner failed SSRF/allowlist enforcement');
+                }
+                break;
+
             case 'sms':
                 $r1 = $client->callHook($slug, 'httpRequest', ['method' => 'POST', 'url' => 'http://example.test/api', 'headers' => []]);
                 $r2 = $client->callHook($slug, 'mediaDownload', ['provider' => ['id' => 'twilio', 'settings' => ['twilio_account_sid' => 'AC1', 'twilio_auth_token' => 'tok']], 'url' => 'https://127.0.0.1/test.png', 'limit' => 1024]);
                 if (!$r1['ok'] || !empty($r1['json']['ok']) || !$r2['ok'] || !empty($r2['json']['ok'])) {
                     failIsolationCheck('sms runner failed HTTPS / public IP enforcement');
                 }
+                $keys = sodium_crypto_sign_keypair();
+                $smsCfg = ['telnyx_public_key' => base64_encode(sodium_crypto_sign_publickey($keys))];
+                $ts = (string) time();
+                $smsBody = '{"data":{"event_type":"message.received","id":"e1","payload":{"id":"m1","from":{"phone_number":"+15552223333"},"to":[{"phone_number":"+15550001111"}],"text":"hello-ipc","media":[]}}}';
+                $smsSig = base64_encode(sodium_crypto_sign_detached($ts . '|' . $smsBody, sodium_crypto_sign_secretkey($keys)));
+                $wOk = $client->callHook($slug, 'parseWebhook', [
+                    'provider' => 'telnyx',
+                    'settings' => $smsCfg,
+                    'method'   => 'POST',
+                    'headers'  => ['telnyx-signature-ed25519' => $smsSig, 'telnyx-timestamp' => $ts, 'content-type' => 'application/json'],
+                    'body_b64' => base64_encode($smsBody),
+                ]);
+                $wSig = $client->callHook($slug, 'parseWebhook', [
+                    'provider' => 'telnyx',
+                    'settings' => $smsCfg,
+                    'method'   => 'POST',
+                    'headers'  => ['telnyx-signature-ed25519' => base64_encode(str_repeat("\x00", 64)), 'telnyx-timestamp' => $ts],
+                    'body_b64' => base64_encode($smsBody),
+                ]);
+                $badSms = '{not-json';
+                $badSmsSig = base64_encode(sodium_crypto_sign_detached($ts . '|' . $badSms, sodium_crypto_sign_secretkey($keys)));
+                $wJson = $client->callHook($slug, 'parseWebhook', [
+                    'provider' => 'telnyx',
+                    'settings' => $smsCfg,
+                    'method'   => 'POST',
+                    'headers'  => ['telnyx-signature-ed25519' => $badSmsSig, 'telnyx-timestamp' => $ts, 'content-type' => 'application/json'],
+                    'body_b64' => base64_encode($badSms),
+                ]);
+                $wBig = $client->callHook($slug, 'parseWebhook', [
+                    'provider' => 'telnyx',
+                    'settings' => $smsCfg,
+                    'method'   => 'POST',
+                    'body_b64' => base64_encode(str_repeat('a', 2 * 1024 * 1024 + 1)),
+                ]);
+                if (!$wOk['ok'] || ($wOk['json']['status'] ?? 0) !== 200 || empty($wOk['json']['verified']) || count($wOk['json']['messages'] ?? []) !== 1
+                    || !$wSig['ok'] || ($wSig['json']['status'] ?? 0) !== 403 || !empty($wSig['json']['verified'])
+                    || !$wJson['ok'] || ($wJson['json']['status'] ?? 0) !== 400
+                    || !$wBig['ok'] || ($wBig['json']['status'] ?? 0) !== 413) {
+                    failIsolationCheck('sms runner parseWebhook contract check failed');
+                }
                 break;
+
             case 'whatsapp':
                 $res = $client->callHook($slug, 'httpRequest', ['url' => 'https://127.0.0.1/steal', 'token' => 'valid_wa_token_123456', 'limit' => 4096]);
                 if ($res['ok'] || $res['status'] !== 500) {
                     failIsolationCheck('whatsapp runner accepted non-Meta host');
                 }
+                $waBody = '{"object":"whatsapp_business_account","entry":[{"id":"101","changes":[{"field":"messages","value":{"metadata":{"phone_number_id":"100"},"messages":[{"id":"wamid.1","from":"15557654321","timestamp":"1700000000","type":"text","text":{"body":"Hi"}}]}}]}]}';
+                $wGet = $client->callHook($slug, 'parseWebhook', [
+                    'method'       => 'GET',
+                    'query'        => ['hub_mode' => 'subscribe', 'hub_challenge' => '12345', 'hub_verify_token' => 'wa_verify'],
+                    'verify_token' => 'wa_verify',
+                ]);
+                $wOk = $client->callHook($slug, 'parseWebhook', [
+                    'method'     => 'POST',
+                    'body_b64'   => base64_encode($waBody),
+                    'signature'  => 'sha256=' . hash_hmac('sha256', $waBody, 'wa_secret'),
+                    'app_secret' => 'wa_secret',
+                ]);
+                $wSig = $client->callHook($slug, 'parseWebhook', [
+                    'method'     => 'POST',
+                    'body_b64'   => base64_encode($waBody),
+                    'signature'  => 'sha256=' . str_repeat('0', 64),
+                    'app_secret' => 'wa_secret',
+                ]);
+                $badWa = '{bad-json';
+                $wJson = $client->callHook($slug, 'parseWebhook', [
+                    'method'     => 'POST',
+                    'body_b64'   => base64_encode($badWa),
+                    'signature'  => 'sha256=' . hash_hmac('sha256', $badWa, 'wa_secret'),
+                    'app_secret' => 'wa_secret',
+                ]);
+                $wBig = $client->callHook($slug, 'parseWebhook', [
+                    'method'     => 'POST',
+                    'body_b64'   => base64_encode(str_repeat('a', 2 * 1024 * 1024 + 1)),
+                    'signature'  => 'sha256=' . str_repeat('0', 64),
+                    'app_secret' => 'wa_secret',
+                ]);
+                if (!$wGet['ok'] || ($wGet['json']['status'] ?? 0) !== 200 || ($wGet['json']['body'] ?? '') !== '12345'
+                    || !$wOk['ok'] || ($wOk['json']['status'] ?? 0) !== 200 || count($wOk['json']['batches'] ?? []) !== 1
+                    || !$wSig['ok'] || ($wSig['json']['status'] ?? 0) !== 403
+                    || !$wJson['ok'] || ($wJson['json']['status'] ?? 0) !== 400
+                    || !$wBig['ok'] || ($wBig['json']['status'] ?? 0) !== 413) {
+                    failIsolationCheck('whatsapp runner parseWebhook contract check failed');
+                }
                 break;
+
             case 'telegram':
                 $res = $client->callHook($slug, 'httpRequest', ['token' => '123456:valid_telegram_token_1234567890', 'path' => '../evil?x=1', 'is_file' => false, 'limit' => 4096]);
                 if ($res['ok'] || $res['status'] !== 500) {
                     failIsolationCheck('telegram runner accepted unsafe API path');
                 }
+                $tgSecret = 'tg_webhook_secret_fixture_123456';
+                $tgBody = '{"message":{"message_id":99,"chat":{"id":4503599627370490,"type":"private"},"from":{"id":4503599627370490,"first_name":"Ada","is_bot":false},"date":1700000000,"text":"Hello TG"}}';
+                $wOk = $client->callHook($slug, 'parseWebhook', [
+                    'method'         => 'POST',
+                    'secret_header'  => $tgSecret,
+                    'webhook_secret' => $tgSecret,
+                    'body_b64'       => base64_encode($tgBody),
+                ]);
+                $wSig = $client->callHook($slug, 'parseWebhook', [
+                    'method'         => 'POST',
+                    'secret_header'  => 'wrong-secret',
+                    'webhook_secret' => $tgSecret,
+                    'body_b64'       => base64_encode($tgBody),
+                ]);
+                $wJson = $client->callHook($slug, 'parseWebhook', [
+                    'method'         => 'POST',
+                    'secret_header'  => $tgSecret,
+                    'webhook_secret' => $tgSecret,
+                    'body_b64'       => base64_encode('{bad-json'),
+                ]);
+                $wBig = $client->callHook($slug, 'parseWebhook', [
+                    'method'         => 'POST',
+                    'secret_header'  => $tgSecret,
+                    'webhook_secret' => $tgSecret,
+                    'body_b64'       => base64_encode(str_repeat('a', 2 * 1024 * 1024 + 1)),
+                ]);
+                if (!$wOk['ok'] || ($wOk['json']['status'] ?? 0) !== 200 || ($wOk['json']['message']['chat'] ?? '') !== '4503599627370490'
+                    || !$wSig['ok'] || ($wSig['json']['status'] ?? 0) !== 403
+                    || !$wJson['ok'] || ($wJson['json']['status'] ?? 0) !== 400
+                    || !$wBig['ok'] || ($wBig['json']['status'] ?? 0) !== 413) {
+                    failIsolationCheck('telegram runner parseWebhook contract check failed');
+                }
                 break;
+
+            case 'messenger':
+                $res = $client->callHook($slug, 'httpRequest', ['url' => 'https://127.0.0.1/steal', 'token' => 'valid_msg_token_123456', 'limit' => 4096]);
+                if ($res['ok'] || $res['status'] !== 500) {
+                    failIsolationCheck('messenger runner accepted non-Meta host');
+                }
+                $msgBody = '{"object":"page","entry":[{"id":"101","messaging":[{"sender":{"id":"999000111"},"recipient":{"id":"101"},"timestamp":1700000000000,"message":{"mid":"m_1","text":"Hi Messenger"}}]}]}';
+                $wGet = $client->callHook($slug, 'parseWebhook', [
+                    'method'       => 'GET',
+                    'query'        => ['hub_mode' => 'subscribe', 'hub_challenge' => '54321', 'hub_verify_token' => 'msg_verify'],
+                    'verify_token' => 'msg_verify',
+                ]);
+                $wOk = $client->callHook($slug, 'parseWebhook', [
+                    'method'     => 'POST',
+                    'body_b64'   => base64_encode($msgBody),
+                    'signature'  => 'sha256=' . hash_hmac('sha256', $msgBody, 'msg_secret'),
+                    'app_secret' => 'msg_secret',
+                ]);
+                $wSig = $client->callHook($slug, 'parseWebhook', [
+                    'method'     => 'POST',
+                    'body_b64'   => base64_encode($msgBody),
+                    'signature'  => 'sha256=' . str_repeat('0', 64),
+                    'app_secret' => 'msg_secret',
+                ]);
+                $badMsg = '{bad-json';
+                $wJson = $client->callHook($slug, 'parseWebhook', [
+                    'method'     => 'POST',
+                    'body_b64'   => base64_encode($badMsg),
+                    'signature'  => 'sha256=' . hash_hmac('sha256', $badMsg, 'msg_secret'),
+                    'app_secret' => 'msg_secret',
+                ]);
+                $wBig = $client->callHook($slug, 'parseWebhook', [
+                    'method'     => 'POST',
+                    'body_b64'   => base64_encode(str_repeat('a', 2 * 1024 * 1024 + 1)),
+                    'signature'  => 'sha256=' . str_repeat('0', 64),
+                    'app_secret' => 'msg_secret',
+                ]);
+                if (!$wGet['ok'] || ($wGet['json']['status'] ?? 0) !== 200 || ($wGet['json']['body'] ?? '') !== '54321'
+                    || !$wOk['ok'] || ($wOk['json']['status'] ?? 0) !== 200 || count($wOk['json']['batches'] ?? []) !== 1
+                    || !$wSig['ok'] || ($wSig['json']['status'] ?? 0) !== 403
+                    || !$wJson['ok'] || ($wJson['json']['status'] ?? 0) !== 400
+                    || !$wBig['ok'] || ($wBig['json']['status'] ?? 0) !== 413) {
+                    failIsolationCheck('messenger runner parseWebhook contract check failed');
+                }
+                break;
+
             case 'voip-billing':
                 $res = $client->callHook($slug, 'httpRequest', ['method' => 'POST', 'url' => 'https://127.0.0.1/api', 'headers' => []]);
                 if (!$res['ok'] || !empty($res['json']['ok'])) {

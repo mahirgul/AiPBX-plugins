@@ -1,0 +1,227 @@
+{
+  "name": "AiPBX <-> Zoho CRM (Calls, Click-to-Call & Contacts)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    { "name": "aipbx" },
+    { "name": "zoho-crm" }
+  ],
+  "nodes": [
+    {
+      "id": "zoho-webhook",
+      "name": "AiPBX Call Events Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 200],
+      "webhookId": "aipbx-zoho-events",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aipbx-zoho-events",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "zoho-verify-hmac",
+      "name": "Verify AiPBX HMAC-SHA256",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 200],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst headers = $json.headers || {};\nconst ts = String(headers['x-aipbx-timestamp'] ?? headers['X-AiPBX-Timestamp'] ?? '').trim();\nconst sig = String(headers['x-aipbx-signature-256'] ?? headers['X-AiPBX-Signature-256'] ?? '').trim();\nconst rawBody = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body ?? {});\nconst secret = String($env.AIPBX_WEBHOOK_SECRET || '');\nif (!secret || !/^\\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  throw new Error('Expired or missing X-AiPBX-Timestamp / AIPBX_WEBHOOK_SECRET');\n}\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(sig, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-AiPBX-Signature-256');\n}\nreturn [{ json: JSON.parse(rawBody) }];"
+      }
+    },
+    {
+      "id": "zoho-route-event",
+      "name": "Route Call Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [680, 200],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "call.completed",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "call.completed",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "outputKey": "call.ai_completed",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "call.ai_completed",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "zoho-normalize-call",
+      "name": "Normalize Zoho Call Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 120],
+      "parameters": {
+        "jsCode": "const d = $json.data || {};\nif (d.direction === 'internal') return [];\nconst number = d.direction === 'outbound' ? (d.callee?.number || '') : (d.caller?.number || '');\nconst callType = d.direction === 'outbound' ? 'Outbound' : 'Inbound';\nconst result = d.outcome === 'answered' ? 'Answered' : (d.outcome === 'abandoned' ? 'Abandoned' : 'Missed');\nreturn [{ json: {\n  linkedid: d.linkedid,\n  number,\n  Subject: `${callType} Call ${number} (${result})`,\n  Call_Type: callType,\n  Call_Start_Time: d.started_at,\n  Call_Duration: String(Math.max(0, Number(d.talk_seconds || 0))),\n  Call_Result: result,\n  Description: `AiPBX linkedid=${d.linkedid} | ext=${d.agent_extension || ''} | wait=${d.wait_seconds || 0}s`\n} }];"
+      }
+    },
+    {
+      "id": "zoho-log-call",
+      "name": "Zoho CRM Log Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 120],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.ZOHO_API_BASE || 'https://www.zohoapis.com') + '/crm/v6/Calls/upsert' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "zohoOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ data: [{ Subject: $json.Subject, Call_Type: $json.Call_Type, Call_Start_Time: $json.Call_Start_Time, Call_Duration: $json.Call_Duration, Call_Result: $json.Call_Result, Description: $json.Description, AiPBX_LinkedId: $json.linkedid }], duplicate_check_fields: ['AiPBX_LinkedId'] }) }}"
+      }
+    },
+    {
+      "id": "zoho-attach-ai-note",
+      "name": "Zoho CRM Update AI Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 280],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.ZOHO_API_BASE || 'https://www.zohoapis.com') + '/crm/v6/Calls/upsert' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "zohoOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ data: [{ AiPBX_LinkedId: $json.data.linkedid, Description: 'AI Summary (' + ($json.data.qa_sentiment || 'neutral') + ', QA ' + ($json.data.qa_score ?? '') + '): ' + ($json.data.summary || '') }], duplicate_check_fields: ['AiPBX_LinkedId'] }) }}"
+      }
+    },
+    {
+      "id": "zoho-click-to-call-trigger",
+      "name": "Zoho Click-to-Call Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 480],
+      "webhookId": "zoho-click-to-call",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "zoho-click-to-call",
+        "responseMode": "onReceived"
+      }
+    },
+    {
+      "id": "zoho-originate-call",
+      "name": "AiPBX Originate Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 480],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIPBX_URL + '/api/v1/calls/originate' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.AIPBX_API_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from_extension: $json.body.from_extension, to_number: $json.body.to_number, client_request_id: $json.body.client_request_id || ('zoho-' + $execution.id) }) }}"
+      }
+    },
+    {
+      "id": "zoho-contacts-schedule",
+      "name": "Sync Zoho Contacts Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 680],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 30 }]
+        }
+      }
+    },
+    {
+      "id": "zoho-fetch-contacts",
+      "name": "Zoho Fetch Contacts",
+      "type": "n8n-nodes-base.zohoCrm",
+      "typeVersion": 1,
+      "position": [440, 680],
+      "parameters": {
+        "resource": "contact",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 200
+      }
+    },
+    {
+      "id": "zoho-push-contact",
+      "name": "AiPBX Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 680],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIPBX_URL + '/api/v1/contacts' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.AIPBX_API_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ external_id: 'zoho:' + $json.id, display_name: $json.Full_Name || ($json.First_Name + ' ' + $json.Last_Name).trim(), first_name: $json.First_Name || '', last_name: $json.Last_Name || '', company: $json.Account_Name?.name || '', email: $json.Email || '', numbers: [{ label: 'work', number: $json.Phone || '' }, { label: 'mobile', number: $json.Mobile || '' }].filter(n => n.number) }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "AiPBX Call Events Webhook": {
+      "main": [[{ "node": "Verify AiPBX HMAC-SHA256", "type": "main", "index": 0 }]]
+    },
+    "Verify AiPBX HMAC-SHA256": {
+      "main": [[{ "node": "Route Call Event", "type": "main", "index": 0 }]]
+    },
+    "Route Call Event": {
+      "main": [
+        [{ "node": "Normalize Zoho Call Payload", "type": "main", "index": 0 }],
+        [{ "node": "Zoho CRM Update AI Summary", "type": "main", "index": 0 }]
+      ]
+    },
+    "Normalize Zoho Call Payload": {
+      "main": [[{ "node": "Zoho CRM Log Call", "type": "main", "index": 0 }]]
+    },
+    "Zoho Click-to-Call Webhook": {
+      "main": [[{ "node": "AiPBX Originate Call", "type": "main", "index": 0 }]]
+    },
+    "Sync Zoho Contacts Schedule": {
+      "main": [[{ "node": "Zoho Fetch Contacts", "type": "main", "index": 0 }]]
+    },
+    "Zoho Fetch Contacts": {
+      "main": [[{ "node": "AiPBX Upsert Contact", "type": "main", "index": 0 }]]
+    }
+  }
+}

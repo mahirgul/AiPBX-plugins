@@ -17,6 +17,7 @@ final class Sms
     public const SLUG = 'sms';
     public const MAX_MEDIA = 3;
     public const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+    public const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024;
     private const MAX_BODY_BYTES = 65535; // MariaDB TEXT, including UTF-8 bytes.
 
     /** @return array<string, class-string<SmsProvider>> id => class, in the order shown */
@@ -132,27 +133,143 @@ final class Sms
     // --- receiving ---
 
     /**
+     * Pure, PDO-free SMS webhook signature verification and payload parsing.
+     *
+     * @param array<string, mixed> $input
+     * @return array{status: int, verified: bool, messages: list<array{from: string, to: string, text: string, media: list<string>, id: string}>, reply: array{0: string, 1: string}}
+     */
+    public static function parseWebhookLocal(array $input): array
+    {
+        $providerId = (string) ($input['provider'] ?? '');
+        $provSettings = is_array($input['settings'] ?? null) ? $input['settings'] : [];
+        $provider = self::provider($providerId, $provSettings);
+        if ($provider === null) {
+            return [
+                'status'   => 404,
+                'verified' => false,
+                'messages' => [],
+                'reply'    => ['text/plain; charset=utf-8', 'not found'],
+            ];
+        }
+        if (!empty($input['body_too_large'])) {
+            return [
+                'status'   => 413,
+                'verified' => false,
+                'messages' => [],
+                'reply'    => ['text/plain; charset=utf-8', 'payload too large'],
+            ];
+        }
+        if (isset($input['body_b64']) && is_string($input['body_b64'])) {
+            $raw = base64_decode($input['body_b64'], true);
+        } elseif (isset($input['body']) && is_string($input['body'])) {
+            $raw = $input['body'];
+        } else {
+            $raw = '';
+        }
+        if (!is_string($raw)) {
+            return [
+                'status'   => 400,
+                'verified' => false,
+                'messages' => [],
+                'reply'    => ['text/plain; charset=utf-8', 'bad request'],
+            ];
+        }
+        if (strlen($raw) > self::MAX_WEBHOOK_BYTES) {
+            return [
+                'status'   => 413,
+                'verified' => false,
+                'messages' => [],
+                'reply'    => ['text/plain; charset=utf-8', 'payload too large'],
+            ];
+        }
+        $headers = [];
+        foreach (is_array($input['headers'] ?? null) ? $input['headers'] : [] as $name => $value) {
+            $headers[strtolower((string) $name)] = (string) $value;
+        }
+        $post = is_array($input['post'] ?? null) ? $input['post'] : [];
+        if ($post === [] && $raw !== '' && str_starts_with(strtolower($headers['content-type'] ?? ''), 'application/x-www-form-urlencoded')) {
+            parse_str($raw, $parsedPost);
+            if (is_array($parsedPost)) {
+                $post = $parsedPost;
+            }
+        }
+        $request = [
+            'url'     => (string) ($input['url'] ?? ''),
+            'method'  => strtoupper((string) ($input['method'] ?? 'GET')),
+            'headers' => $headers,
+            'body'    => $raw,
+            'post'    => $post,
+            'query'   => is_array($input['query'] ?? null) ? $input['query'] : [],
+        ];
+        if (!$provider->verify($request)) {
+            return [
+                'status'   => 403,
+                'verified' => false,
+                'messages' => [],
+                'reply'    => ['text/plain; charset=utf-8', 'signature check failed'],
+            ];
+        }
+        $isJsonCt = str_contains(strtolower($headers['content-type'] ?? ''), 'json');
+        $isJsonProvider = in_array($providerId, ['telnyx', 'vonage', 'bandwidth', 'sinch', 'bulkvs'], true);
+        if ($raw !== '' && ($isJsonCt || ($isJsonProvider && $post === []))) {
+            $decoded = json_decode($raw, true, 64);
+            if (!is_array($decoded)) {
+                return [
+                    'status'   => 400,
+                    'verified' => true,
+                    'messages' => [],
+                    'reply'    => ['text/plain; charset=utf-8', 'invalid json'],
+                ];
+            }
+        }
+        return [
+            'status'   => 200,
+            'verified' => true,
+            'messages' => $provider->inbound($request),
+            'reply'    => $provider->reply(),
+        ];
+    }
+
+    /**
      * Stores the messages of a webhook request that the provider proved it sent. Returns how many
      * were new; a message for a number not listed here, or one seen before, is skipped.
      */
     public static function receive(SmsProvider $provider, array $request, array $settings = []): int
     {
+        return self::receiveMessages($provider, $provider->inbound($request), $settings);
+    }
+
+    /**
+     * Stores already-parsed inbound messages for a verified webhook request.
+     *
+     * @param list<array{from: string, to: string, text: string, media: list<string>, id: string}> $messages
+     */
+    public static function receiveMessages(SmsProvider $provider, array $messages, array $settings = []): int
+    {
         $db = getDB();
         $find = $db->prepare('SELECT id FROM plg_sms_numbers WHERE number = ? AND provider = ? FOR UPDATE');
         $seen = $db->prepare("SELECT 1 FROM plg_sms_messages WHERE number_id = ? AND provider_id = ? AND direction = 'in' LIMIT 1 FOR UPDATE");
         $new = 0;
-        foreach ($provider->inbound($request) as $m) {
+        foreach ($messages as $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            $to = (string) ($m['to'] ?? '');
+            $from = (string) ($m['from'] ?? '');
+            $text = (string) ($m['text'] ?? '');
+            $media = is_array($m['media'] ?? null) ? $m['media'] : [];
+            $rawId = (string) ($m['id'] ?? '');
             // Serialize receipt for this destination using its existing InnoDB row. No DDL is
             // needed on upgrade, and concurrent retries cannot both pass the duplicate check.
             $db->beginTransaction();
             try {
-                $find->execute([$m['to'], $provider::id()]);
+                $find->execute([$to, $provider::id()]);
                 $numberId = (int) $find->fetchColumn();
-                if ($numberId === 0 || $m['from'] === '' || strlen($m['from']) > 32) {
+                if ($numberId === 0 || $from === '' || strlen($from) > 32) {
                     $db->rollBack();
                     continue;
                 }
-                $providerId = (string) $m['id'];
+                $providerId = $rawId;
                 if (mb_strlen($providerId) > 100) {
                     $providerId = 'sha256:' . hash('sha256', $providerId);
                 }
@@ -164,18 +281,20 @@ final class Sms
                     }
                 }
                 $db->prepare("INSERT INTO plg_sms_messages (number_id, peer, direction, body, status, provider_id) VALUES (?, ?, 'in', ?, 'received', ?)")
-                    ->execute([$numberId, $m['from'], mb_substr($m['text'], 0, 5000), $providerId]);
+                    ->execute([$numberId, $from, mb_substr($text, 0, 5000), $providerId]);
                 $messageId = (int) $db->lastInsertId();
                 $db->commit();
             } catch (\Throwable $e) {
                 if ($db->inTransaction()) { $db->rollBack(); }
                 throw $e;
             }
-            foreach (array_slice($m['media'], 0, 10) as $url) {
-                self::fetchMedia($provider, $messageId, $url);
+            foreach (array_slice($media, 0, 10) as $url) {
+                if (is_string($url) && $url !== '') {
+                    self::fetchMedia($provider, $messageId, $url);
+                }
             }
             if (($settings['email_notify'] ?? '1') === '1') {
-                self::notify($numberId, $messageId, $m['from'], $m['text'], count($m['media']));
+                self::notify($numberId, $messageId, $from, $text, count($media));
             }
             $new++;
         }

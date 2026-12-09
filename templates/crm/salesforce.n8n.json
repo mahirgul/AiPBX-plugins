@@ -1,0 +1,233 @@
+{
+  "name": "AiPBX <-> Salesforce (Call Tasks, Click-to-Call & Contacts)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    { "name": "aipbx" },
+    { "name": "salesforce" }
+  ],
+  "nodes": [
+    {
+      "id": "sf-webhook",
+      "name": "AiPBX Call Events Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 200],
+      "webhookId": "aipbx-salesforce-events",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aipbx-salesforce-events",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "sf-verify-hmac",
+      "name": "Verify AiPBX HMAC-SHA256",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 200],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst headers = $json.headers || {};\nconst ts = String(headers['x-aipbx-timestamp'] ?? headers['X-AiPBX-Timestamp'] ?? '').trim();\nconst sig = String(headers['x-aipbx-signature-256'] ?? headers['X-AiPBX-Signature-256'] ?? '').trim();\nconst rawBody = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body ?? {});\nconst secret = String($env.AIPBX_WEBHOOK_SECRET || '');\nif (!secret || !/^\\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  throw new Error('Expired or missing X-AiPBX-Timestamp / AIPBX_WEBHOOK_SECRET');\n}\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(sig, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-AiPBX-Signature-256');\n}\nreturn [{ json: JSON.parse(rawBody) }];"
+      }
+    },
+    {
+      "id": "sf-route-event",
+      "name": "Route Call Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [680, 200],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "call.completed",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "call.completed",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "outputKey": "call.ai_completed",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "call.ai_completed",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sf-prepare-task",
+      "name": "Prepare Salesforce Call Task",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 120],
+      "parameters": {
+        "jsCode": "const d = $json.data || {};\nif (d.direction === 'internal') return [];\nconst number = d.direction === 'outbound' ? (d.callee?.number || '') : (d.caller?.number || '');\nconst contactExt = (d.direction === 'outbound' ? d.callee?.contact?.external_id : d.caller?.contact?.external_id) || '';\nconst whoId = contactExt.startsWith('salesforce:') ? contactExt.slice('salesforce:'.length) : undefined;\nreturn [{ json: {\n  linkedid: d.linkedid,\n  WhoId: whoId,\n  Subject: `Call ${number} (${d.outcome || 'completed'})`,\n  CallType: d.direction === 'outbound' ? 'Outbound' : 'Inbound',\n  CallDurationInSeconds: Math.max(0, Number(d.talk_seconds || 0)),\n  CallDisposition: d.outcome || 'completed',\n  CallObject: d.linkedid,\n  TaskSubtype: 'Call',\n  Status: 'Completed',\n  Description: `AiPBX linkedid=${d.linkedid} | ext=${d.agent_extension || ''} | wait=${d.wait_seconds || 0}s`\n} }];"
+      }
+    },
+    {
+      "id": "sf-upsert-task",
+      "name": "Salesforce Log Call Task",
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1,
+      "position": [1180, 120],
+      "parameters": {
+        "resource": "task",
+        "operation": "create",
+        "subject": "={{ $json.Subject }}",
+        "additionalFields": {
+          "whoId": "={{ $json.WhoId }}",
+          "status": "={{ $json.Status }}",
+          "callDurationInSeconds": "={{ $json.CallDurationInSeconds }}",
+          "callDisposition": "={{ $json.CallDisposition }}",
+          "callObject": "={{ $json.CallObject }}",
+          "callType": "={{ $json.CallType }}",
+          "taskSubtype": "Call",
+          "description": "={{ $json.Description }}"
+        }
+      }
+    },
+    {
+      "id": "sf-ai-note",
+      "name": "Salesforce Create AI Summary Note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 280],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SALESFORCE_INSTANCE_URL + '/services/data/v61.0/sobjects/Task' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "salesforceOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ Subject: 'AiPBX AI Call Summary', CallObject: $json.data.linkedid, Status: 'Completed', Description: 'QA ' + ($json.data.qa_score ?? '') + ' (' + ($json.data.qa_sentiment || '') + '): ' + ($json.data.summary || '') }) }}"
+      }
+    },
+    {
+      "id": "sf-click-to-call-trigger",
+      "name": "Salesforce Click-to-Call Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 480],
+      "webhookId": "salesforce-click-to-call",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "salesforce-click-to-call",
+        "responseMode": "onReceived"
+      }
+    },
+    {
+      "id": "sf-originate-call",
+      "name": "AiPBX Originate Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 480],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIPBX_URL + '/api/v1/calls/originate' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.AIPBX_API_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from_extension: $json.body.from_extension, to_number: $json.body.to_number, client_request_id: $json.body.client_request_id || ('salesforce-' + $execution.id) }) }}"
+      }
+    },
+    {
+      "id": "sf-contacts-schedule",
+      "name": "Sync Salesforce Contacts Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 680],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 30 }]
+        }
+      }
+    },
+    {
+      "id": "sf-fetch-contacts",
+      "name": "Salesforce Query Contacts",
+      "type": "n8n-nodes-base.salesforce",
+      "typeVersion": 1,
+      "position": [440, 680],
+      "parameters": {
+        "resource": "contact",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 200
+      }
+    },
+    {
+      "id": "sf-push-contact",
+      "name": "AiPBX Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 680],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIPBX_URL + '/api/v1/contacts' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.AIPBX_API_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ external_id: 'salesforce:' + $json.Id, display_name: $json.Name || (($json.FirstName || '') + ' ' + ($json.LastName || '')).trim(), first_name: $json.FirstName || '', last_name: $json.LastName || '', email: $json.Email || '', numbers: [{ label: 'work', number: $json.Phone || '' }, { label: 'mobile', number: $json.MobilePhone || '' }].filter(n => n.number) }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "AiPBX Call Events Webhook": {
+      "main": [[{ "node": "Verify AiPBX HMAC-SHA256", "type": "main", "index": 0 }]]
+    },
+    "Verify AiPBX HMAC-SHA256": {
+      "main": [[{ "node": "Route Call Event", "type": "main", "index": 0 }]]
+    },
+    "Route Call Event": {
+      "main": [
+        [{ "node": "Prepare Salesforce Call Task", "type": "main", "index": 0 }],
+        [{ "node": "Salesforce Create AI Summary Note", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare Salesforce Call Task": {
+      "main": [[{ "node": "Salesforce Log Call Task", "type": "main", "index": 0 }]]
+    },
+    "Salesforce Click-to-Call Webhook": {
+      "main": [[{ "node": "AiPBX Originate Call", "type": "main", "index": 0 }]]
+    },
+    "Sync Salesforce Contacts Schedule": {
+      "main": [[{ "node": "Salesforce Query Contacts", "type": "main", "index": 0 }]]
+    },
+    "Salesforce Query Contacts": {
+      "main": [[{ "node": "AiPBX Upsert Contact", "type": "main", "index": 0 }]]
+    }
+  }
+}

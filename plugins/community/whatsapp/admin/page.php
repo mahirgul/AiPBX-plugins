@@ -1,6 +1,7 @@
 <?php
 
 require_once dirname(__DIR__) . '/lib/Webhook.php';
+require_once dirname(__DIR__) . '/lib/Inbox.php';
 if (empty($plugin['enabled'])) {
     return;
 }

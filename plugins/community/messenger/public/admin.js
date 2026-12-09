@@ -1,0 +1,1 @@
+../../../shared/inbox-admin.js

@@ -49,6 +49,35 @@ final class SmsMedia
     /** @return array{0: string, 1: string} content type and body */
     public static function download(SmsProvider $provider, string $url, int $limit): array
     {
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('sms')
+        ) {
+            $res = PluginManager::callServiceHook('sms', 'mediaDownload', [
+                'provider' => $provider->serviceDescriptor(),
+                'url'      => $url,
+                'limit'    => $limit,
+            ], 12000);
+            if (empty($res['ok'])) {
+                throw new RuntimeException((string) ($res['error'] ?? 'Media download failed'));
+            }
+            $bytes = base64_decode((string) ($res['body_b64'] ?? ''), true);
+            if (!is_string($bytes) || strlen($bytes) > $limit) {
+                throw new RuntimeException('Media download failed or exceeded limit');
+            }
+            return [(string) ($res['content_type'] ?? 'application/octet-stream'), $bytes];
+        }
+        return self::downloadLocal($provider, $url, $limit);
+    }
+
+    /**
+     * Direct SSRF-validated media download executed locally or inside the isolated SMS service runner.
+     *
+     * @return array{0: string, 1: string} content type and body
+     */
+    public static function downloadLocal(SmsProvider $provider, string $url, int $limit): array
+    {
         $deadline = microtime(true) + 8;
         for ($hop = 0; $hop <= 3; $hop++) {
             [$host, $ips] = self::destination($url);

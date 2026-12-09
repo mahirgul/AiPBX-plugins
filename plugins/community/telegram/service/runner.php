@@ -20,5 +20,8 @@ return [
                 'body_b64' => base64_encode($res['body']),
             ];
         },
+        'parseWebhook' => static function (array $payload): array {
+            return TelegramClient::parseWebhook($payload);
+        },
     ],
 ];

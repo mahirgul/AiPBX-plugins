@@ -49,5 +49,8 @@ return [
                 ];
             }
         },
+        'parseWebhook' => static function (array $payload): array {
+            return Sms::parseWebhookLocal($payload);
+        },
     ],
 ];

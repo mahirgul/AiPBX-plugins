@@ -17,6 +17,7 @@ final class TelegramConflict extends TelegramError
 final class TelegramClient
 {
     public const MAX_FILE = 10 * 1024 * 1024;
+    public const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024;
 
     private const MIME = [
         'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp',
@@ -36,6 +37,105 @@ final class TelegramClient
     public static function acceptsWebhook(string $expected, string $actual): bool
     {
         return self::secretValid($expected) && hash_equals($expected, $actual);
+    }
+
+    /**
+     * Pure normalization of a decoded Telegram update into a private incoming message record.
+     *
+     * @return array{chat: string, id: string, name: string, username: string, text: string, file: ?string, filename: string, time: string}|null
+     */
+    public static function parseUpdate(array $update): ?array
+    {
+        $message = $update['message'] ?? null;
+        if (!is_array($message) || ($message['chat']['type'] ?? '') !== 'private'
+            || ($message['from']['is_bot'] ?? true) !== false) {
+            return null;
+        }
+        $chat = self::telegramId($message['chat']['id'] ?? null);
+        $sender = self::telegramId($message['from']['id'] ?? null);
+        $id = self::telegramId($message['message_id'] ?? null);
+        if (!$id || !$chat || $chat !== $sender) {
+            return null;
+        }
+        $first = is_string($message['from']['first_name'] ?? null) ? $message['from']['first_name'] : '';
+        $last = is_string($message['from']['last_name'] ?? null) ? $message['from']['last_name'] : '';
+        $handle = $message['from']['username'] ?? '';
+        $handle = is_string($handle) && preg_match('/^[A-Za-z0-9_]{1,64}$/D', $handle) ? $handle : '';
+        $text = $message['text'] ?? $message['caption'] ?? '';
+        $file = $filename = null;
+        foreach (['photo', 'document', 'voice', 'audio', 'video', 'sticker'] as $type) {
+            if (!is_array($message[$type] ?? null)) {
+                continue;
+            }
+            $item = $message[$type];
+            if ($type === 'photo') {
+                $item = end($item);
+            }
+            if (!is_array($item)) {
+                break;
+            }
+            $idValue = self::fileId($item['file_id'] ?? null);
+            if ($idValue && (int) ($item['file_size'] ?? 0) <= self::MAX_FILE) {
+                $file = $idValue;
+                $filename = is_string($item['file_name'] ?? null) ? $item['file_name'] : $type;
+            }
+            break;
+        }
+        $time = (int) ($message['date'] ?? 0);
+        $time = $time > 0 ? min($time, time()) : time();
+        return [
+            'chat'     => $chat,
+            'id'       => $id,
+            'name'     => mb_substr(trim($first . ' ' . $last), 0, 160),
+            'username' => $handle,
+            'text'     => is_string($text) && $text !== '' ? mb_substr($text, 0, 4096) : ($file ? '' : 'Unsupported Telegram message.'),
+            'file'     => $file,
+            'filename' => mb_substr((string) $filename, 0, 180),
+            'time'     => gmdate('Y-m-d H:i:s', $time),
+        ];
+    }
+
+    /**
+     * Pure, PDO-free Telegram webhook secret validation and update decoding.
+     *
+     * @param array<string, mixed> $input
+     * @return array{ok: bool, status: int, allow?: string, message?: ?array<string, mixed>}
+     */
+    public static function parseWebhook(array $input): array
+    {
+        $method = strtoupper((string) ($input['method'] ?? ''));
+        if ($method !== 'POST') {
+            return ['ok' => false, 'status' => 405, 'allow' => 'POST'];
+        }
+        $secret = (string) ($input['webhook_secret'] ?? '');
+        $actual = (string) ($input['secret_header'] ?? ($input['headers']['x-telegram-bot-api-secret-token'] ?? ''));
+        if (!self::acceptsWebhook($secret, $actual)) {
+            return ['ok' => false, 'status' => 403];
+        }
+        if (!empty($input['body_too_large'])) {
+            return ['ok' => false, 'status' => 413];
+        }
+        $raw = null;
+        if (isset($input['body_b64']) && is_string($input['body_b64'])) {
+            $raw = base64_decode($input['body_b64'], true);
+        } elseif (isset($input['body']) && is_string($input['body'])) {
+            $raw = $input['body'];
+        }
+        if (!is_string($raw)) {
+            return ['ok' => false, 'status' => 400];
+        }
+        if (strlen($raw) > self::MAX_WEBHOOK_BYTES) {
+            return ['ok' => false, 'status' => 413];
+        }
+        $update = json_decode($raw, true, 64, JSON_BIGINT_AS_STRING);
+        if (!is_array($update)) {
+            return ['ok' => false, 'status' => 400];
+        }
+        return [
+            'ok'      => true,
+            'status'  => 200,
+            'message' => self::parseUpdate($update),
+        ];
     }
 
     public static function telegramId(mixed $value): ?string

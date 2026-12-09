@@ -1,0 +1,130 @@
+{
+    "slug": "messenger",
+    "name": "Facebook Messenger",
+    "name_i18n": {
+        "en": "Facebook Messenger",
+        "tr": "Facebook Messenger"
+    },
+    "version": "0.1.0",
+    "requires_aipbx": "1.82.39",
+    "author": "AiPBX Official Team",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/messenger",
+    "type": "community",
+    "category": "integration",
+    "icon": "fab fa-facebook-messenger u-primary",
+    "description": "A shared inbox for Meta Facebook Messenger Pages with agent queues, transfers, attachments, receipts and 24-hour reply window tracking.",
+    "description_i18n": {
+        "en": "A shared inbox for Meta Facebook Messenger Pages with agent queues, transfers, attachments, receipts and 24-hour reply window tracking.",
+        "tr": "Meta Facebook Messenger Sayfaları için paylaşımlı gelen kutusu: ajan kuyrukları, devirler, ekler, okundu bilgisi ve 24 saatlik yanıt penceresi takibi."
+    },
+    "tables": [
+        "plg_msg_pages",
+        "plg_msg_access",
+        "plg_msg_conversations",
+        "plg_msg_messages",
+        "plg_msg_events",
+        "plg_msg_clock",
+        "plg_msg_notices"
+    ],
+    "scopes": [],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "outbound_public",
+        "memory_max": "256M",
+        "cpu_quota": "50%",
+        "public_http": false,
+        "hooks": [
+            "httpRequest",
+            "parseWebhook"
+        ]
+    },
+    "hooks": {
+        "public_endpoints": true,
+        "worker": true,
+        "admin_page": {
+            "group": "integrations"
+        },
+        "user_page": {
+            "label": "Messenger",
+            "label_i18n": {
+                "en": "Messenger",
+                "tr": "Messenger"
+            },
+            "icon": "fab fa-facebook-messenger u-primary"
+        }
+    },
+    "settings_schema": [
+        {
+            "key": "app_secret",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Meta app secret",
+            "label_i18n": {
+                "en": "Meta app secret",
+                "tr": "Meta uygulama sırrı"
+            }
+        },
+        {
+            "key": "verify_token",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Webhook verify token",
+            "label_i18n": {
+                "en": "Webhook verify token",
+                "tr": "Webhook doğrulama belirteci"
+            }
+        },
+        {
+            "key": "page_access_token",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Page access token",
+            "label_i18n": {
+                "en": "Page access token",
+                "tr": "Sayfa erişim belirteci"
+            }
+        },
+        {
+            "key": "graph_version",
+            "type": "select",
+            "default": "v26.0",
+            "label": "Graph API version",
+            "label_i18n": {
+                "en": "Graph API version",
+                "tr": "Graph API sürümü"
+            },
+            "options": {
+                "v26.0": "v26.0",
+                "v25.0": "v25.0",
+                "v24.0": "v24.0",
+                "v23.0": "v23.0",
+                "v22.0": "v22.0",
+                "v21.0": "v21.0"
+            }
+        },
+        {
+            "key": "auto_unassign_hours",
+            "type": "number",
+            "default": "0",
+            "label": "Release inactive conversations after this many hours (0 disables)",
+            "label_i18n": {
+                "en": "Release inactive conversations after this many hours (0 disables)",
+                "tr": "Etkin olmayan konuşmaları bu kadar saat sonra kuyruğa bırak (0 kapatır)"
+            }
+        },
+        {
+            "key": "email_notify",
+            "type": "boolean",
+            "default": "0",
+            "label": "Email agents about new queue items and transfers",
+            "label_i18n": {
+                "en": "Email agents about new queue items and transfers",
+                "tr": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder"
+            }
+        }
+    ]
+}

@@ -1,0 +1,241 @@
+{
+  "name": "AiPBX <-> Pipedrive (Calls, Click-to-Call & Contacts)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    { "name": "aipbx" },
+    { "name": "pipedrive" }
+  ],
+  "nodes": [
+    {
+      "id": "pd-webhook",
+      "name": "AiPBX Call Events Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 200],
+      "webhookId": "aipbx-pipedrive-events",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aipbx-pipedrive-events",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "pd-verify-hmac",
+      "name": "Verify AiPBX HMAC-SHA256",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 200],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst headers = $json.headers || {};\nconst ts = String(headers['x-aipbx-timestamp'] ?? headers['X-AiPBX-Timestamp'] ?? '').trim();\nconst sig = String(headers['x-aipbx-signature-256'] ?? headers['X-AiPBX-Signature-256'] ?? '').trim();\nconst rawBody = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body ?? {});\nconst secret = String($env.AIPBX_WEBHOOK_SECRET || '');\nif (!secret || !/^\\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  throw new Error('Expired or missing X-AiPBX-Timestamp / AIPBX_WEBHOOK_SECRET');\n}\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(sig, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-AiPBX-Signature-256');\n}\nreturn [{ json: JSON.parse(rawBody) }];"
+      }
+    },
+    {
+      "id": "pd-route-event",
+      "name": "Route Call Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [680, 200],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "call.completed",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "call.completed",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "outputKey": "call.ai_completed",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "call.ai_completed",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pd-format-activity",
+      "name": "Prepare Pipedrive Call Activity",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 120],
+      "parameters": {
+        "jsCode": "const d = $json.data || {};\nif (d.direction === 'internal') return [];\nconst number = d.direction === 'outbound' ? (d.callee?.number || '') : (d.caller?.number || '');\nconst sec = Math.max(0, Number(d.talk_seconds || 0));\nconst hh = String(Math.floor(sec / 3600)).padStart(2, '0');\nconst mm = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');\nreturn [{ json: {\n  linkedid: d.linkedid,\n  number,\n  subject: `Call ${number} (${d.outcome || 'completed'})`,\n  duration: `${hh}:${mm}`,\n  note: `AiPBX linkedid=${d.linkedid} | direction=${d.direction} | ext=${d.agent_extension || ''} | talk=${sec}s`\n} }];"
+      }
+    },
+    {
+      "id": "pd-find-person",
+      "name": "Pipedrive Search Person",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [1180, 120],
+      "parameters": {
+        "resource": "person",
+        "operation": "search",
+        "term": "={{ $json.number }}"
+      }
+    },
+    {
+      "id": "pd-create-activity",
+      "name": "Pipedrive Create Call Activity",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [1420, 120],
+      "parameters": {
+        "resource": "activity",
+        "operation": "create",
+        "subject": "={{ $('Prepare Pipedrive Call Activity').item.json.subject }}",
+        "type": "call",
+        "done": true,
+        "additionalFields": {
+          "duration": "={{ $('Prepare Pipedrive Call Activity').item.json.duration }}",
+          "note": "={{ $('Prepare Pipedrive Call Activity').item.json.note }}",
+          "person_id": "={{ $json.item?.id || '' }}"
+        }
+      }
+    },
+    {
+      "id": "pd-create-ai-note",
+      "name": "Pipedrive Add AI Summary Note",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [940, 280],
+      "parameters": {
+        "resource": "note",
+        "operation": "create",
+        "content": "={{ 'AiPBX AI Summary (linkedid=' + $json.data.linkedid + ', QA=' + ($json.data.qa_score ?? '') + '): ' + ($json.data.summary || '') }}"
+      }
+    },
+    {
+      "id": "pd-click-to-call-trigger",
+      "name": "Pipedrive Click-to-Call Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 480],
+      "webhookId": "pipedrive-click-to-call",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pipedrive-click-to-call",
+        "responseMode": "onReceived"
+      }
+    },
+    {
+      "id": "pd-originate-call",
+      "name": "AiPBX Originate Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 480],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIPBX_URL + '/api/v1/calls/originate' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.AIPBX_API_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from_extension: $json.body.from_extension, to_number: $json.body.to_number, client_request_id: $json.body.client_request_id || ('pipedrive-' + $execution.id) }) }}"
+      }
+    },
+    {
+      "id": "pd-contacts-schedule",
+      "name": "Sync Pipedrive Contacts Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 680],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 30 }]
+        }
+      }
+    },
+    {
+      "id": "pd-fetch-persons",
+      "name": "Pipedrive Fetch Persons",
+      "type": "n8n-nodes-base.pipedrive",
+      "typeVersion": 1,
+      "position": [440, 680],
+      "parameters": {
+        "resource": "person",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 200
+      }
+    },
+    {
+      "id": "pd-push-contact",
+      "name": "AiPBX Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 680],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIPBX_URL + '/api/v1/contacts' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.AIPBX_API_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ external_id: 'pipedrive:' + $json.id, display_name: $json.name || '', first_name: $json.first_name || '', last_name: $json.last_name || '', company: $json.org_name || '', email: ($json.email?.[0]?.value || ''), numbers: ($json.phone || []).filter(p => p.value).map(p => ({ label: 'work', number: p.value })) }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "AiPBX Call Events Webhook": {
+      "main": [[{ "node": "Verify AiPBX HMAC-SHA256", "type": "main", "index": 0 }]]
+    },
+    "Verify AiPBX HMAC-SHA256": {
+      "main": [[{ "node": "Route Call Event", "type": "main", "index": 0 }]]
+    },
+    "Route Call Event": {
+      "main": [
+        [{ "node": "Prepare Pipedrive Call Activity", "type": "main", "index": 0 }],
+        [{ "node": "Pipedrive Add AI Summary Note", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare Pipedrive Call Activity": {
+      "main": [[{ "node": "Pipedrive Search Person", "type": "main", "index": 0 }]]
+    },
+    "Pipedrive Search Person": {
+      "main": [[{ "node": "Pipedrive Create Call Activity", "type": "main", "index": 0 }]]
+    },
+    "Pipedrive Click-to-Call Webhook": {
+      "main": [[{ "node": "AiPBX Originate Call", "type": "main", "index": 0 }]]
+    },
+    "Sync Pipedrive Contacts Schedule": {
+      "main": [[{ "node": "Pipedrive Fetch Persons", "type": "main", "index": 0 }]]
+    },
+    "Pipedrive Fetch Persons": {
+      "main": [[{ "node": "AiPBX Upsert Contact", "type": "main", "index": 0 }]]
+    }
+  }
+}

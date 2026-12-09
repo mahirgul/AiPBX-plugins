@@ -596,41 +596,44 @@ final class WhatsAppInbox
             'messages' => $messages, 'events' => $events, 'numbers' => $this->numbers($user)];
     }
 
-    public function webhook(array $payload, bool $notify): void
+    public function ingestBatches(array $batches, bool $notify): void
     {
-        if (($payload['object'] ?? '') !== 'whatsapp_business_account') {
-            return;
-        }
-        foreach ($payload['entry'] ?? [] as $entry) {
-            foreach ($entry['changes'] ?? [] as $change) {
-                $value = $change['value'] ?? [];
-                $id = $value['metadata']['phone_number_id'] ?? '';
-                if (($change['field'] ?? '') !== 'messages' || !WhatsAppClient::validId($id)) {
+        foreach ($batches as $batch) {
+            if (!is_array($batch)) {
+                continue;
+            }
+            $id = $batch['phone_number_id'] ?? '';
+            if (!WhatsAppClient::validId($id)) {
+                continue;
+            }
+            $number = $this->row('SELECT * FROM plg_wa_numbers WHERE phone_number_id=? AND enabled=1', [$id]);
+            if (!$number || ($number['waba_id'] !== '' && (string) ($batch['waba_id'] ?? '') !== $number['waba_id'])) {
+                continue;
+            }
+            foreach (is_array($batch['messages'] ?? null) ? $batch['messages'] : [] as $item) {
+                if (!is_array($item)) {
                     continue;
                 }
-                $number = $this->row('SELECT * FROM plg_wa_numbers WHERE phone_number_id=? AND enabled=1', [$id]);
-                if (!$number || ($number['waba_id'] !== '' && ($entry['id'] ?? '') !== $number['waba_id'])) {
-                    continue;
+                if (isset($item['message']) && is_array($item['message'])) {
+                    $this->inbound($number, $item['message'], is_string($item['name'] ?? null) ? $item['name'] : '', $notify);
+                } else {
+                    $this->inbound($number, $item, '', $notify);
                 }
-                $contacts = [];
-                foreach ($value['contacts'] ?? [] as $contact) {
-                    if (is_string($contact['wa_id'] ?? null) && is_string($contact['profile']['name'] ?? null)) {
-                        $contacts[$contact['wa_id']] = $contact['profile']['name'];
-                    }
-                }
-                foreach ($value['messages'] ?? [] as $message) {
-                    if (is_array($message)) {
-                        $from = is_string($message['from'] ?? null) ? $message['from'] : '';
-                        $this->inbound($number, $message, $contacts[$from] ?? '', $notify);
-                    }
-                }
-                foreach ($value['statuses'] ?? [] as $status) {
-                    if (is_array($status)) {
-                        $this->receipt((int) $number['id'], $status);
-                    }
+            }
+            foreach (is_array($batch['receipts'] ?? null) ? $batch['receipts'] : [] as $status) {
+                if (is_array($status)) {
+                    $this->receipt((int) $number['id'], $status);
                 }
             }
         }
+    }
+
+    public function webhook(array $payload, bool $notify): void
+    {
+        if (!class_exists('WhatsAppWebhook', false)) {
+            require_once __DIR__ . '/Webhook.php';
+        }
+        $this->ingestBatches(WhatsAppWebhook::extractBatches($payload), $notify);
     }
 
     public function maintain(int $hours): void

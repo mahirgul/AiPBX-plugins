@@ -1,7 +1,7 @@
 {
   "slug": "telegram",
   "name": "Telegram Inbox",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "requires_aipbx": "1.82.39",
   "author": "AiPBX Official Team",
   "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/telegram",
@@ -19,7 +19,8 @@
     "cpu_quota": "50%",
     "public_http": false,
     "hooks": [
-      "httpRequest"
+      "httpRequest",
+      "parseWebhook"
     ]
   },
   "hooks": {

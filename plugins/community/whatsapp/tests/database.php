@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/webhook_test.php';
+require_once dirname(__DIR__) . '/lib/Inbox.php';
 
 $dsn = getenv('WA_TEST_DSN');
 if (!$dsn) {

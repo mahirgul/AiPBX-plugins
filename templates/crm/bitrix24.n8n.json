@@ -1,0 +1,254 @@
+{
+  "name": "AiPBX <-> Bitrix24 (Telephony Calls, Click-to-Call & Contacts)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    { "name": "aipbx" },
+    { "name": "bitrix24" }
+  ],
+  "nodes": [
+    {
+      "id": "b24-webhook",
+      "name": "AiPBX Call Events Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 200],
+      "webhookId": "aipbx-bitrix24-events",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aipbx-bitrix24-events",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "b24-verify-hmac",
+      "name": "Verify AiPBX HMAC-SHA256",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 200],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst headers = $json.headers || {};\nconst ts = String(headers['x-aipbx-timestamp'] ?? headers['X-AiPBX-Timestamp'] ?? '').trim();\nconst sig = String(headers['x-aipbx-signature-256'] ?? headers['X-AiPBX-Signature-256'] ?? '').trim();\nconst rawBody = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body ?? {});\nconst secret = String($env.AIPBX_WEBHOOK_SECRET || '');\nif (!secret || !/^\\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  throw new Error('Expired or missing X-AiPBX-Timestamp / AIPBX_WEBHOOK_SECRET');\n}\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(sig, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-AiPBX-Signature-256');\n}\nreturn [{ json: JSON.parse(rawBody) }];"
+      }
+    },
+    {
+      "id": "b24-route-event",
+      "name": "Route Call Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [680, 200],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "call.completed",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "call.completed",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            },
+            {
+              "outputKey": "call.ai_completed",
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "rightValue": "call.ai_completed",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b24-prepare-call",
+      "name": "Prepare Bitrix24 Telephony Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 120],
+      "parameters": {
+        "jsCode": "const d = $json.data || {};\nif (d.direction === 'internal') return [];\nconst number = d.direction === 'outbound' ? (d.callee?.number || '') : (d.caller?.number || '');\nreturn [{ json: {\n  linkedid: d.linkedid,\n  USER_PHONE_INNER: d.agent_extension || '',\n  PHONE_NUMBER: number,\n  TYPE: d.direction === 'outbound' ? 1 : 2,\n  CALL_START_DATE: d.started_at,\n  DURATION: Math.max(0, Number(d.talk_seconds || 0)),\n  STATUS_CODE: d.outcome === 'answered' ? '200' : '304'\n} }];"
+      }
+    },
+    {
+      "id": "b24-register-call",
+      "name": "Bitrix24 Register External Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 120],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BITRIX24_WEBHOOK_URL + '/telephony.externalcall.register.json' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ USER_PHONE_INNER: $json.USER_PHONE_INNER, PHONE_NUMBER: $json.PHONE_NUMBER, CALL_START_DATE: $json.CALL_START_DATE, TYPE: $json.TYPE, CRM_CREATE: 1, SHOW: 0 }) }}"
+      }
+    },
+    {
+      "id": "b24-finish-call",
+      "name": "Bitrix24 Finish External Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1420, 120],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BITRIX24_WEBHOOK_URL + '/telephony.externalcall.finish.json' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ CALL_ID: $json.result?.CALL_ID || $('Prepare Bitrix24 Telephony Call').item.json.linkedid, USER_PHONE_INNER: $('Prepare Bitrix24 Telephony Call').item.json.USER_PHONE_INNER, DURATION: $('Prepare Bitrix24 Telephony Call').item.json.DURATION, STATUS_CODE: $('Prepare Bitrix24 Telephony Call').item.json.STATUS_CODE }) }}"
+      }
+    },
+    {
+      "id": "b24-ai-comment",
+      "name": "Bitrix24 Add AI Summary Comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 280],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BITRIX24_WEBHOOK_URL + '/crm.timeline.comment.add.json' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ fields: { ENTITY_ID: $json.data.caller?.contact?.external_id?.replace(/^bitrix24:/, '') || '', ENTITY_TYPE: 'contact', COMMENT: 'AiPBX AI Summary (linkedid=' + $json.data.linkedid + '): ' + ($json.data.summary || '') } }) }}"
+      }
+    },
+    {
+      "id": "b24-click-to-call-trigger",
+      "name": "Bitrix24 Click-to-Call Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 480],
+      "webhookId": "bitrix24-click-to-call",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "bitrix24-click-to-call",
+        "responseMode": "onReceived"
+      }
+    },
+    {
+      "id": "b24-originate-call",
+      "name": "AiPBX Originate Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 480],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIPBX_URL + '/api/v1/calls/originate' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.AIPBX_API_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from_extension: $json.body.from_extension, to_number: $json.body.to_number, client_request_id: $json.body.client_request_id || ('bitrix24-' + $execution.id) }) }}"
+      }
+    },
+    {
+      "id": "b24-contacts-schedule",
+      "name": "Sync Bitrix24 Contacts Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 680],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 30 }]
+        }
+      }
+    },
+    {
+      "id": "b24-fetch-contacts",
+      "name": "Bitrix24 List Contacts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 680],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BITRIX24_WEBHOOK_URL + '/crm.contact.list.json' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ select: ['ID', 'NAME', 'LAST_NAME', 'PHONE', 'EMAIL'] }) }}"
+      }
+    },
+    {
+      "id": "b24-split-contacts",
+      "name": "Map Bitrix24 Contacts",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 680],
+      "parameters": {
+        "jsCode": "const rows = Array.isArray($json.result) ? $json.result : [];\nreturn rows.map(c => ({\n  json: {\n    external_id: 'bitrix24:' + c.ID,\n    display_name: [c.NAME || '', c.LAST_NAME || ''].join(' ').trim(),\n    first_name: c.NAME || '',\n    last_name: c.LAST_NAME || '',\n    email: c.EMAIL?.[0]?.VALUE || '',\n    numbers: (c.PHONE || []).filter(p => p.VALUE).map(p => ({ label: 'work', number: p.VALUE }))\n  }\n})).filter(x => x.json.display_name && x.json.numbers.length);"
+      }
+    },
+    {
+      "id": "b24-push-contact",
+      "name": "AiPBX Upsert Contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [920, 680],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIPBX_URL + '/api/v1/contacts' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $env.AIPBX_API_TOKEN }}" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ external_id: $json.external_id, display_name: $json.display_name, first_name: $json.first_name, last_name: $json.last_name, email: $json.email, numbers: $json.numbers }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "AiPBX Call Events Webhook": {
+      "main": [[{ "node": "Verify AiPBX HMAC-SHA256", "type": "main", "index": 0 }]]
+    },
+    "Verify AiPBX HMAC-SHA256": {
+      "main": [[{ "node": "Route Call Event", "type": "main", "index": 0 }]]
+    },
+    "Route Call Event": {
+      "main": [
+        [{ "node": "Prepare Bitrix24 Telephony Call", "type": "main", "index": 0 }],
+        [{ "node": "Bitrix24 Add AI Summary Comment", "type": "main", "index": 0 }]
+      ]
+    },
+    "Prepare Bitrix24 Telephony Call": {
+      "main": [[{ "node": "Bitrix24 Register External Call", "type": "main", "index": 0 }]]
+    },
+    "Bitrix24 Register External Call": {
+      "main": [[{ "node": "Bitrix24 Finish External Call", "type": "main", "index": 0 }]]
+    },
+    "Bitrix24 Click-to-Call Webhook": {
+      "main": [[{ "node": "AiPBX Originate Call", "type": "main", "index": 0 }]]
+    },
+    "Sync Bitrix24 Contacts Schedule": {
+      "main": [[{ "node": "Bitrix24 List Contacts", "type": "main", "index": 0 }]]
+    },
+    "Bitrix24 List Contacts": {
+      "main": [[{ "node": "Map Bitrix24 Contacts", "type": "main", "index": 0 }]]
+    },
+    "Map Bitrix24 Contacts": {
+      "main": [[{ "node": "AiPBX Upsert Contact", "type": "main", "index": 0 }]]
+    }
+  }
+}

@@ -41,12 +41,16 @@ Enable them on **Integrations → Plugins** in the portal.
 | **HubSpot Call Log** | [`hubspot`](plugins/community/hubspot/) | `integration` | AiPBX Official Team | Pilot for logging completed external calls on matching HubSpot contacts. AiPBX 1.82.12+. |
 | **Zendesk Missed Calls** | [`zendesk`](plugins/community/zendesk/) | `integration` | AiPBX Official Team | Pilot for opening callback tickets on missed inbound calls from matching Zendesk users. AiPBX 1.82.12+. |
 | **LDAP / Active Directory contacts** | [`ldap-sync`](plugins/community/ldap-sync/) | `integration` | AiPBX Official Team | People of your company directory in the PBX phonebook, for desk phones. AiPBX 1.77.1+. |
+| **Outlook / Microsoft 365 contacts** | [`outlook-sync`](plugins/community/outlook-sync/) | `integration` | AiPBX Official Team | Synchronizes Microsoft 365 / Outlook mailbox contacts into the AiPBX phonebook via isolated Microsoft Graph OAuth2 sync. AiPBX 1.82.39+. |
 | **SIP Provider Templates** | [`provider-templates`](plugins/community/provider-templates/) | `integration` | AiPBX Official Team | Create a SIP trunk from a provider template. Adding a provider takes one small file, no code. |
 | **Unify SIP Provisioning** | [`unify-provisioning`](plugins/community/unify-provisioning/) | `integration` | AiPBX Official Team | WPI provisioning pilot for OpenStage and OpenScape Desk Phone IP SIP phones on a trusted LAN. AiPBX 1.82.12+. |
 | **VoIP Billing** | [`voip-billing`](plugins/community/voip-billing/) | `integration` | AiPBX Official Team | Draft invoices from answered outbound calls through a billing provider (ClientFence first): customer mapping, prefix tariffs, CDR preview and sending. AiPBX 1.71+. |
 | **SMS / MMS** | [`sms`](plugins/community/sms/) | `integration` | AiPBX Official Team | Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS or Openapi.com; the users a number is given to answer them. AiPBX 1.71+. |
 | **Telegram Inbox** | [`telegram`](plugins/community/telegram/) | `integration` | AiPBX Official Team | Shared inbox for private Telegram support-bot conversations with agent queues, claim/transfer/resolve and attachments. AiPBX 1.71+. |
 | **WhatsApp Business** | [`whatsapp`](plugins/community/whatsapp/) | `integration` | AiPBX Official Team | Shared Meta WhatsApp Cloud API inbox with agent queues, claim/transfer/resolve, attachments and approved templates. AiPBX 1.71+. |
+| **Facebook Messenger** | [`messenger`](plugins/community/messenger/) | `integration` | AiPBX Official Team | Shared Meta Facebook Messenger Page inbox with agent queues, claim/transfer/resolve, attachments, receipts and 24-hour window tracking. AiPBX 1.82.39+. |
+
+**Packaged CRM n8n workflows:** Ready-to-import workflows for **Zoho CRM**, **Pipedrive**, **Bitrix24**, and **Salesforce** with `X-AiPBX-Signature-256` HMAC verification, click-to-call (`/api/v1/calls/originate`), and contact sync (`/api/v1/contacts`) live under [`templates/crm/`](templates/crm/).
 
 **Installing:** on AiPBX 1.72+, tick **Show community plugins from the catalog** on **Integrations → Plugins**
 and install or update them there; the CI of this repository publishes them on the release

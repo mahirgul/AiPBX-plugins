@@ -46,25 +46,52 @@ return static function (string $subPath, array $settings): void {
             $answer(404, 'text/plain', 'not found');
             return;
         }
+        $limit = Sms::MAX_WEBHOOK_BYTES;
+        $raw = file_get_contents('php://input', false, null, 0, $limit + 1);
+        if (!is_string($raw) || strlen($raw) > $limit) {
+            $answer(413, 'text/plain', 'payload too large');
+            return;
+        }
         $headers = [];
         foreach (function_exists('getallheaders') ? getallheaders() : [] as $name => $value) {
             $headers[strtolower((string) $name)] = (string) $value;
         }
-        $request = [
-            'url' => 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . ($_SERVER['REQUEST_URI'] ?? ''),
-            'method' => (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'),
-            'headers' => $headers,
-            'body' => (string) file_get_contents('php://input'),
-            'post' => $_POST,
-            'query' => $_GET,
+        $ipcPayload = [
+            'provider' => $parts[0],
+            'settings' => $settings,
+            'url'      => 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . ($_SERVER['REQUEST_URI'] ?? ''),
+            'method'   => (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'),
+            'headers'  => $headers,
+            'body_b64' => base64_encode($raw),
+            'post'     => $_POST,
+            'query'    => $_GET,
         ];
-        if (!$provider->verify($request)) {
-            $answer(403, 'text/plain', 'signature check failed');
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('sms')
+        ) {
+            try {
+                $parsed = PluginManager::callServiceHook('sms', 'parseWebhook', $ipcPayload, 5000);
+            } catch (\Throwable $ipcErr) {
+                error_log('sms plugin parseWebhook IPC failed: ' . $ipcErr->getMessage());
+                $answer(503, 'text/plain', 'service unavailable');
+                return;
+            }
+        } else {
+            $parsed = Sms::parseWebhookLocal($ipcPayload);
+        }
+        $status = (int) ($parsed['status'] ?? 500);
+        $reply = is_array($parsed['reply'] ?? null) && count($parsed['reply']) >= 2
+            ? [(string) $parsed['reply'][0], (string) $parsed['reply'][1]]
+            : ['text/plain; charset=utf-8', 'error'];
+        if ($status !== 200 || empty($parsed['verified'])) {
+            $answer($status >= 400 ? $status : 403, $reply[0], $reply[1]);
             return;
         }
-        Sms::receive($provider, $request, $settings);
-        [$type, $body] = $provider->reply();
-        $answer(200, $type, $body);
+        $messages = is_array($parsed['messages'] ?? null) ? $parsed['messages'] : [];
+        Sms::receiveMessages($provider, $messages, $settings);
+        $answer(200, $reply[0], $reply[1]);
     } catch (\Throwable $e) {
         error_log('sms plugin: ' . $e->getMessage());
         $answer(500, 'text/plain', 'error');

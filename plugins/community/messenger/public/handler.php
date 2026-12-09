@@ -1,0 +1,84 @@
+<?php
+
+require_once dirname(__DIR__) . '/lib/Webhook.php';
+require_once dirname(__DIR__) . '/lib/Inbox.php';
+
+return static function (string $path, array $settings): void {
+    $method = $_SERVER['REQUEST_METHOD'] ?? '';
+    if (in_array($path, ['inbox.js', 'inbox_core.js', 'admin.js'], true) && $method === 'GET') {
+        header('Content-Type: application/javascript; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        readfile(__DIR__ . '/' . $path);
+        return;
+    }
+    if (in_array($path, ['inbox.css', 'inbox-lightbox.css'], true) && $method === 'GET') {
+        header('Content-Type: text/css; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        readfile(__DIR__ . '/' . $path);
+        return;
+    }
+    header('Content-Type: text/plain; charset=utf-8');
+    if ($path !== 'webhook') {
+        http_response_code(404);
+        return;
+    }
+    if ($method !== 'GET' && $method !== 'POST') {
+        http_response_code(405);
+        header('Allow: GET, POST');
+        return;
+    }
+    $body = '';
+    if ($method === 'POST') {
+        $limit = MessengerWebhook::MAX_WEBHOOK_BYTES;
+        $raw = file_get_contents('php://input', false, null, 0, $limit + 1);
+        if (!is_string($raw) || strlen($raw) > $limit) {
+            http_response_code(413);
+            return;
+        }
+        $body = $raw;
+    }
+    $ipcPayload = [
+        'method'       => $method,
+        'query'        => $_GET,
+        'body_b64'     => $method === 'POST' ? base64_encode($body) : '',
+        'signature'    => (string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? ''),
+        'verify_token' => (string) ($settings['verify_token'] ?? ''),
+        'app_secret'   => (string) ($settings['app_secret'] ?? ''),
+    ];
+    try {
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('messenger')
+        ) {
+            $parsed = PluginManager::callServiceHook('messenger', 'parseWebhook', $ipcPayload, 5000);
+        } else {
+            $parsed = MessengerWebhook::handleWebhook($ipcPayload);
+        }
+    } catch (Throwable $error) {
+        // A public caller or transient sidecar failure cannot trigger core plugin Safe Mode.
+        error_log('messenger webhook parse failed (' . get_class($error) . ')');
+        http_response_code(503);
+        return;
+    }
+    $status = (int) ($parsed['status'] ?? 500);
+    if (empty($parsed['ok'])) {
+        if ($status === 405) {
+            header('Allow: GET, POST');
+        }
+        http_response_code($status >= 400 ? $status : 500);
+        return;
+    }
+    if ($method === 'GET') {
+        echo (string) ($parsed['body'] ?? '');
+        return;
+    }
+    try {
+        $batches = is_array($parsed['batches'] ?? null) ? $parsed['batches'] : [];
+        (new MessengerInbox(getDB()))->ingestBatches($batches, (string) ($settings['email_notify'] ?? '0') === '1');
+        echo 'OK';
+    } catch (Throwable $error) {
+        error_log('messenger webhook delivery failed (' . get_class($error) . ')');
+        http_response_code(500);
+    }
+};

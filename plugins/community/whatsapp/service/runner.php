@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-require_once dirname(__DIR__) . '/lib/WhatsAppClient.php';
+require_once dirname(__DIR__) . '/lib/Webhook.php';
 
 return [
     'hooks' => [
@@ -18,6 +18,9 @@ return [
                 'status'   => $res['status'],
                 'body_b64' => base64_encode($res['body']),
             ];
+        },
+        'parseWebhook' => static function (array $payload): array {
+            return WhatsAppWebhook::handleWebhook($payload);
         },
     ],
 ];

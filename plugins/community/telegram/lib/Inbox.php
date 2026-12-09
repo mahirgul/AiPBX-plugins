@@ -125,43 +125,58 @@ final class TelegramInbox
 
     public static function incoming(array $input): ?array
     {
-        $message = $input['message'] ?? null;
-        if (!is_array($message) || ($message['chat']['type'] ?? '') !== 'private'
-            || ($message['from']['is_bot'] ?? true) !== false) {
-            return null;
+        return TelegramClient::parseUpdate($input);
+    }
+
+    public function storeIncoming(string $bot, array $message, bool $notify): void
+    {
+        $chat = TelegramClient::telegramId($message['chat'] ?? null);
+        $id = TelegramClient::telegramId($message['id'] ?? null);
+        if ($chat === null || $id === null) {
+            return;
         }
-        $chat = TelegramClient::telegramId($message['chat']['id'] ?? null);
-        $sender = TelegramClient::telegramId($message['from']['id'] ?? null);
-        $id = TelegramClient::telegramId($message['message_id'] ?? null);
-        if (!$id || !$chat || $chat !== $sender) {
-            return null;
-        }
-        $first = is_string($message['from']['first_name'] ?? null) ? $message['from']['first_name'] : '';
-        $last = is_string($message['from']['last_name'] ?? null) ? $message['from']['last_name'] : '';
-        $handle = $message['from']['username'] ?? '';
-        $handle = is_string($handle) && preg_match('/^[A-Za-z0-9_]{1,64}$/D', $handle) ? $handle : '';
-        $text = $message['text'] ?? $message['caption'] ?? '';
-        $file = $filename = null;
-        foreach (['photo', 'document', 'voice', 'audio', 'video', 'sticker'] as $type) {
-            if (!is_array($message[$type] ?? null)) {
-                continue;
+        $name = is_string($message['name'] ?? null) ? mb_substr($message['name'], 0, 160) : '';
+        $username = is_string($message['username'] ?? null) ? $message['username'] : '';
+        $text = is_string($message['text'] ?? null) ? mb_substr($message['text'], 0, 4096) : '';
+        $file = TelegramClient::fileId($message['file'] ?? null);
+        $filename = is_string($message['filename'] ?? null) ? mb_substr($message['filename'], 0, 180) : '';
+        $time = is_string($message['time'] ?? null) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $message['time'])
+            ? $message['time'] : gmdate('Y-m-d H:i:s');
+        $normalized = [
+            'chat'     => $chat,
+            'id'       => $id,
+            'name'     => $name,
+            'username' => $username,
+            'text'     => $text,
+            'file'     => $file,
+            'filename' => $filename,
+            'time'     => $time,
+        ];
+        $this->transaction(function () use ($bot, $normalized, $notify): void {
+            $this->query('INSERT INTO plg_tg_threads (bot_id,chat_id,customer_name,username) VALUES (?,?,?,?)
+                ON DUPLICATE KEY UPDATE id=id', [$bot, $normalized['chat'], $normalized['name'], $normalized['username']]);
+            $thread = $this->row('SELECT * FROM plg_tg_threads WHERE bot_id=? AND chat_id=? FOR UPDATE', [$bot, $normalized['chat']]);
+            $id = (int) $thread['id'];
+            if ($this->row("SELECT id FROM plg_tg_messages WHERE thread_id=? AND direction='in' AND telegram_id=?", [$id, $normalized['id']])) {
+                return;
             }
-            $item = $message[$type];
-            if ($type === 'photo') {
-                $item = end($item);
+            $revision = $this->revision();
+            $this->query("INSERT INTO plg_tg_messages (thread_id,telegram_id,direction,body,file_id,file_name,state,created_at,revision)
+                VALUES (?,?,'in',?,?,?,'received',?,?)",
+                [$id, $normalized['id'], $normalized['text'], $normalized['file'], $normalized['filename'], $normalized['time'], $revision]);
+            if ($thread['status'] === 'resolved') {
+                $this->assign($id, null, null, 'reopened', '', $revision);
             }
-            $idValue = TelegramClient::fileId($item['file_id'] ?? null);
-            if ($idValue && (int) ($item['file_size'] ?? 0) <= TelegramClient::MAX_FILE) {
-                $file = $idValue;
-                $filename = is_string($item['file_name'] ?? null) ? $item['file_name'] : $type;
+            $this->query('UPDATE plg_tg_threads SET preview=IF(last_activity IS NULL OR last_activity<=?,?,preview),
+                last_activity=GREATEST(COALESCE(last_activity,?),?),customer_name=?,username=?,revision=? WHERE id=?',
+                [$normalized['time'], mb_substr($normalized['text'] ?: $normalized['filename'], 0, 240), $normalized['time'], $normalized['time'],
+                 $normalized['name'], $normalized['username'], $revision, $id]);
+            if ($notify && $thread['status'] !== 'assigned') {
+                foreach ($this->users(true) as $agent) {
+                    $this->notify($id, (int) $agent['id']);
+                }
             }
-            break;
-        }
-        $time = (int) ($message['date'] ?? 0);
-        $time = $time > 0 ? min($time, time()) : time();
-        return ['chat' => $chat, 'id' => $id, 'name' => mb_substr(trim($first . ' ' . $last), 0, 160), 'username' => $handle,
-            'text' => is_string($text) && $text !== '' ? mb_substr($text, 0, 4096) : ($file ? '' : 'Unsupported Telegram message.'),
-            'file' => $file, 'filename' => mb_substr((string) $filename, 0, 180), 'time' => gmdate('Y-m-d H:i:s', $time)];
+        });
     }
 
     public function receive(string $bot, array $update, bool $notify): void
@@ -170,31 +185,7 @@ final class TelegramInbox
         if (!$message) {
             return;
         }
-        $this->transaction(function () use ($bot, $message, $notify): void {
-            $this->query('INSERT INTO plg_tg_threads (bot_id,chat_id,customer_name,username) VALUES (?,?,?,?)
-                ON DUPLICATE KEY UPDATE id=id', [$bot, $message['chat'], $message['name'], $message['username']]);
-            $thread = $this->row('SELECT * FROM plg_tg_threads WHERE bot_id=? AND chat_id=? FOR UPDATE', [$bot, $message['chat']]);
-            $id = (int) $thread['id'];
-            if ($this->row("SELECT id FROM plg_tg_messages WHERE thread_id=? AND direction='in' AND telegram_id=?", [$id, $message['id']])) {
-                return;
-            }
-            $revision = $this->revision();
-            $this->query("INSERT INTO plg_tg_messages (thread_id,telegram_id,direction,body,file_id,file_name,state,created_at,revision)
-                VALUES (?,?,'in',?,?,?,'received',?,?)",
-                [$id, $message['id'], $message['text'], $message['file'], $message['filename'], $message['time'], $revision]);
-            if ($thread['status'] === 'resolved') {
-                $this->assign($id, null, null, 'reopened', '', $revision);
-            }
-            $this->query('UPDATE plg_tg_threads SET preview=IF(last_activity IS NULL OR last_activity<=?,?,preview),
-                last_activity=GREATEST(COALESCE(last_activity,?),?),customer_name=?,username=?,revision=? WHERE id=?',
-                [$message['time'], mb_substr($message['text'] ?: $message['filename'], 0, 240), $message['time'], $message['time'],
-                 $message['name'], $message['username'], $revision, $id]);
-            if ($notify && $thread['status'] !== 'assigned') {
-                foreach ($this->users(true) as $agent) {
-                    $this->notify($id, (int) $agent['id']);
-                }
-            }
-        });
+        $this->storeIncoming($bot, $message, $notify);
     }
 
     private function requireAgent(int $user, bool $lock = false): void

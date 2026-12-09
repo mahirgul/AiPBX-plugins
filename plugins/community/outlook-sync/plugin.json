@@ -1,0 +1,81 @@
+{
+    "slug": "outlook-sync",
+    "name": "Outlook / Microsoft 365 contacts",
+    "name_i18n": {
+        "en": "Outlook / Microsoft 365 contacts",
+        "tr": "Outlook / Microsoft 365 kişileri"
+    },
+    "version": "0.1.0",
+    "requires_aipbx": "1.82.39",
+    "author": "AiPBX Official Team",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/outlook-sync",
+    "type": "community",
+    "category": "integration",
+    "icon": "fab fa-microsoft u-primary",
+    "description": "Synchronizes contacts from a Microsoft 365 / Outlook mailbox into the AiPBX shared phonebook via Microsoft Graph using an isolated OAuth2 client-credentials service.",
+    "description_i18n": {
+        "en": "Synchronizes contacts from a Microsoft 365 / Outlook mailbox into the AiPBX shared phonebook via Microsoft Graph using an isolated OAuth2 client-credentials service.",
+        "tr": "Bir Microsoft 365 / Outlook posta kutusundaki kişileri izole bir OAuth2 servisi üzerinden Microsoft Graph ile AiPBX paylaşılan telefon rehberine aktarır."
+    },
+    "tables": [],
+    "scopes": [],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "outbound_public",
+        "memory_max": "128M",
+        "cpu_quota": "25%",
+        "public_http": false,
+        "hooks": [
+            "graphFetch"
+        ]
+    },
+    "hooks": {
+        "admin_page": {
+            "group": "integrations"
+        },
+        "worker": true
+    },
+    "settings_schema": [
+        {
+            "key": "enabled",
+            "type": "boolean",
+            "default": "0",
+            "label": "Enable scheduled Microsoft 365 contact sync"
+        },
+        {
+            "key": "tenant_id",
+            "type": "text",
+            "default": "",
+            "placeholder": "contoso.onmicrosoft.com or Directory (tenant) ID",
+            "label": "Entra ID Tenant ID or domain"
+        },
+        {
+            "key": "client_id",
+            "type": "text",
+            "default": "",
+            "placeholder": "Application (client) ID",
+            "label": "Application (client) ID"
+        },
+        {
+            "key": "client_secret",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Client secret"
+        },
+        {
+            "key": "mailbox_upn",
+            "type": "text",
+            "default": "",
+            "placeholder": "shared-contacts@example.com",
+            "label": "Target mailbox (User Principal Name or Object ID)"
+        },
+        {
+            "key": "interval_minutes",
+            "type": "number",
+            "default": "60",
+            "label": "Sync every (minutes)"
+        }
+    ]
+}

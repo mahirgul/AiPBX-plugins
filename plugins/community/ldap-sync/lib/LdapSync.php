@@ -209,11 +209,36 @@ final class LdapSync
 
     /**
      * Every matching entry, read in pages (Active Directory gives 1000 at most per answer).
-     * More than \$max is an error unless \$preview (the connection test shows the first ones).
+     * Delegates to the isolated `ldap-sync` systemd service when enabled on the PBX.
      *
      * @return array<string, array<string, string>> external_id => row
      */
     public static function fetch(array $s, int $max = 20000, bool $preview = false): array
+    {
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('ldap-sync')
+        ) {
+            $res = PluginManager::callServiceHook('ldap-sync', 'ldapFetch', [
+                'config'  => $s,
+                'max'     => $max,
+                'preview' => $preview,
+            ], 65000);
+            if (empty($res['ok'])) {
+                throw new RuntimeException((string) ($res['error'] ?? 'LDAP directory read failed.'));
+            }
+            return is_array($res['rows'] ?? null) ? $res['rows'] : [];
+        }
+        return self::fetchLocal($s, $max, $preview);
+    }
+
+    /**
+     * Direct LDAP/AD connection and paged directory read executed inside the isolated runner.
+     *
+     * @return array<string, array<string, string>> external_id => row
+     */
+    public static function fetchLocal(array $s, int $max = 20000, bool $preview = false): array
     {
         $map = self::attributeMap($s);
         $idAttr = self::idAttribute($s);

@@ -104,6 +104,7 @@ jobs:
           php plugins/community/unify-provisioning/tests/wpi.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/crm-integrations.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
+          AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-isolation-runners.php
   publish:
     needs: validate
     runs-on: ubuntu-latest

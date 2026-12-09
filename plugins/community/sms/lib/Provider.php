@@ -64,6 +64,12 @@ abstract class SmsProvider
         return ['text/plain; charset=utf-8', 'ok'];
     }
 
+    /** @return array{id: string, settings: array<string, mixed>} */
+    public function serviceDescriptor(): array
+    {
+        return ['id' => static::id(), 'settings' => $this->settings];
+    }
+
     protected function setting(string $key): string
     {
         return trim((string) ($this->settings[$key] ?? ''));
@@ -104,14 +110,53 @@ abstract class SmsProvider
     /** @return array{0: int, 1: string} */
     public static function curl(string $method, string $url, array $headers, ?string $body): array
     {
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('sms')
+        ) {
+            try {
+                $res = PluginManager::callServiceHook('sms', 'httpRequest', [
+                    'method'  => $method,
+                    'url'     => $url,
+                    'headers' => $headers,
+                    'body'    => $body,
+                ], 20000);
+            } catch (\Throwable $e) {
+                throw new SmsDeliveryUnconfirmed('The SMS provider did not confirm delivery. Check the conversation before retrying.');
+            }
+            if (empty($res['ok'])) {
+                throw new SmsDeliveryUnconfirmed('The SMS provider did not confirm delivery. Check the conversation before retrying.');
+            }
+            return [(int) ($res['code'] ?? 0), (string) ($res['body'] ?? '')];
+        }
+        return self::curlLocal($method, $url, $headers, $body);
+    }
+
+    /**
+     * Direct HTTPS cURL call executed locally or inside the isolated SMS service runner.
+     *
+     * @return array{0: int, 1: string}
+     */
+    public static function curlLocal(string $method, string $url, array $headers, ?string $body): array
+    {
+        if (!str_starts_with(strtolower($url), 'https://')) {
+            throw new \RuntimeException('SMS provider URL must use HTTPS.');
+        }
         $ch = curl_init($url);
+        if ($ch === false) {
+            throw new SmsDeliveryUnconfirmed('The SMS provider did not confirm delivery. Check the conversation before retrying.');
+        }
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_TIMEOUT => 15,
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
         ]);
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);

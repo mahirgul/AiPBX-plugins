@@ -1,8 +1,8 @@
 {
   "slug": "telegram",
   "name": "Telegram Inbox",
-  "version": "0.2.0",
-  "requires_aipbx": "1.71.0",
+  "version": "0.3.0",
+  "requires_aipbx": "1.82.39",
   "author": "AiPBX Official Team",
   "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/telegram",
   "type": "community",
@@ -11,6 +11,17 @@
   "description": "A shared inbox for Telegram bot conversations, agent handoffs, and attachments.",
   "tables": ["plg_tg_agents", "plg_tg_binding", "plg_tg_threads", "plg_tg_messages", "plg_tg_events", "plg_tg_clock", "plg_tg_media", "plg_tg_notices"],
   "scopes": [],
+  "service": {
+    "runtime": "php",
+    "entry": "service/runner.php",
+    "network": "outbound_public",
+    "memory_max": "256M",
+    "cpu_quota": "50%",
+    "public_http": false,
+    "hooks": [
+      "httpRequest"
+    ]
+  },
   "hooks": {
     "public_endpoints": true,
     "worker": true,

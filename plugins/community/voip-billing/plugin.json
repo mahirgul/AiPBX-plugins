@@ -5,8 +5,8 @@
         "en": "VoIP Billing",
         "tr": "VoIP Faturalama"
     },
-    "version": "1.0.4",
-    "requires_aipbx": "1.71.0",
+    "version": "1.1.0",
+    "requires_aipbx": "1.82.39",
     "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/voip-billing",
     "type": "community",
@@ -25,6 +25,17 @@
         "plg_billing_calls"
     ],
     "scopes": [],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "outbound_public",
+        "memory_max": "128M",
+        "cpu_quota": "25%",
+        "public_http": false,
+        "hooks": [
+            "httpRequest"
+        ]
+    },
     "hooks": {
         "admin_page": {
             "group": "integrations"

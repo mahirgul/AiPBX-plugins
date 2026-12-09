@@ -58,6 +58,108 @@ final class TelegramClient
         return preg_match('/^[a-zA-Z0-9.-]+$/D', $host) ? 'https://' . $host : '';
     }
 
+    /**
+     * Execute the raw outbound HTTPS call against api.telegram.org.
+     * Safe to run inside the isolated systemd DynamicUser sandbox.
+     *
+     * @param array{fields?: array<string, string>, files?: array<string, array{mime: string, name: string, data_b64: string}>}|null $multipart
+     * @param array<string, mixed>|null $directPost
+     * @return array{ok: bool, status: int, body: string}
+     */
+    public static function executeHttp(
+        string $token,
+        string $path,
+        bool $isFile,
+        ?string $jsonBody,
+        ?array $multipart,
+        int $limit,
+        ?array $directPost = null
+    ): array {
+        if (!preg_match('/^[0-9]{1,16}:[A-Za-z0-9_-]{20,128}$/D', $token)) {
+            throw new TelegramError('Configure the BotFather token first.');
+        }
+        if (!preg_match('/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:\/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)*$/D', $path)) {
+            throw new TelegramError('Invalid Telegram API path.');
+        }
+        $boundedLimit = max(1024, min(self::MAX_FILE, $limit));
+        $url = 'https://api.telegram.org/' . ($isFile ? 'file/' : '') . 'bot' . $token . '/' . $path;
+        $tmpFiles = [];
+        try {
+            $postFields = $jsonBody;
+            $headers = [];
+            if ($directPost !== null) {
+                $postFields = $directPost;
+            } elseif ($multipart !== null) {
+                $fields = [];
+                foreach ((array) ($multipart['fields'] ?? []) as $k => $v) {
+                    $fields[(string) $k] = (string) $v;
+                }
+                foreach ((array) ($multipart['files'] ?? []) as $k => $fileSpec) {
+                    if (!is_array($fileSpec)) {
+                        continue;
+                    }
+                    $raw = base64_decode((string) ($fileSpec['data_b64'] ?? ''), true);
+                    if (!is_string($raw) || $raw === '' || strlen($raw) > self::MAX_FILE) {
+                        throw new TelegramError('The attachment exceeds 10 MB or is empty.');
+                    }
+                    $tmp = tempnam(sys_get_temp_dir(), 'aipbx-tg-');
+                    if ($tmp === false || file_put_contents($tmp, $raw) !== strlen($raw)) {
+                        throw new TelegramUnconfirmed('Failed to stage attachment upload.');
+                    }
+                    $tmpFiles[] = $tmp;
+                    $fields[(string) $k] = new CURLFile(
+                        $tmp,
+                        (string) ($fileSpec['mime'] ?? 'application/octet-stream'),
+                        (string) ($fileSpec['name'] ?? 'attachment')
+                    );
+                }
+                $postFields = $fields;
+            } elseif (is_string($jsonBody)) {
+                $headers[] = 'Content-Type: application/json';
+            }
+
+            $curl = curl_init($url);
+            if ($curl === false) {
+                return ['ok' => false, 'status' => 0, 'body' => ''];
+            }
+            $body = '';
+            $opts = [
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_PROXY => '',
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_CONNECTTIMEOUT => 4,
+                CURLOPT_TIMEOUT => 15,
+                CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body, $boundedLimit): int {
+                    if (strlen($body) + strlen($chunk) > $boundedLimit) {
+                        return 0;
+                    }
+                    $body .= $chunk;
+                    return strlen($chunk);
+                },
+            ];
+            if ($headers !== []) {
+                $opts[CURLOPT_HTTPHEADER] = $headers;
+            }
+            if (!$isFile && $postFields !== null) {
+                $opts[CURLOPT_POSTFIELDS] = $postFields;
+            }
+            curl_setopt_array($curl, $opts);
+            $ok = curl_exec($curl);
+            $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+            return [
+                'ok'     => $ok !== false,
+                'status' => $status,
+                'body'   => $body,
+            ];
+        } finally {
+            foreach ($tmpFiles as $tmp) {
+                @unlink($tmp);
+            }
+        }
+    }
+
     private function request(string $path, array|string|null $data, int $limit): string
     {
         if (!preg_match('/^[0-9]{1,16}:[A-Za-z0-9_-]{20,128}$/D', $this->token)) {
@@ -68,29 +170,68 @@ final class TelegramClient
         if ($this->transport) {
             return ($this->transport)($url, $data, $limit);
         }
-        $curl = curl_init($url);
-        $body = '';
-        curl_setopt_array($curl, [
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_CONNECTTIMEOUT => 4,
-            CURLOPT_TIMEOUT => 15,
-            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body, $limit): int {
-                if (strlen($body) + strlen($chunk) > $limit) {
-                    return 0;
+
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('telegram')
+        ) {
+            $jsonBody = is_string($data) ? $data : null;
+            $multipart = null;
+            if (is_array($data)) {
+                $fields = [];
+                $files = [];
+                foreach ($data as $k => $v) {
+                    if ($v instanceof CURLFile) {
+                        $filePath = $v->getFilename();
+                        $size = is_file($filePath) ? @filesize($filePath) : false;
+                        if ($size === false || $size > self::MAX_FILE) {
+                            throw new TelegramError('The attachment exceeds 10 MB or is empty.');
+                        }
+                        $raw = @file_get_contents($filePath);
+                        if (!is_string($raw) || $raw === '' || strlen($raw) > self::MAX_FILE) {
+                            throw new TelegramError('Could not read attachment upload.');
+                        }
+                        $files[(string) $k] = [
+                            'mime'     => $v->getMimeType(),
+                            'name'     => $v->getPostFilename(),
+                            'data_b64' => base64_encode($raw),
+                        ];
+                    } else {
+                        $fields[(string) $k] = (string) $v;
+                    }
                 }
-                $body .= $chunk;
-                return strlen($chunk);
-            },
-        ]);
-        if (!$isFile) {
-            curl_setopt($curl, CURLOPT_POSTFIELDS, $data);
-            if (is_string($data)) {
-                curl_setopt($curl, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                $multipart = ['fields' => $fields, 'files' => $files];
             }
+            $http = PluginManager::callServiceHook('telegram', 'httpRequest', [
+                'token'     => $this->token,
+                'path'      => $path,
+                'is_file'   => $isFile,
+                'json_body' => $jsonBody,
+                'multipart' => $multipart,
+                'limit'     => $limit,
+            ], 20000);
+            $ok = !empty($http['ok']);
+            $status = (int) ($http['status'] ?? 0);
+            $body = isset($http['body_b64']) ? base64_decode((string) $http['body_b64'], true) : '';
+            if (!is_string($body)) {
+                throw new TelegramUnconfirmed('Telegram did not confirm the request. Check the conversation before retrying.');
+            }
+        } else {
+            $http = self::executeHttp(
+                $this->token,
+                $path,
+                $isFile,
+                is_string($data) ? $data : null,
+                null,
+                $limit,
+                is_array($data) ? $data : null
+            );
+            $ok = $http['ok'];
+            $status = $http['status'];
+            $body = $http['body'];
         }
-        $ok = curl_exec($curl);
-        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+
         // Curl diagnostics and Telegram descriptions can include the token or request.
         if ($ok === false || $status >= 500) {
             throw new TelegramUnconfirmed('Telegram did not confirm the request. Check the conversation before retrying.');

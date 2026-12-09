@@ -150,14 +150,52 @@ abstract class CnamProvider
     /** @return array{0: int, 1: string} */
     public static function curl(string $method, string $url, array $headers, ?string $body, int $timeoutMs = 1000): array
     {
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('cnam')
+        ) {
+            $res = PluginManager::callServiceHook('cnam', 'httpRequest', [
+                'method'     => $method,
+                'url'        => $url,
+                'headers'    => $headers,
+                'body'       => $body,
+                'timeout_ms' => $timeoutMs,
+            ], max(2000, $timeoutMs + 1500));
+            if (empty($res['ok'])) {
+                throw new \RuntimeException((string) ($res['error'] ?? 'CNAM HTTP error'));
+            }
+            return [(int) ($res['code'] ?? 0), (string) ($res['body'] ?? '')];
+        }
+        return self::curlLocal($method, $url, $headers, $body, $timeoutMs);
+    }
+
+    /**
+     * Direct cURL transport invoked locally or inside the isolated CNAM service runner.
+     *
+     * @return array{0: int, 1: string}
+     */
+    public static function curlLocal(string $method, string $url, array $headers, ?string $body, int $timeoutMs = 1000): array
+    {
+        if (!preg_match('#^https?://#i', $url)) {
+            throw new \RuntimeException('Unsupported CNAM provider URL scheme.');
+        }
+        $boundedTimeout = max(100, min(5000, $timeoutMs));
         $ch = curl_init($url);
+        if ($ch === false) {
+            throw new \RuntimeException('CNAM HTTP client could not be initialized.');
+        }
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT_MS => $timeoutMs,
-            CURLOPT_CONNECTTIMEOUT_MS => $timeoutMs,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+            CURLOPT_MAXFILESIZE => 262144,
+            CURLOPT_TIMEOUT_MS => $boundedTimeout,
+            CURLOPT_CONNECTTIMEOUT_MS => $boundedTimeout,
             CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
         ]);
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);

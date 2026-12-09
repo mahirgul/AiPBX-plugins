@@ -235,6 +235,32 @@ abstract class BillingProvider
     /** @return array{0: int, 1: string} */
     public static function curl(string $method, string $url, array $headers, ?string $body): array
     {
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('voip-billing')
+        ) {
+            $res = PluginManager::callServiceHook('voip-billing', 'httpRequest', [
+                'method'  => $method,
+                'url'     => $url,
+                'headers' => $headers,
+                'body'    => $body,
+            ], 20000);
+            if (empty($res['ok'])) {
+                throw new \RuntimeException(static::label() . ' ' . (string) ($res['error'] ?? 'connection failed'));
+            }
+            return [(int) ($res['code'] ?? 0), (string) ($res['body'] ?? '')];
+        }
+        return self::curlLocal($method, $url, $headers, $body);
+    }
+
+    /**
+     * Direct SSRF-pinned HTTPS cURL call executed locally or inside the isolated runner.
+     *
+     * @return array{0: int, 1: string}
+     */
+    public static function curlLocal(string $method, string $url, array $headers, ?string $body): array
+    {
         $resolve = self::validatedResolve($url);
         $ch = curl_init($url);
         if ($ch === false) {
@@ -265,7 +291,8 @@ abstract class BillingProvider
         $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $err = curl_error($ch);
         if ($answer === false) {
-            throw new \RuntimeException(static::label() . ' connection failed: ' . $err);
+            $providerLabel = static::class !== self::class ? static::label() : 'Billing provider';
+            throw new \RuntimeException($providerLabel . ' connection failed: ' . $err);
         }
         return [$code, (string) $answer];
     }

@@ -24,7 +24,13 @@ final class HubSpotCalls
         }
     }
 
-    public static function request(string $token, string $path, ?array $payload = null): array
+    /**
+     * Execute the raw outbound HTTPS call against api.hubapi.com.
+     * Safe to run inside the isolated systemd DynamicUser sandbox.
+     *
+     * @return array{complete: bool, status: int, body: string, retry_after: ?string}
+     */
+    public static function executeHttp(string $token, string $path, ?array $payload = null): array
     {
         self::validateToken($token);
         if (!str_starts_with($path, '/') || str_starts_with($path, '//') || preg_match('/[\x00-\x20\x7f]/', $path)) {
@@ -72,12 +78,46 @@ final class HubSpotCalls
         }
         $complete = curl_exec($curl);
         $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        return [
+            'complete' => $complete !== false,
+            'status' => $status,
+            'body' => $body,
+            'retry_after' => $retryAfter,
+        ];
+    }
+
+    public static function request(string $token, string $path, ?array $payload = null): array
+    {
+        self::validateToken($token);
+        if (!str_starts_with($path, '/') || str_starts_with($path, '//') || preg_match('/[\x00-\x20\x7f]/', $path)) {
+            throw new InvalidArgumentException('Invalid HubSpot API path.');
+        }
+
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('hubspot')
+        ) {
+            $http = PluginManager::callServiceHook('hubspot', 'httpRequest', [
+                'token' => $token,
+                'path' => $path,
+                'payload' => $payload,
+            ], 8000);
+        } else {
+            $http = self::executeHttp($token, $path, $payload);
+        }
+
+        $complete = !empty($http['complete']);
+        $status = (int) ($http['status'] ?? 0);
+        $body = (string) ($http['body'] ?? '');
+        $retryAfter = isset($http['retry_after']) && is_string($http['retry_after']) ? $http['retry_after'] : null;
+
         if ($status === 429) {
             $date = $retryAfter === null ? false : strtotime($retryAfter);
             $delay = ctype_digit((string) $retryAfter) ? (int) $retryAfter : ($date === false ? 60 : $date - time());
             throw new HubSpotRateLimited(max(1, min(86400, $delay)));
         }
-        if ($complete === false) {
+        if (!$complete) {
             throw new RuntimeException('HubSpot did not return a complete response.');
         }
         if (in_array($status, [400, 401, 403, 404, 422], true)) {

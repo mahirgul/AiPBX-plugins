@@ -23,7 +23,13 @@ final class ZendeskCalls
         }
     }
 
-    public static function request(string $subdomain, string $token, string $path, ?array $payload = null, ?string $key = null): array
+    /**
+     * Execute the raw outbound HTTPS call against `<subdomain>.zendesk.com`.
+     * Safe to run inside the isolated systemd DynamicUser sandbox.
+     *
+     * @return array{complete: bool, status: int, body: string}
+     */
+    public static function executeHttp(string $subdomain, string $token, string $path, ?array $payload = null, ?string $key = null): array
     {
         self::validateToken($token);
         if (!str_starts_with($path, '/') || str_starts_with($path, '//') || preg_match('/[\x00-\x20\x7f]/', $path)) {
@@ -66,11 +72,47 @@ final class ZendeskCalls
         if ($payload !== null) {
             curl_setopt($curl, CURLOPT_POSTFIELDS, json_encode($payload, JSON_THROW_ON_ERROR));
         }
-        if (curl_exec($curl) === false) {
+        $complete = curl_exec($curl);
+        return [
+            'complete' => $complete !== false,
+            'status' => (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE),
+            'body' => $body,
+        ];
+    }
+
+    public static function request(string $subdomain, string $token, string $path, ?array $payload = null, ?string $key = null): array
+    {
+        self::validateToken($token);
+        if (!str_starts_with($path, '/') || str_starts_with($path, '//') || preg_match('/[\x00-\x20\x7f]/', $path)) {
+            throw new InvalidArgumentException('Invalid Zendesk API path.');
+        }
+        if ($key !== null && !preg_match('/\A[A-Za-z0-9._-]{1,200}\z/D', $key)) {
+            throw new InvalidArgumentException('Invalid Zendesk idempotency key.');
+        }
+        $cleanSubdomain = self::subdomain($subdomain);
+
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('zendesk')
+        ) {
+            $http = PluginManager::callServiceHook('zendesk', 'httpRequest', [
+                'subdomain' => $cleanSubdomain,
+                'token' => $token,
+                'path' => $path,
+                'payload' => $payload,
+                'key' => $key,
+            ], 8000);
+        } else {
+            $http = self::executeHttp($cleanSubdomain, $token, $path, $payload, $key);
+        }
+
+        if (empty($http['complete'])) {
             throw new RuntimeException('Zendesk did not return a complete response.');
         }
 
-        $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        $status = (int) ($http['status'] ?? 0);
+        $body = (string) ($http['body'] ?? '');
         if ($status === 429) {
             throw new ZendeskRateLimited('Zendesk rate limited the request.');
         }

@@ -22,7 +22,7 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "aipbx-zoho-events",
-        "responseMode": "onReceived",
+        "responseMode": "responseNode",
         "options": {
           "rawBody": true
         }
@@ -35,7 +35,85 @@
       "typeVersion": 2,
       "position": [440, 200],
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\nconst headers = $json.headers || {};\nconst ts = String(headers['x-aipbx-timestamp'] ?? headers['X-AiPBX-Timestamp'] ?? '').trim();\nconst sig = String(headers['x-aipbx-signature-256'] ?? headers['X-AiPBX-Signature-256'] ?? '').trim();\nconst rawBody = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body ?? {});\nconst secret = String($env.AIPBX_WEBHOOK_SECRET || '');\nif (!secret || !/^\\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  throw new Error('Expired or missing X-AiPBX-Timestamp / AIPBX_WEBHOOK_SECRET');\n}\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(sig, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-AiPBX-Signature-256');\n}\nreturn [{ json: JSON.parse(rawBody) }];"
+        "jsCode": "const crypto = require('crypto');\nconst headers = $json.headers || {};\nconst getHeader = (name) => {\n  const lower = name.toLowerCase();\n  for (const [k, v] of Object.entries(headers)) {\n    if (k.toLowerCase() === lower) return String(v ?? '').trim();\n  }\n  return '';\n};\nconst ts = getHeader('x-aipbx-timestamp');\nconst sig = getHeader('x-aipbx-signature-256');\nconst deliveryId = getHeader('x-aipbx-delivery');\nlet rawBody;\nif ($binary?.data) {\n  const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n  rawBody = buf.toString('utf8');\n} else {\n  rawBody = typeof $json.body === 'string' ? $json.body : JSON.stringify($json.body ?? {});\n}\nconst secret = String($env.AIPBX_WEBHOOK_SECRET || '');\nif (!secret || !/^\\d+$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  return [{ json: { _authFailed: true, statusCode: 401, error: 'Expired or missing X-AiPBX-Timestamp / AIPBX_WEBHOOK_SECRET' } }];\n}\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${rawBody}`).digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(sig, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  return [{ json: { _authFailed: true, statusCode: 401, error: 'Invalid X-AiPBX-Signature-256' } }];\n}\nif (deliveryId) {\n  const store = this.getWorkflowStaticData('global');\n  const seen = (store.seenDeliveries && typeof store.seenDeliveries === 'object') ? store.seenDeliveries : {};\n  const nowSec = Math.floor(Date.now() / 1000);\n  for (const [k, exp] of Object.entries(seen)) {\n    if (Number(exp) <= nowSec) delete seen[k];\n  }\n  if (seen[deliveryId]) {\n    store.seenDeliveries = seen;\n    return [{ json: { _authFailed: false, _duplicate: true, statusCode: 200 } }];\n  }\n  seen[deliveryId] = nowSec + 600;\n  const keys = Object.keys(seen);\n  if (keys.length > 1000) {\n    for (const k of keys.slice(0, keys.length - 1000)) {\n      delete seen[k];\n    }\n  }\n  store.seenDeliveries = seen;\n}\nlet payload;\ntry {\n  payload = JSON.parse(rawBody);\n} catch {\n  return [{ json: { _authFailed: true, statusCode: 400, error: 'Invalid JSON payload' } }];\n}\nreturn [{ json: { ...payload, _authFailed: false, _duplicate: false, statusCode: 200 } }];"
+      }
+    },
+    {
+      "id": "zoho-webhook-auth-if",
+      "name": "Webhook Auth Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [640, 200],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "auth-ok",
+              "leftValue": "={{ !$json._authFailed }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "zoho-webhook-respond-ok",
+      "name": "Respond Webhook 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [860, 40],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "zoho-webhook-respond-err",
+      "name": "Respond Webhook Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [860, 340],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error || 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 401 }}"
+        }
+      }
+    },
+    {
+      "id": "zoho-webhook-dedup-if",
+      "name": "Skip Duplicate Delivery?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [860, 200],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "not-dup",
+              "leftValue": "={{ !$json._duplicate }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
       }
     },
     {
@@ -43,7 +121,7 @@
       "name": "Route Call Event",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3,
-      "position": [680, 200],
+      "position": [1080, 200],
       "parameters": {
         "rules": {
           "values": [
@@ -127,7 +205,42 @@
       "parameters": {
         "httpMethod": "POST",
         "path": "zoho-click-to-call",
-        "responseMode": "onReceived"
+        "responseMode": "responseNode"
+      }
+    },
+    {
+      "id": "zoho-c2c-guard",
+      "name": "Verify Click-to-Call Auth & Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 480],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst headers = $json.headers || {};\nlet provided = '';\nfor (const [k, v] of Object.entries(headers)) {\n  if (k.toLowerCase() === 'x-click2call-secret') {\n    provided = String(v ?? '').trim();\n    break;\n  }\n}\nconst secret = String($env.CLICK2CALL_SECRET || '');\nconst a = Buffer.from(secret, 'utf8');\nconst b = Buffer.from(provided, 'utf8');\nif (!secret || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  return [{ json: { authorized: false, valid: false, statusCode: 401, error: 'Unauthorized' } }];\n}\nconst body = ($json.body && typeof $json.body === 'object') ? $json.body : $json;\nconst fromExtension = String(body.from_extension ?? '').trim();\nconst toNumber = String(body.to_number ?? '').trim();\nconst clientRequestId = String(body.client_request_id ?? '').trim();\nif (!/^[0-9]{2,8}$/.test(fromExtension) || !/^\\+?[0-9]{2,20}$/.test(toNumber)) {\n  return [{ json: { authorized: true, valid: false, statusCode: 400, error: 'Invalid from_extension or to_number' } }];\n}\nreturn [{ json: { authorized: true, valid: true, statusCode: 200, from_extension: fromExtension, to_number: toNumber, client_request_id: clientRequestId } }];"
+      }
+    },
+    {
+      "id": "zoho-c2c-if",
+      "name": "Click-to-Call Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [680, 480],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "c2c-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
       }
     },
     {
@@ -135,7 +248,7 @@
       "name": "AiPBX Originate Call",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [460, 480],
+      "position": [940, 420],
       "parameters": {
         "method": "POST",
         "url": "={{ $env.AIPBX_URL + '/api/v1/calls/originate' }}",
@@ -148,7 +261,35 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ from_extension: $json.body.from_extension, to_number: $json.body.to_number, client_request_id: $json.body.client_request_id || ('zoho-' + $execution.id) }) }}"
+        "jsonBody": "={{ JSON.stringify({ from_extension: $json.from_extension, to_number: $json.to_number, client_request_id: $json.client_request_id || ('zoho-' + $execution.id) }) }}"
+      }
+    },
+    {
+      "id": "zoho-c2c-respond-ok",
+      "name": "Respond Click-to-Call 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1180, 420],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, result: $json }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "zoho-c2c-respond-err",
+      "name": "Respond Click-to-Call Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [940, 560],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error || 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 401 }}"
+        }
       }
     },
     {
@@ -203,6 +344,18 @@
       "main": [[{ "node": "Verify AiPBX HMAC-SHA256", "type": "main", "index": 0 }]]
     },
     "Verify AiPBX HMAC-SHA256": {
+      "main": [[{ "node": "Webhook Auth Valid?", "type": "main", "index": 0 }]]
+    },
+    "Webhook Auth Valid?": {
+      "main": [
+        [
+          { "node": "Respond Webhook 200", "type": "main", "index": 0 },
+          { "node": "Skip Duplicate Delivery?", "type": "main", "index": 0 }
+        ],
+        [{ "node": "Respond Webhook Unauthorized", "type": "main", "index": 0 }]
+      ]
+    },
+    "Skip Duplicate Delivery?": {
       "main": [[{ "node": "Route Call Event", "type": "main", "index": 0 }]]
     },
     "Route Call Event": {
@@ -215,7 +368,19 @@
       "main": [[{ "node": "Zoho CRM Log Call", "type": "main", "index": 0 }]]
     },
     "Zoho Click-to-Call Webhook": {
-      "main": [[{ "node": "AiPBX Originate Call", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Verify Click-to-Call Auth & Input", "type": "main", "index": 0 }]]
+    },
+    "Verify Click-to-Call Auth & Input": {
+      "main": [[{ "node": "Click-to-Call Valid?", "type": "main", "index": 0 }]]
+    },
+    "Click-to-Call Valid?": {
+      "main": [
+        [{ "node": "AiPBX Originate Call", "type": "main", "index": 0 }],
+        [{ "node": "Respond Click-to-Call Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "AiPBX Originate Call": {
+      "main": [[{ "node": "Respond Click-to-Call 200", "type": "main", "index": 0 }]]
     },
     "Sync Zoho Contacts Schedule": {
       "main": [[{ "node": "Zoho Fetch Contacts", "type": "main", "index": 0 }]]

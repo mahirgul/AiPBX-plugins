@@ -42,6 +42,9 @@ final class CnamSignalwire extends CnamProvider
         if (!str_contains($space, '.')) {
             $space .= '.signalwire.com';
         }
+        if (preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.signalwire\.com$/iD', (string) $space) !== 1) {
+            throw new RuntimeException('Invalid SignalWire space host.');
+        }
 
         $e164 = self::e164($number);
         if ($e164 === '') {

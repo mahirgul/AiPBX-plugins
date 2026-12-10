@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: community-catalog
@@ -54,7 +54,9 @@ jobs:
       AUTODIAL_TEST_USER: root
       AUTODIAL_TEST_PASSWORD: test-only
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Choose AiPBX compatibility reference
         id: core
         env:
@@ -69,13 +71,13 @@ jobs:
           fi
           [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: mahirgul/AiPBX
           ref: ${{ steps.core.outputs.ref }}
           path: .aipbx-core
           persist-credentials: false
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
           extensions: curl, dom, mbstring, pcntl, pdo_mysql, xmlwriter, zip
@@ -124,9 +126,13 @@ jobs:
   publish:
     needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
           extensions: sodium, zip

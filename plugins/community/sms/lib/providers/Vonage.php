@@ -54,16 +54,41 @@ final class SmsVonage extends SmsProvider
         if ($secret === '') {
             return true;
         }
-        if (!preg_match('/^Bearer\s+([\w-]+)\.([\w-]+)\.([\w-]+)$/', (string) ($request['headers']['authorization'] ?? ''), $jwt)) {
+        if (!preg_match('/^Bearer\s+([\w-]+)\.([\w-]+)\.([\w-]+)$/i', (string) ($request['headers']['authorization'] ?? ''), $jwt)) {
             return false;
         }
-        $b64 = static fn(string $s): string => (string) base64_decode(strtr($s, '-_', '+/'));
-        $head = json_decode($b64($jwt[1]), true);
-        $claims = json_decode($b64($jwt[2]), true);
-        if (($head['alg'] ?? '') !== 'HS256' || !is_array($claims)
-            || !hash_equals(hash_hmac('sha256', $jwt[1] . '.' . $jwt[2], $secret, true), $b64($jwt[3]))) {
+        $b64 = static function (string $s): string|false {
+            $padded = strtr($s, '-_', '+/') . str_repeat('=', (4 - strlen($s) % 4) % 4);
+            return base64_decode($padded, true);
+        };
+        $headRaw = $b64($jwt[1]);
+        $claimsRaw = $b64($jwt[2]);
+        $sigRaw = $b64($jwt[3]);
+        if ($headRaw === false || $claimsRaw === false || $sigRaw === false) {
             return false;
         }
-        return !isset($claims['payload_hash']) || hash_equals((string) $claims['payload_hash'], hash('sha256', $request['body']));
+        $head = json_decode($headRaw, true);
+        $claims = json_decode($claimsRaw, true);
+        if (!is_array($head) || ($head['alg'] ?? '') !== 'HS256' || !is_array($claims)
+            || !hash_equals(hash_hmac('sha256', $jwt[1] . '.' . $jwt[2], $secret, true), $sigRaw)) {
+            return false;
+        }
+        $iat = $claims['iat'] ?? null;
+        if ((!is_int($iat) && !is_float($iat) && !(is_string($iat) && ctype_digit($iat)))
+            || abs(time() - (int) $iat) > 300) {
+            return false;
+        }
+        if (array_key_exists('exp', $claims)) {
+            $exp = $claims['exp'];
+            if ((!is_int($exp) && !is_float($exp) && !(is_string($exp) && ctype_digit($exp)))
+                || (int) $exp < time()) {
+                return false;
+            }
+        }
+        $payloadHash = $claims['payload_hash'] ?? null;
+        if (!is_string($payloadHash) || $payloadHash === '') {
+            return false;
+        }
+        return hash_equals(hash('sha256', $request['body']), strtolower($payloadHash));
     }
 }

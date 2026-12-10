@@ -23,8 +23,8 @@ return static function (string $slug, array $settings): array {
                 Sms::deleteNumber((int) ($_POST['number_id'] ?? 0));
                 return ['message' => 'Number and its messages deleted.'];
             case 'new_key':
+                PluginManager::setSetting(Sms::SLUG, '_webhook_key', bin2hex(random_bytes(32)), true);
                 PluginManager::kvDelete(Sms::SLUG, 'state', 'webhook_key');
-                Sms::webhookKey();
                 return ['message' => 'New webhook key made. Give the new addresses to your providers; the old ones no longer work.'];
         }
     } catch (\Throwable $e) {

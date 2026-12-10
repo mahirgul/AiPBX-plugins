@@ -42,7 +42,8 @@ return static function (string $subPath, array $settings): void {
         }
 
         $provider = count($parts) === 2 ? Sms::provider($parts[0], $settings) : null;
-        if ($provider === null || !hash_equals(Sms::webhookKey(), $parts[1])) {
+        $webhookKey = Sms::webhookKey(false);
+        if ($provider === null || $webhookKey === '' || !hash_equals($webhookKey, $parts[1])) {
             $answer(404, 'text/plain', 'not found');
             return;
         }
@@ -59,7 +60,7 @@ return static function (string $subPath, array $settings): void {
         $ipcPayload = [
             'provider' => $parts[0],
             'settings' => $settings,
-            'url'      => 'https://' . ($_SERVER['HTTP_HOST'] ?? '') . ($_SERVER['REQUEST_URI'] ?? ''),
+            'url'      => Sms::baseUrl() . ($_SERVER['REQUEST_URI'] ?? ''),
             'method'   => (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'),
             'headers'  => $headers,
             'body_b64' => base64_encode($raw),

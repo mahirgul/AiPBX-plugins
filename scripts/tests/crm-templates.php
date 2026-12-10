@@ -57,9 +57,14 @@ foreach ($expectedTemplates as $file) {
     $nodeIds = [];
     $hasRawBodyWebhook = false;
     $hasHmacVerifier = false;
+    $hasDeliveryDedup = false;
+    $hasClick2CallAuthGuard = false;
     $hasOriginate = false;
     $hasContactUpsert = false;
     $hasLinkedId = false;
+    $webhookResponseNodeCount = 0;
+    $respondToWebhookCount = 0;
+    $ifNodeCount = 0;
 
     foreach ($data['nodes'] as $idx => $node) {
         if (!is_array($node)) {
@@ -84,8 +89,20 @@ foreach ($expectedTemplates as $file) {
         $params = $node['parameters'];
         $serialized = json_encode($params, JSON_UNESCAPED_SLASHES) ?: '';
 
-        if ($node['type'] === 'n8n-nodes-base.webhook' && !empty($params['options']['rawBody'])) {
-            $hasRawBodyWebhook = true;
+        if ($node['type'] === 'n8n-nodes-base.webhook') {
+            if (($params['responseMode'] ?? '') !== 'responseNode') {
+                failTemplateCheck("{$file}: webhook '{$nname}' must use responseMode='responseNode'");
+            }
+            $webhookResponseNodeCount++;
+            if (!empty($params['options']['rawBody'])) {
+                $hasRawBodyWebhook = true;
+            }
+        }
+        if ($node['type'] === 'n8n-nodes-base.respondToWebhook') {
+            $respondToWebhookCount++;
+        }
+        if ($node['type'] === 'n8n-nodes-base.if') {
+            $ifNodeCount++;
         }
         if ($node['type'] === 'n8n-nodes-base.code') {
             $js = (string) ($params['jsCode'] ?? '');
@@ -93,8 +110,21 @@ foreach ($expectedTemplates as $file) {
                 && str_contains($js, 'x-aipbx-timestamp')
                 && str_contains($js, 'createHmac')
                 && str_contains($js, 'timingSafeEqual')
-                && str_contains($js, '300')) {
+                && str_contains($js, '300')
+                && str_contains($js, 'getBinaryDataBuffer')
+                && str_contains($js, '$binary')) {
                 $hasHmacVerifier = true;
+            }
+            if (str_contains($js, 'x-aipbx-delivery')
+                && str_contains($js, 'getWorkflowStaticData')) {
+                $hasDeliveryDedup = true;
+            }
+            if (str_contains($js, 'x-click2call-secret')
+                && str_contains($js, 'CLICK2CALL_SECRET')
+                && str_contains($js, 'timingSafeEqual')
+                && str_contains($js, 'from_extension')
+                && str_contains($js, 'to_number')) {
+                $hasClick2CallAuthGuard = true;
             }
         }
         if ($node['type'] === 'n8n-nodes-base.httpRequest') {
@@ -134,8 +164,23 @@ foreach ($expectedTemplates as $file) {
     if (!$hasRawBodyWebhook) {
         failTemplateCheck("{$file}: missing Webhook trigger with rawBody=true for HMAC verification");
     }
+    if ($webhookResponseNodeCount < 2) {
+        failTemplateCheck("{$file}: expected both event and click-to-call webhooks to use responseNode");
+    }
+    if ($respondToWebhookCount < 4) {
+        failTemplateCheck("{$file}: missing Respond to Webhook nodes for 200/401/400 status handling");
+    }
+    if ($ifNodeCount < 2) {
+        failTemplateCheck("{$file}: missing IF guard nodes for webhook and click-to-call flows");
+    }
     if (!$hasHmacVerifier) {
-        failTemplateCheck("{$file}: missing HMAC-SHA256 verification Code node checking X-AiPBX-Signature-256, X-AiPBX-Timestamp, timingSafeEqual, and 300s window");
+        failTemplateCheck("{$file}: missing HMAC-SHA256 verification Code node checking X-AiPBX-Signature-256, X-AiPBX-Timestamp, binary rawBody buffer, timingSafeEqual, and 300s window");
+    }
+    if (!$hasDeliveryDedup) {
+        failTemplateCheck("{$file}: missing X-AiPBX-Delivery deduplication via workflow static data");
+    }
+    if (!$hasClick2CallAuthGuard) {
+        failTemplateCheck("{$file}: missing Click-to-Call auth & input validation Code node");
     }
     if (!$hasOriginate) {
         failTemplateCheck("{$file}: missing POST /api/v1/calls/originate click-to-call node");
@@ -145,6 +190,14 @@ foreach ($expectedTemplates as $file) {
     }
     if (!$hasLinkedId) {
         failTemplateCheck("{$file}: call logging does not correlate by linkedid");
+    }
+    if ($file === 'bitrix24.n8n.json') {
+        if (!str_contains($raw, 'replace(/\\\\/+$/, \'\')') && !str_contains($raw, 'replace(/\\/+$/, \'\')')) {
+            failTemplateCheck("{$file}: BITRIX24_WEBHOOK_URL trailing slash is not stripped");
+        }
+        if (!str_contains($raw, 'callee?.contact?.external_id') || !str_contains($raw, 'if (!entityId) return []')) {
+            failTemplateCheck("{$file}: missing callee.contact.external_id fallback or empty ENTITY_ID guard");
+        }
     }
     $checks++;
 }

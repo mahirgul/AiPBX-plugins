@@ -8,49 +8,6 @@ require_once dirname(__DIR__) . '/AutoDialerService.php';
 return static function (string $slug, array $settings): array {
     $isTr = (function_exists('getUserLanguage') && getUserLanguage() === 'tr');
 
-    // CSV Export download (`GET /plugins/auto-dialer?export_csv=<id>`, or POST export_csv from /apps/auto-dialer)
-    $isPost = (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST');
-    $exportId = $isPost
-        ? (($_POST['autodial_action'] ?? '') === 'export_csv' ? (int)($_POST['campaign_id'] ?? 0) : 0)
-        : (int)($_GET['export_csv'] ?? 0);
-    if ($exportId > 0) {
-        $campId = $exportId;
-        $camp = AutoDialerService::getCampaign($campId);
-        if ($camp) {
-            if (function_exists('session_write_close')) {
-                @session_write_close();
-            }
-            $rows = AutoDialerService::listNumbers($campId, 100000);
-            header('Content-Type: text/csv; charset=utf-8');
-            header('Content-Disposition: attachment; filename="autodial_campaign_' . $campId . '_results.csv"');
-            $out = fopen('php://output', 'w');
-            if ($out !== false) {
-                fwrite($out, "\xEF\xBB\xBF");
-                fputcsv($out, ['ID', 'External ID', 'Phone Number', 'Contact Name', 'Notes', 'Status', 'Attempts', 'Call Result', 'AMD Status', 'AMD Cause', 'Agent', 'Duration (s)', 'Last Attempt', 'Write-back error']);
-                foreach ($rows as $r) {
-                    fputcsv($out, [
-                        $r['id'],
-                        $r['external_id'],
-                        $r['phone_number'],
-                        $r['contact_name'],
-                        $r['notes'],
-                        $r['status'],
-                        $r['attempts'],
-                        $r['call_result'],
-                        $r['amd_status'],
-                        $r['amd_cause'],
-                        $r['agent'],
-                        $r['duration'],
-                        $r['last_attempt_at'] ?? '',
-                        $r['report_error'],
-                    ]);
-                }
-                fclose($out);
-            }
-            exit;
-        }
-    }
-
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
         return [];
     }
@@ -65,6 +22,49 @@ return static function (string $slug, array $settings): array {
     }
 
     try {
+        if ($action === 'export_csv') {
+            $campId = (int) ($_POST['campaign_id'] ?? 0);
+            $camp = $campId > 0 ? AutoDialerService::getCampaign($campId) : null;
+            if ($camp) {
+                if (function_exists('session_write_close')) {
+                    @session_write_close();
+                }
+                $rows = AutoDialerService::listNumbers($campId, 100000);
+                $csvCell = static function (mixed $v): string {
+                    $s = (string) ($v ?? '');
+                    return preg_match('/^[\t\r\n ]*[=+\-@]|^[\t\r]/', $s) === 1 ? "'" . $s : $s;
+                };
+                header('Content-Type: text/csv; charset=utf-8');
+                header('X-Content-Type-Options: nosniff');
+                header('Content-Disposition: attachment; filename="autodial_campaign_' . $campId . '_results.csv"');
+                $out = fopen('php://output', 'w');
+                if ($out !== false) {
+                    fwrite($out, "\xEF\xBB\xBF");
+                    fputcsv($out, ['ID', 'External ID', 'Phone Number', 'Contact Name', 'Notes', 'Status', 'Attempts', 'Call Result', 'AMD Status', 'AMD Cause', 'Agent', 'Duration (s)', 'Last Attempt', 'Write-back error'], ',', '"', '');
+                    foreach ($rows as $r) {
+                        fputcsv($out, array_map($csvCell, [
+                            $r['id'],
+                            $r['external_id'],
+                            $r['phone_number'],
+                            $r['contact_name'],
+                            $r['notes'],
+                            $r['status'],
+                            $r['attempts'],
+                            $r['call_result'],
+                            $r['amd_status'],
+                            $r['amd_cause'],
+                            $r['agent'],
+                            $r['duration'],
+                            $r['last_attempt_at'] ?? '',
+                            $r['report_error'],
+                        ]), ',', '"', '');
+                    }
+                    fclose($out);
+                }
+                exit;
+            }
+            return [];
+        }
         if ($action === 'create_campaign') {
             $id = AutoDialerService::createCampaign(['_owner' => (int)($_SESSION['user_id'] ?? 0)] + $_POST);
             if (function_exists('writeAuditLog')) {

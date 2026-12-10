@@ -39,23 +39,62 @@ final class Sms
         return $class === null ? null : new $class($settings);
     }
 
-    /** The secret part of every webhook address; made once. */
-    public static function webhookKey(): string
+    /** The secret part of every webhook address; stored encrypted, migrating legacy KV entries. */
+    public static function webhookKey(bool $create = true): string
     {
-        $row = PluginManager::kvGet(self::SLUG, 'state', 'webhook_key');
-        $key = (string) ($row['value'] ?? '');
-        if (!preg_match('/^[a-f0-9]{32}$/', $key)) {
-            $key = bin2hex(random_bytes(16));
-            PluginManager::kvSet(self::SLUG, 'state', 'webhook_key', $key);
+        $validKey = static fn(string $k): bool => preg_match('/^(?:[a-f0-9]{32}|[a-f0-9]{64})$/D', $k) === 1;
+        $key = PluginManager::getSetting(self::SLUG, '_webhook_key');
+        if ($validKey($key)) {
+            return $key;
         }
+        $row = PluginManager::kvGet(self::SLUG, 'state', 'webhook_key');
+        $legacy = is_array($row) ? (string) ($row['value'] ?? '') : '';
+        if ($validKey($legacy)) {
+            PluginManager::setSetting(self::SLUG, '_webhook_key', $legacy, true);
+            PluginManager::kvDelete(self::SLUG, 'state', 'webhook_key');
+            return $legacy;
+        }
+        if (!$create) {
+            return '';
+        }
+        $key = bin2hex(random_bytes(32));
+        PluginManager::setSetting(self::SLUG, '_webhook_key', $key, true);
         return $key;
     }
 
-    /** https://<portal> as providers reach it: the portal's domain, else the address this request came to. */
+    private static function isValidHostHeader(string $host): bool
+    {
+        if ($host === '') {
+            return false;
+        }
+        if (preg_match('/^\[([0-9A-Fa-f:]+)\](?::([0-9]{1,5}))?$/D', $host, $m)) {
+            $portOk = !isset($m[2]) || ((int) $m[2] >= 1 && (int) $m[2] <= 65535);
+            return $portOk && filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+        }
+        if (preg_match('/^([A-Za-z0-9.-]{1,253})(?::([0-9]{1,5}))?$/D', $host, $m)) {
+            $portOk = !isset($m[2]) || ((int) $m[2] >= 1 && (int) $m[2] <= 65535);
+            if (!$portOk) {
+                return false;
+            }
+            $name = $m[1];
+            if (filter_var($name, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                return true;
+            }
+            return preg_match('/^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/D', $name) === 1;
+        }
+        return false;
+    }
+
+    /** https://<portal> as providers reach it: the portal's domain, else the sanitized Host header. */
     public static function baseUrl(): string
     {
         $host = function_exists('portalEnv') ? trim((string) portalEnv('PORTAL_DOMAIN', '')) : '';
-        return 'https://' . ($host !== '' ? $host : (string) ($_SERVER['HTTP_HOST'] ?? 'localhost'));
+        if ($host === '') {
+            $raw = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
+            $clean = preg_replace('/[^A-Za-z0-9.\[\]:-]/', '', $raw) ?? '';
+            $host = ($clean !== '' && $clean === $raw && self::isValidHostHeader($clean)) ? $clean : 'localhost';
+        }
+        return 'https://' . $host;
     }
 
     public static function webhookUrl(string $provider): string

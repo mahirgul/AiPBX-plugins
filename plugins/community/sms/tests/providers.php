@@ -83,6 +83,12 @@ $good = $jwt(['iat' => time(), 'iss' => 'Vonage', 'payload_hash' => hash('sha256
 $check($p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $good]])), 'vonage jwt');
 $check(!$p->verify($req(['body' => $body . ' ', 'headers' => ['authorization' => 'Bearer ' . $good]])), 'vonage changed body refused');
 $check(!$p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => 1], 'other')]])), 'vonage wrong secret refused');
+$check(!$p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => time(), 'iss' => 'Vonage'], 'sig')]])), 'vonage missing payload_hash refused');
+$check(!$p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => time(), 'payload_hash' => ''], 'sig')]])), 'vonage empty payload_hash refused');
+$check(!$p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => time() - 600, 'payload_hash' => hash('sha256', $body)], 'sig')]])), 'vonage stale iat refused');
+$check(!$p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => time(), 'exp' => time() - 10, 'payload_hash' => hash('sha256', $body)], 'sig')]])), 'vonage expired exp refused');
+$check($p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => time(), 'exp' => time() + 60, 'payload_hash' => hash('sha256', $body)], 'sig')]])), 'vonage valid exp accepted');
+$check((new SmsVonage([]))->verify($req(['body' => $body])), 'vonage empty signature secret remains optional');
 
 // --- Plivo ---
 $p = new SmsPlivo($settings);
@@ -95,6 +101,25 @@ $check($in[0]['to'] === '+15550001111' && $in[0]['media'] === ['https://media.pl
 $sig = base64_encode(hash_hmac('sha256', 'https://pbx.example.com/api/plugins/sms/x/key' . 'n123', 'ptok', true));
 $check($p->verify($req(['headers' => ['x-plivo-signature-v2' => $sig, 'x-plivo-signature-v2-nonce' => 'n123']])), 'plivo signature');
 $check(!$p->verify($req(['headers' => ['x-plivo-signature-v2' => $sig, 'x-plivo-signature-v2-nonce' => 'n124']])), 'plivo wrong nonce refused');
+$plivoPost = ['To' => '15550001111', 'From' => '15552223333', 'Text' => 'yo', 'MessageUUID' => 'm1'];
+$v3Base = 'https://pbx.example.com/api/plugins/sms/x/key.From15552223333MessageUUIDm1TextyoTo15550001111.n321';
+$v3Sig = base64_encode(hash_hmac('sha256', $v3Base, 'ptok', true));
+$check($p->verify($req(['post' => $plivoPost, 'headers' => ['x-plivo-signature-v3' => $v3Sig, 'x-plivo-signature-v3-nonce' => 'n321']])), 'plivo v3 POST signature');
+$check($p->verify($req(['post' => $plivoPost, 'headers' => ['x-plivo-signature-v3' => 'invalid,' . $v3Sig, 'x-plivo-signature-v3-nonce' => 'n321']])), 'plivo v3 multi-signature accepted');
+$check(!$p->verify($req(['post' => ['Text' => 'tampered'] + $plivoPost, 'headers' => ['x-plivo-signature-v3' => $v3Sig, 'x-plivo-signature-v3-nonce' => 'n321']])), 'plivo v3 tampered POST param refused');
+$check(!$p->verify($req(['post' => $plivoPost, 'headers' => ['x-plivo-signature-v3' => $v3Sig]])), 'plivo v3 missing nonce refused');
+$v3GetSig = base64_encode(hash_hmac('sha256', 'https://pbx.example.com/api/plugins/sms/x/key?a=1&b=2.n321', 'ptok', true));
+$check($p->verify($req(['method' => 'GET', 'url' => 'https://pbx.example.com/api/plugins/sms/x/key?b=2&a=1', 'headers' => ['x-plivo-signature-v3' => $v3GetSig, 'x-plivo-signature-v3-nonce' => 'n321']])), 'plivo v3 GET signature');
+
+// --- Sms::baseUrl HTTP_HOST sanitization ---
+$origHost = $_SERVER['HTTP_HOST'] ?? null;
+$_SERVER['HTTP_HOST'] = 'pbx.example.com:8443';
+$check(Sms::baseUrl() === 'https://pbx.example.com:8443', 'baseUrl allows valid host:port');
+$_SERVER['HTTP_HOST'] = 'evil.com/path?a=1#b';
+$check(Sms::baseUrl() === 'https://localhost', 'baseUrl rejects path/query injection in HTTP_HOST');
+$_SERVER['HTTP_HOST'] = "pbx.example.com\r\nX-Injected: 1";
+$check(Sms::baseUrl() === 'https://localhost', 'baseUrl rejects CRLF in HTTP_HOST');
+if ($origHost === null) { unset($_SERVER['HTTP_HOST']); } else { $_SERVER['HTTP_HOST'] = $origHost; }
 
 // --- Telnyx ---
 $keys = sodium_crypto_sign_keypair();

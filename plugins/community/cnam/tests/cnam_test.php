@@ -284,6 +284,29 @@ $assert($numverify->lookupResult('+14158586273')['status'] === 'provider_error',
 CnamProvider::$http = static fn(): array => [200, '{"valid":false}'];
 $assert($numverify->lookupResult('+14158586273')['status'] === 'not_found', 'Confirmed absent number returns no name');
 
+// 13. SSRF endpoint validation for SignalWire & BulkVS
+$ssrfCalls = 0;
+CnamProvider::$http = static function () use (&$ssrfCalls): array {
+    $ssrfCalls++;
+    return [200, '{"cnam":"UNEXPECTED"}'];
+};
+foreach (['169.254.169.254', 'evil.example', 'demo.signalwire.com/evil', 'demo.signalwire.com:8443', 'user:pass@demo.signalwire.com', 'demo.signalwire.com?x=1#y'] as $badSpace) {
+    $swBad = new CnamSignalwire(['signalwire_space' => $badSpace, 'signalwire_project_id' => 'p', 'signalwire_token' => 't']);
+    $res = $swBad->lookupResult('+12125551234');
+    $assert($res['status'] === 'provider_error' && $ssrfCalls === 0, "SignalWire rejects SSRF space '{$badSpace}'");
+}
+foreach (['http://cnam.bulkvs.com', 'https://169.254.169.254', 'https://evil.example', 'https://cnam.bulkvs.com.evil.com', 'https://user:pass@cnam.bulkvs.com', 'https://cnam.bulkvs.com:8443', 'https://cnam.bulkvs.com/?a=1'] as $badEndpoint) {
+    $bvBad = new CnamBulkvs(['bulkvs_api_key' => 'k', 'bulkvs_endpoint' => $badEndpoint]);
+    $res = $bvBad->lookupResult('+12125551234');
+    $assert($res['status'] === 'provider_error' && $ssrfCalls === 0, "BulkVS rejects SSRF endpoint '{$badEndpoint}'");
+}
+$swShort = new CnamSignalwire(['signalwire_space' => 'acme', 'signalwire_project_id' => 'p', 'signalwire_token' => 't']);
+CnamProvider::$http = static function (string $m, string $url) use ($assert): array {
+    $assert(str_starts_with($url, 'https://acme.signalwire.com/api/relay/rest/lookup/'), 'SignalWire short space appends .signalwire.com');
+    return [200, '{"cnam":{"caller_id":"ACME"}}'];
+};
+$assert($swShort->lookup('+12125551234') === 'ACME', 'SignalWire short space name still works');
+
 $dsn = getenv('CNAM_TEST_DSN') ?: '';
 if ($dsn !== '') {
     if (!preg_match('/dbname=[a-z0-9_]*_test(?:;|$)/D', $dsn)) {

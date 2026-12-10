@@ -24,7 +24,7 @@ final class SmsPlivo extends SmsProvider
             $body += ['type' => 'mms', 'media_urls' => array_values($mediaUrls)];
         }
         $id = $this->setting('plivo_auth_id');
-        $answer = $this->call('POST', "https://api.plivo.com/v1/Account/{$id}/Message/",
+        $answer = $this->call('POST', 'https://api.plivo.com/v1/Account/' . rawurlencode($id) . '/Message/',
             [self::basic($id, $this->setting('plivo_auth_token')), 'Content-Type: application/json'], self::json($body));
         return (string) ($answer['message_uuid'][0] ?? '');
     }
@@ -45,11 +45,63 @@ final class SmsPlivo extends SmsProvider
     public function verify(array $request): bool
     {
         $token = $this->setting('plivo_auth_token');
-        $given = (string) ($request['headers']['x-plivo-signature-v2'] ?? '');
-        $nonce = (string) ($request['headers']['x-plivo-signature-v2-nonce'] ?? '');
-        if ($token === '' || $given === '' || $nonce === '') {
+        if ($token === '') {
+            return false;
+        }
+        $headers = $request['headers'] ?? [];
+        $v3Sig = (string) ($headers['x-plivo-signature-v3'] ?? '');
+        $v3Nonce = (string) ($headers['x-plivo-signature-v3-nonce'] ?? '');
+        if ($v3Sig !== '' || $v3Nonce !== '') {
+            return $this->verifyV3($request, $token, $v3Sig, $v3Nonce);
+        }
+        $given = (string) ($headers['x-plivo-signature-v2'] ?? '');
+        $nonce = (string) ($headers['x-plivo-signature-v2-nonce'] ?? '');
+        if ($given === '' || $nonce === '') {
             return false;
         }
         return hash_equals(base64_encode(hash_hmac('sha256', $request['url'] . $nonce, $token, true)), $given);
+    }
+
+    private function verifyV3(array $request, string $token, string $givenHeader, string $nonce): bool
+    {
+        if ($givenHeader === '' || $nonce === '') {
+            return false;
+        }
+        $p = parse_url((string) ($request['url'] ?? ''));
+        if (!is_array($p) || empty($p['scheme']) || empty($p['host'])) {
+            return false;
+        }
+        $base = $p['scheme'] . '://' . $p['host'] . (isset($p['port']) ? ':' . $p['port'] : '') . ($p['path'] ?? '');
+        $queryParams = [];
+        if (isset($p['query']) && $p['query'] !== '') {
+            parse_str($p['query'], $queryParams);
+        }
+        if ($queryParams === [] && !empty($request['query']) && is_array($request['query'])) {
+            $queryParams = $request['query'];
+        }
+        if ($queryParams !== []) {
+            ksort($queryParams, SORT_STRING);
+            $pairs = [];
+            foreach ($queryParams as $k => $v) {
+                $pairs[] = $k . '=' . (is_scalar($v) ? (string) $v : '');
+            }
+            $base .= '?' . implode('&', $pairs);
+        }
+        $post = is_array($request['post'] ?? null) ? $request['post'] : [];
+        if (strtoupper((string) ($request['method'] ?? 'POST')) === 'POST' && $post !== []) {
+            ksort($post, SORT_STRING);
+            $base .= '.';
+            foreach ($post as $k => $v) {
+                $base .= $k . (is_scalar($v) ? (string) $v : '');
+            }
+        }
+        $expected = base64_encode(hash_hmac('sha256', $base . '.' . $nonce, $token, true));
+        $matched = false;
+        foreach (explode(',', $givenHeader) as $candidate) {
+            if (hash_equals($expected, trim($candidate))) {
+                $matched = true;
+            }
+        }
+        return $matched;
     }
 }

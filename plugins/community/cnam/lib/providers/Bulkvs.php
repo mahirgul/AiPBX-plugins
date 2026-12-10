@@ -44,6 +44,20 @@ final class CnamBulkvs extends CnamProvider
         if ($endpoint === '') {
             $endpoint = 'https://cnam.bulkvs.com';
         }
+        $parts = parse_url($endpoint);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $port = $parts['port'] ?? null;
+        $path = rtrim((string) ($parts['path'] ?? ''), '/');
+        if (!is_array($parts)
+            || strtolower((string) ($parts['scheme'] ?? '')) !== 'https'
+            || isset($parts['user']) || isset($parts['pass'])
+            || ($port !== null && (int) $port !== 443)
+            || isset($parts['query']) || isset($parts['fragment'])
+            || ($path !== '' && (str_contains($path, '..') || preg_match('#^/[A-Za-z0-9/_.-]+$#D', $path) !== 1))
+            || preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.bulkvs\.com$/iD', $host) !== 1) {
+            throw new RuntimeException('Invalid BulkVS endpoint URL.');
+        }
+        $endpoint = 'https://' . $host . $path;
 
         $url = $endpoint . '/?' . http_build_query([
             'id' => $apiKey,

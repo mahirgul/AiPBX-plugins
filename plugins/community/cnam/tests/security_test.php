@@ -92,4 +92,36 @@ $token=PluginManager::$token;$sync('cnam',[]);
 check(PluginManager::$token===$token,'Apply unexpectedly rotated token');
 check(str_contains($conf,'CURLOPT(userpwd)=cnam:'.$token),'Dialplan token missing');
 check(str_contains($conf,'Set(CURLOPT(userpwd)=)'), 'Token header must be cleared after lookup');
+
+// SSRF protection on CnamProvider::curlLocal and provider endpoint validators
+foreach ([
+    'http://127.0.0.1/test',
+    'http://127.0.1.1/test',
+    'http://0.0.0.0/test',
+    'http://[::1]/test',
+    'http://[::]/test',
+    'http://[::ffff:127.0.0.1]/test',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[fe80::1]/test',
+    'http://100.100.100.200/latest/meta-data/',
+    'https://user:pass@cnam.bulkvs.com/',
+    "https://cnam.bulkvs.com/\r\nX-Inject: 1",
+    'file:///etc/passwd',
+] as $badUrl) {
+    $blocked = false;
+    try {
+        CnamProvider::curlLocal('GET', $badUrl, [], null, 200);
+    } catch (RuntimeException $e) {
+        $blocked = true;
+    }
+    check($blocked, "curlLocal failed to reject unsafe URL: {$badUrl}");
+}
+foreach (['10.0.0.5', '172.16.0.10', '192.168.1.50', '93.184.215.14'] as $allowedIp) {
+    check(!CnamProvider::isBlockedIp($allowedIp), "RFC1918/public IP unexpectedly blocked for Custom CNAM: {$allowedIp}");
+}
+$swBad = new CnamSignalwire(['signalwire_space' => '169.254.169.254/latest', 'signalwire_project_id' => 'p', 'signalwire_token' => 't']);
+check($swBad->lookupResult('+12125551234')['status'] === 'provider_error', 'SignalWire endpoint validator blocked unsafe space');
+$bvBad = new CnamBulkvs(['bulkvs_api_key' => 'k', 'bulkvs_endpoint' => 'https://169.254.169.254']);
+check($bvBad->lookupResult('+12125551234')['status'] === 'provider_error', 'BulkVS endpoint validator blocked unsafe endpoint');
+
 echo "Passed $count CNAM security/integration checks\n";

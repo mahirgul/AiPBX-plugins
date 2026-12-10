@@ -46,10 +46,11 @@ final class SmsTelnyx extends SmsProvider
 
     public function verify(array $request): bool
     {
-        $key = base64_decode($this->setting('telnyx_public_key'), true);
-        if ($this->setting('telnyx_public_key') === '') {
+        $rawKey = $this->setting('telnyx_public_key');
+        if ($rawKey === '') {
             return true;
         }
+        $key = base64_decode($rawKey, true);
         $signature = base64_decode((string) ($request['headers']['telnyx-signature-ed25519'] ?? ''), true);
         $time = (string) ($request['headers']['telnyx-timestamp'] ?? '');
         if ($key === false || strlen($key) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES || $signature === false

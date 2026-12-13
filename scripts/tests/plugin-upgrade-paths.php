@@ -22,20 +22,38 @@ declare(strict_types=1);
 $repoRoot = dirname(__DIR__, 2);
 $coreDir = getenv('AIPBX_CORE_DIR') ?: (dirname($repoRoot) . '/AiPBX');
 $pluginManagerFile = $coreDir . '/web/src/core/PluginManager.php';
+$schemaValidatorFile = $coreDir . '/web/src/core/PluginSchemaValidator.php';
 $migrationsFile = $coreDir . '/web/src/core/PluginSchemaMigrations.php';
 
-if (!is_file($pluginManagerFile) || !is_file($migrationsFile)) {
+if ((!is_file($schemaValidatorFile) && !is_file($pluginManagerFile)) || !is_file($migrationsFile)) {
     fwrite(STDERR, "AiPBX core files not found under {$coreDir}\n");
     exit(1);
 }
 
-$pluginManagerSource = (string) file_get_contents($pluginManagerFile);
-if (!preg_match('/public static function parseAndValidatePluginSchemaSql\(string \$rawSql\): array\s*\{(.*?)\n    \}/s', $pluginManagerSource, $schemaMatch)) {
-    fwrite(STDERR, "Could not locate PluginManager::parseAndValidatePluginSchemaSql in {$pluginManagerFile}\n");
+$extractSelfContainedValidator = static function (string $file, string $method): ?callable {
+    if (!is_file($file)) {
+        return null;
+    }
+    $source = (string) file_get_contents($file);
+    $pattern = '/public static function ' . preg_quote($method, '/') . '\(string \$rawSql\): array\s*\{(.*?)\n    \}/s';
+    if (!preg_match($pattern, $source, $match)) {
+        return null;
+    }
+    // Extracted method bodies that call another class cannot run standalone here.
+    if (str_contains($match[1], 'PluginSchemaValidator::')) {
+        return null;
+    }
+    /** @var callable(string): list<array{table: string, sql: string}> $fn */
+    $fn = eval('return static function (string $rawSql): array {' . $match[1] . "\n};");
+    return $fn;
+};
+
+$validateSchema = $extractSelfContainedValidator($schemaValidatorFile, 'parseAndValidate')
+    ?? $extractSelfContainedValidator($pluginManagerFile, 'parseAndValidatePluginSchemaSql');
+if ($validateSchema === null) {
+    fwrite(STDERR, "Could not locate self-contained plugin schema validator under {$coreDir}\n");
     exit(1);
 }
-/** @var callable(string): list<array{table: string, sql: string}> $validateSchema */
-$validateSchema = eval('return static function (string $rawSql): array {' . $schemaMatch[1] . "\n};");
 
 require_once $migrationsFile;
 

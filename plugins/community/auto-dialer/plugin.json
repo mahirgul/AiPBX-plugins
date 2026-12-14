@@ -24,6 +24,17 @@
         "external_db.read",
         "external_db.write"
     ],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "none",
+        "memory_max": "64M",
+        "cpu_quota": "20%",
+        "public_http": false,
+        "hooks": [
+            "parseNumbers"
+        ]
+    },
     "hooks": {
         "admin_page": {
             "group": "call_center"

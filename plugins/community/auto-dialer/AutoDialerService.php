@@ -230,23 +230,29 @@ final class AutoDialerService
     public static function importNumbersFromText(int $campaignId, string $rawText): int
     {
         self::ensureSchema();
-        $lines = preg_split('/\R/', $rawText) ?: [];
+        require_once __DIR__ . '/lib/NumberParser.php';
+
+        $rows = null;
+        if (class_exists('PluginManager') && method_exists('PluginManager', 'callServiceHook')) {
+            try {
+                $resp = PluginManager::callServiceHook('auto-dialer', 'parseNumbers', ['raw_text' => $rawText]);
+                if (is_array($resp) && !empty($resp['ok']) && isset($resp['rows']) && is_array($resp['rows'])) {
+                    $rows = $resp['rows'];
+                }
+            } catch (\Throwable $e) {
+                $rows = null;
+            }
+        }
+        if ($rows === null) {
+            $rows = AutoDialerNumberParser::parseText($rawText);
+        }
+
         $added = 0;
-        $first = true;
-        foreach ($lines as $line) {
-            $line = trim($line);
-            if ($line === '' || str_starts_with($line, '#')) {
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
                 continue;
             }
-            $parts = str_getcsv($line, str_contains($line, ';') && !str_contains($line, ',') ? ';' : ',', '"', '\\');
-            $rawPhone = trim((string)($parts[0] ?? ''));
-            // Skip CSV header row if present
-            if ($first && preg_match('/^(phone|number|numara|telefon|tel)$/i', $rawPhone)) {
-                $first = false;
-                continue;
-            }
-            $first = false;
-            if (self::addNumber($campaignId, $rawPhone, (string)($parts[1] ?? ''), (string)($parts[2] ?? ''))) {
+            if (self::addNumber($campaignId, (string) ($row['phone'] ?? ''), (string) ($row['name'] ?? ''), (string) ($row['notes'] ?? ''))) {
                 $added++;
             }
         }

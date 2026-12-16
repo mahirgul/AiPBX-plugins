@@ -113,6 +113,8 @@ jobs:
           php plugins/community/cnam/tests/security_test.php
           LDAP_TEST_DSN="$SMS_TEST_DSN" LDAP_TEST_USER="$SMS_TEST_USER" LDAP_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/ldap-sync/tests/ldap_sync_test.php
           php plugins/community/outlook-sync/tests/outlook_sync_test.php
+          php plugins/community/carddav-sync/tests/carddav_sync_test.php
+          php plugins/community/exchange-ews-sync/tests/exchange_ews_sync_test.php
           php plugins/community/sms/tests/providers.php
           php plugins/community/sms/tests/media_security.php
           php plugins/community/sms/tests/receive.php

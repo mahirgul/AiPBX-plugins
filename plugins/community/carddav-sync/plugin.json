@@ -1,0 +1,80 @@
+{
+    "slug": "carddav-sync",
+    "name": "CardDAV contacts",
+    "name_i18n": {
+        "en": "CardDAV contacts",
+        "tr": "CardDAV kişileri"
+    },
+    "version": "0.1.0",
+    "requires_aipbx": "1.82.39",
+    "author": "AiPBX Official Team",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/carddav-sync",
+    "type": "community",
+    "category": "integration",
+    "icon": "fas fa-address-card u-primary",
+    "description": "Synchronizes contacts from any CardDAV address book (Nextcloud, Baikal, Radicale, Synology, SOGo, DavMail, iCloud) into the AiPBX shared phonebook for reverse caller ID lookup and desk phone LDAP.",
+    "description_i18n": {
+        "en": "Synchronizes contacts from any CardDAV address book (Nextcloud, Baikal, Radicale, Synology, SOGo, DavMail, iCloud) into the AiPBX shared phonebook for reverse caller ID lookup and desk phone LDAP.",
+        "tr": "Herhangi bir CardDAV adres defterindeki (Nextcloud, Baikal, Radicale, Synology, SOGo, DavMail, iCloud) kişileri arayan kimliği eşleştirmesi ve masa telefonu rehberi için AiPBX paylaşılan rehberine aktarır."
+    },
+    "tables": [],
+    "scopes": [],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "outbound",
+        "memory_max": "256M",
+        "cpu_quota": "25%",
+        "public_http": false,
+        "hooks": [
+            "carddavFetch"
+        ]
+    },
+    "hooks": {
+        "admin_page": {
+            "group": "integrations"
+        },
+        "worker": true
+    },
+    "settings_schema": [
+        {
+            "key": "enabled",
+            "type": "boolean",
+            "default": "0",
+            "label": "Enable scheduled CardDAV contact sync"
+        },
+        {
+            "key": "addressbook_url",
+            "type": "text",
+            "default": "",
+            "placeholder": "https://cloud.example.com/remote.php/dav/addressbooks/users/alice/contacts/",
+            "label": "CardDAV address book URL"
+        },
+        {
+            "key": "username",
+            "type": "text",
+            "default": "",
+            "placeholder": "alice",
+            "label": "Username"
+        },
+        {
+            "key": "password",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Password or app password"
+        },
+        {
+            "key": "skip_cert_check",
+            "type": "boolean",
+            "default": "0",
+            "label": "Do not check the server certificate (self-signed LAN servers only)"
+        },
+        {
+            "key": "interval_minutes",
+            "type": "number",
+            "default": "60",
+            "label": "Sync every (minutes)"
+        }
+    ]
+}

@@ -1,0 +1,98 @@
+{
+    "slug": "exchange-ews-sync",
+    "name": "Exchange On-Premises (EWS) contacts",
+    "name_i18n": {
+        "en": "Exchange On-Premises (EWS) contacts",
+        "tr": "Exchange On-Premises (EWS) kişileri"
+    },
+    "version": "0.1.0",
+    "requires_aipbx": "1.82.39",
+    "author": "AiPBX Official Team",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/exchange-ews-sync",
+    "type": "community",
+    "category": "integration",
+    "icon": "fas fa-envelope-open-text u-primary",
+    "description": "Synchronizes contacts from an on-premises Microsoft Exchange Server (2010–2019/SE) via Exchange Web Services (EWS SOAP with NTLM/Basic auth) into the AiPBX shared phonebook for reverse caller ID lookup and desk phone LDAP.",
+    "description_i18n": {
+        "en": "Synchronizes contacts from an on-premises Microsoft Exchange Server (2010–2019/SE) via Exchange Web Services (EWS SOAP with NTLM/Basic auth) into the AiPBX shared phonebook for reverse caller ID lookup and desk phone LDAP.",
+        "tr": "Şirket içi Microsoft Exchange sunucusundaki (EWS SOAP, NTLM/Basic) kişileri arayan kimliği eşleştirmesi ve masa telefonu rehberi için AiPBX paylaşılan rehberine aktarır."
+    },
+    "tables": [],
+    "scopes": [],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "outbound",
+        "memory_max": "256M",
+        "cpu_quota": "25%",
+        "public_http": false,
+        "hooks": [
+            "ewsFetch"
+        ]
+    },
+    "hooks": {
+        "admin_page": {
+            "group": "integrations"
+        },
+        "worker": true
+    },
+    "settings_schema": [
+        {
+            "key": "enabled",
+            "type": "boolean",
+            "default": "0",
+            "label": "Enable scheduled Exchange EWS contact sync"
+        },
+        {
+            "key": "ews_url",
+            "type": "text",
+            "default": "",
+            "placeholder": "https://mail.example.local/EWS/Exchange.asmx",
+            "label": "Exchange EWS endpoint URL"
+        },
+        {
+            "key": "username",
+            "type": "text",
+            "default": "",
+            "placeholder": "DOMAIN\\pbxsync or pbxsync@example.local",
+            "label": "Username"
+        },
+        {
+            "key": "password",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Password"
+        },
+        {
+            "key": "auth_type",
+            "type": "select",
+            "default": "ntlm",
+            "options": {
+                "ntlm": "NTLM (recommended for Exchange On-Prem)",
+                "basic": "Basic",
+                "any": "Auto (NTLM / Basic / Negotiate)"
+            },
+            "label": "Authentication"
+        },
+        {
+            "key": "mailbox_email",
+            "type": "text",
+            "default": "",
+            "placeholder": "shared-contacts@example.local (optional)",
+            "label": "Shared / target mailbox SMTP address (optional)"
+        },
+        {
+            "key": "skip_cert_check",
+            "type": "boolean",
+            "default": "0",
+            "label": "Do not check the server certificate (self-signed LAN servers only)"
+        },
+        {
+            "key": "interval_minutes",
+            "type": "number",
+            "default": "60",
+            "label": "Sync every (minutes)"
+        }
+    ]
+}

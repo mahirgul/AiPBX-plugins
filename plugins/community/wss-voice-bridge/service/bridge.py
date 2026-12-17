@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AiPBX ESP32-S3 WSS <-> Local Asterisk SIP/RTP Bridge (isolated plugin service).
+"""AiPBX Universal Thin-Client WSS <-> Local Asterisk SIP/RTP Voice Bridge.
 
 Listens strictly on $AIPBX_PLUGIN_SOCKET (Unix domain socket) and talks only to
 local Asterisk (127.0.0.1:5060 SIP/UDP + 127.0.0.1 RTP/UDP) under systemd
@@ -54,7 +54,7 @@ EXT_RE = re.compile(r'^[A-Za-z0-9_+*#.-]{1,48}$')
 
 
 def log(msg: str) -> None:
-    print(f'[esp-wss-bridge] {msg}', flush=True)
+    print(f'[wss-voice-bridge] {msg}', flush=True)
 
 
 def load_api_token() -> str:
@@ -284,7 +284,7 @@ class DeviceSession:
             f'CSeq: {self.reg_cseq} REGISTER',
             f'Contact: <sip:{self.sip_user}@127.0.0.1:{self.sip_local_port}>',
             f'Expires: {expires}',
-            'User-Agent: AiPBX-ESP-WSS-Bridge/1.0',
+            'User-Agent: AiPBX-WSS-Voice-Bridge/1.0',
         ]
         if auth_hdr:
             lines.append(f'Authorization: {auth_hdr}')
@@ -408,7 +408,7 @@ class DeviceSession:
             f'Call-ID: {self.call_id}',
             f'CSeq: {self.call_cseq} INVITE',
             f'Contact: <sip:{self.sip_user}@127.0.0.1:{self.sip_local_port}>',
-            'User-Agent: AiPBX-ESP-WSS-Bridge/1.0',
+            'User-Agent: AiPBX-WSS-Voice-Bridge/1.0',
             'Content-Type: application/sdp',
         ]
         if auth_hdr:
@@ -829,7 +829,7 @@ class BridgeServer:
                 await ws.close(4003, 'Extension mismatch')
                 return
 
-            fw = str(auth_msg.get('fw', 'esp-sip-client'))[:64]
+            fw = str(auth_msg.get('fw', 'wss-thin-client'))[:64]
 
             # Replace any stale connection for the same extension
             prev = self.sessions_by_ext.pop(device['ext'], None)
@@ -905,8 +905,8 @@ class BridgeServer:
 
 
 def main() -> int:
-    sock = Path(os.environ.get('AIPBX_PLUGIN_SOCKET', '/run/aipbx-plugins/esp-wss-bridge/plugin.sock'))
-    state = Path(os.environ.get('AIPBX_PLUGIN_STATE_DIR', '/var/lib/aipbx-plugins/esp-wss-bridge'))
+    sock = Path(os.environ.get('AIPBX_PLUGIN_SOCKET', '/run/aipbx-plugins/wss-voice-bridge/plugin.sock'))
+    state = Path(os.environ.get('AIPBX_PLUGIN_STATE_DIR', '/var/lib/aipbx-plugins/wss-voice-bridge'))
     token = load_api_token()
     bridge = BridgeServer(sock, state, token)
     asyncio.run(bridge.run())

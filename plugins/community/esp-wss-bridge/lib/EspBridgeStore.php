@@ -37,11 +37,21 @@ final class EspBridgeStore
         PluginManager::kvSet($slug, self::KV_NS, self::KV_KEY, array_values($devices));
     }
 
+    private static function db(): ?PDO
+    {
+        if (function_exists('getDB')) {
+            $db = getDB();
+            return $db instanceof PDO ? $db : null;
+        }
+        global $pdo;
+        return $pdo instanceof PDO ? $pdo : null;
+    }
+
     /** @return list<array{extension: string, full_name: string}> */
     public static function listExtensions(): array
     {
-        global $pdo;
-        if (!($pdo instanceof PDO)) {
+        $pdo = self::db();
+        if ($pdo === null) {
             return [];
         }
         $stmt = $pdo->query(
@@ -56,9 +66,9 @@ final class EspBridgeStore
     /** @return array{ext: string, sip_user: string, sip_pass: string}|null */
     public static function resolveExtensionCredentials(string $ext): ?array
     {
-        global $pdo;
+        $pdo = self::db();
         $ext = trim($ext);
-        if ($ext === '' || !($pdo instanceof PDO)) {
+        if ($ext === '' || $pdo === null) {
             return null;
         }
         $stmt = $pdo->prepare('SELECT extension, sip_password FROM sys_users WHERE extension = ? LIMIT 1');

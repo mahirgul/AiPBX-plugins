@@ -203,7 +203,12 @@ final class WssBridgeStore
             if (($resp['status'] ?? 0) === 200 && is_array($decoded) && !empty($decoded['ok'])) {
                 return ['ok' => true, 'configured_devices' => (int) ($decoded['configured_devices'] ?? count($payload))];
             }
-            return ['ok' => false, 'error' => (string) ($resp['error'] ?? ('Daemon returned HTTP ' . (int) ($resp['status'] ?? 0)))];
+            $err = !empty($resp['error'])
+                ? (string) $resp['error']
+                : (is_array($decoded) && !empty($decoded['error'])
+                    ? (string) $decoded['error']
+                    : ('Daemon returned HTTP ' . (int) ($resp['status'] ?? 0)));
+            return ['ok' => false, 'error' => $err];
         } catch (Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
         }
@@ -226,7 +231,12 @@ final class WssBridgeStore
                     'devices'            => is_array($decoded['devices'] ?? null) ? $decoded['devices'] : [],
                 ];
             }
-            return ['ok' => false, 'devices' => [], 'error' => (string) ($resp['error'] ?? ('HTTP ' . (int) ($resp['status'] ?? 0)))];
+            $err = !empty($resp['error'])
+                ? (string) $resp['error']
+                : (is_array($decoded) && !empty($decoded['error'])
+                    ? (string) $decoded['error']
+                    : ('HTTP ' . (int) ($resp['status'] ?? 0)));
+            return ['ok' => false, 'devices' => [], 'error' => $err];
         } catch (Throwable $e) {
             return ['ok' => false, 'devices' => [], 'error' => $e->getMessage()];
         }

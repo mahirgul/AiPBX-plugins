@@ -24,6 +24,60 @@ final class ExchangeEwsSync
         'email'        => 191,
     ];
 
+    public static function isBlockedIp(string $ip): bool
+    {
+        $ip = trim($ip, '[]');
+        $packed = @inet_pton($ip);
+        if ($packed === false) {
+            return true;
+        }
+        if (strlen($packed) === 16) {
+            // ::/128 (unspecified) and ::1/128 (loopback)
+            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01") {
+                return true;
+            }
+            $b0 = ord($packed[0]);
+            $b1 = ord($packed[1]);
+            // fe80::/10 (link-local)
+            if ($b0 === 0xFE && ($b1 & 0xC0) === 0x80) {
+                return true;
+            }
+            // ff00::/8 (multicast)
+            if ($b0 === 0xFF) {
+                return true;
+            }
+            // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::0.0.0.0/96)
+            $prefix12 = substr($packed, 0, 12);
+            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
+                $packed = substr($packed, 12, 4);
+            } else {
+                return false;
+            }
+        }
+        if (strlen($packed) !== 4) {
+            return true;
+        }
+        $first = ord($packed[0]);
+        $second = ord($packed[1]);
+        // 0.0.0.0/8 (unspecified), 127.0.0.0/8 (loopback)
+        if ($first === 0 || $first === 127) {
+            return true;
+        }
+        // 169.254.0.0/16 (link-local / cloud metadata IMDS)
+        if ($first === 169 && $second === 254) {
+            return true;
+        }
+        // 100.100.100.200 (Alibaba Cloud IMDS)
+        if ($packed === "\x64\x64\x64\xc8") {
+            return true;
+        }
+        // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved/broadcast)
+        if ($first >= 224) {
+            return true;
+        }
+        return false;
+    }
+
     public static function validateUrl(string $url): string
     {
         $url = trim($url);
@@ -32,13 +86,82 @@ final class ExchangeEwsSync
         }
         $p = parse_url($url);
         $scheme = strtolower((string) ($p['scheme'] ?? ''));
-        $host = strtolower((string) ($p['host'] ?? ''));
+        $host = strtolower(trim((string) ($p['host'] ?? ''), '[]'));
         if (!is_array($p) || $scheme !== 'https'
             || $host === '' || isset($p['user']) || isset($p['pass']) || isset($p['fragment'])
             || str_contains((string) ($p['path'] ?? ''), '..')) {
             throw new InvalidArgumentException('Exchange EWS URL must use https:// without embedded credentials.');
         }
+        if (isset($p['port']) && ((int) $p['port'] < 1 || (int) $p['port'] > 65535)) {
+            throw new InvalidArgumentException('Exchange EWS URL contains an invalid port.');
+        }
+        if ($host === 'localhost' || str_ends_with($host, '.localhost')) {
+            throw new InvalidArgumentException('Exchange EWS URL cannot point to localhost.');
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (self::isBlockedIp($host)) {
+                throw new InvalidArgumentException('Blocked Exchange EWS server address.');
+            }
+        } elseif (preg_match('/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i', $host)) {
+            throw new InvalidArgumentException('Blocked Exchange EWS server address.');
+        }
         return $url;
+    }
+
+    /**
+     * Resolves and validates the target host against the SSRF blocklist so cURL
+     * can pin the verified IP via CURLOPT_RESOLVE.
+     *
+     * @return array{host: string, port: int, ip: string, is_ip: bool}
+     */
+    public static function resolveSafeTarget(string $url, ?Closure $resolver = null): array
+    {
+        $url = self::validateUrl($url);
+        $p = parse_url($url);
+        $host = strtolower(trim((string) ($p['host'] ?? ''), '[]'));
+        $port = (int) ($p['port'] ?? 443);
+
+        $isIpLiteral = filter_var($host, FILTER_VALIDATE_IP) !== false;
+        if ($isIpLiteral) {
+            if (self::isBlockedIp($host)) {
+                throw new RuntimeException('Blocked Exchange EWS server address.');
+            }
+            return ['host' => $host, 'port' => $port, 'ip' => $host, 'is_ip' => true];
+        }
+
+        if ($resolver !== null) {
+            $addresses = array_values(array_unique(array_map('strval', (array) $resolver($host))));
+        } else {
+            $addresses = [];
+            $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+            if (is_array($records)) {
+                foreach ($records as $record) {
+                    if (isset($record['ip'])) {
+                        $addresses[] = (string) $record['ip'];
+                    }
+                    if (isset($record['ipv6'])) {
+                        $addresses[] = (string) $record['ipv6'];
+                    }
+                }
+            }
+            $v4List = @gethostbynamel($host);
+            if (is_array($v4List)) {
+                foreach ($v4List as $ip) {
+                    $addresses[] = (string) $ip;
+                }
+            }
+            $addresses = array_values(array_unique($addresses));
+        }
+
+        if ($addresses === []) {
+            throw new RuntimeException('Exchange EWS host could not be resolved.');
+        }
+        foreach ($addresses as $ip) {
+            if (self::isBlockedIp($ip)) {
+                throw new RuntimeException('Blocked Exchange EWS server address.');
+            }
+        }
+        return ['host' => $host, 'port' => $port, 'ip' => $addresses[0], 'is_ip' => false];
     }
 
     private static function cleanText(mixed $value, int $max): string
@@ -113,6 +236,9 @@ final class ExchangeEwsSync
         if (trim($xml) === '') {
             throw new RuntimeException('Exchange EWS returned an empty response.');
         }
+        if (preg_match('/<!\s*(?:DOCTYPE|ENTITY)\b/i', $xml) === 1) {
+            throw new RuntimeException('Exchange EWS XML must not contain a DOCTYPE or ENTITY declaration.');
+        }
         $dom = new DOMDocument();
         $dom->resolveExternals = false;
         $dom->substituteEntities = false;
@@ -122,6 +248,9 @@ final class ExchangeEwsSync
         libxml_use_internal_errors($prev);
         if (!$ok) {
             throw new RuntimeException('Exchange EWS returned invalid XML.');
+        }
+        if ($dom->doctype !== null) {
+            throw new RuntimeException('Exchange EWS XML must not contain a DOCTYPE declaration.');
         }
 
         $xpath = new DOMXPath($dom);
@@ -360,13 +489,14 @@ final class ExchangeEwsSync
         };
 
         $transport = $http ?? static function (string $targetUrl, string $soapBody, string $user, string $pass, int $authMask, bool $insecure): array {
+            $target = self::resolveSafeTarget($targetUrl);
             $ch = curl_init($targetUrl);
             if ($ch === false) {
                 throw new RuntimeException('Failed to initialize HTTP client.');
             }
             $resp = '';
             $maxBytes = 8 * 1024 * 1024;
-            curl_setopt_array($ch, [
+            $curlOpts = [
                 CURLOPT_POST           => true,
                 CURLOPT_HTTPHEADER     => [
                     'Content-Type: text/xml; charset=utf-8',
@@ -389,7 +519,12 @@ final class ExchangeEwsSync
                     $resp .= $chunk;
                     return strlen($chunk);
                 },
-            ]);
+            ];
+            if (!$target['is_ip']) {
+                $pinnedIp = str_contains($target['ip'], ':') ? '[' . $target['ip'] . ']' : $target['ip'];
+                $curlOpts[CURLOPT_RESOLVE] = [$target['host'] . ':' . $target['port'] . ':' . $pinnedIp];
+            }
+            curl_setopt_array($ch, $curlOpts);
             $ok = curl_exec($ch);
             $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
             $err = curl_error($ch);
@@ -402,32 +537,56 @@ final class ExchangeEwsSync
         $out = [];
         $offset = 0;
         $pageSize = min(250, $max);
+        $lastHasMore = false;
         for ($page = 0; $page < 200; $page++) {
             $soap = self::buildFindItemSoap($offset, $pageSize, $mailbox);
             [$code, $resp] = $transport($url, $soap, $username, $password, $curlAuth, $skipVerify);
             if ($code === 401 || $code === 403) {
                 throw new RuntimeException('Exchange EWS authentication failed (HTTP ' . $code . '). Check credentials and authentication mode (NTLM vs Basic).');
             }
+            if ($code === 500 && trim($resp) !== '') {
+                try {
+                    self::parseFindItemResponse($resp);
+                } catch (RuntimeException $e) {
+                    if (str_starts_with($e->getMessage(), 'Exchange EWS SOAP fault:')
+                        || str_starts_with($e->getMessage(), 'Exchange EWS error:')
+                        || str_contains($e->getMessage(), 'DOCTYPE')) {
+                        throw $e;
+                    }
+                }
+            }
             if ($code < 200 || $code >= 300) {
                 throw new RuntimeException('Exchange EWS request failed (HTTP ' . $code . '). Verify the EWS URL.');
             }
             $parsed = self::parseFindItemResponse($resp);
+            $lastHasMore = (bool) $parsed['has_more'];
+            $truncatedInPage = false;
             foreach ($parsed['rows'] as $extId => $row) {
-                $out[$extId] = $row;
-                if (count($out) >= $max) {
+                if (!isset($out[$extId]) && count($out) >= $max) {
+                    $truncatedInPage = true;
                     break;
                 }
+                $out[$extId] = $row;
             }
-            if (count($out) >= $max) {
-                if ($parsed['has_more'] && !$preview) {
+            if ($truncatedInPage || (count($out) >= $max && $lastHasMore)) {
+                if (!$preview) {
                     throw new RuntimeException("The Exchange mailbox has more than {$max} contacts with a number. Nothing was changed.");
                 }
-                break;
+                return $out;
             }
-            if (!$parsed['has_more'] || $parsed['next_offset'] <= $offset) {
-                break;
+            if (count($out) >= $max) {
+                return $out;
+            }
+            if (!$lastHasMore || $parsed['next_offset'] <= $offset) {
+                if ($lastHasMore && !$preview) {
+                    throw new RuntimeException('Exchange EWS pagination stalled before reading all contacts. Nothing was changed.');
+                }
+                return $out;
             }
             $offset = $parsed['next_offset'];
+        }
+        if ($lastHasMore && !$preview) {
+            throw new RuntimeException('The Exchange mailbox exceeds the maximum supported pagination depth (200 pages). Nothing was changed.');
         }
         return $out;
     }

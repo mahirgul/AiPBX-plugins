@@ -232,19 +232,27 @@ final class AutoDialerService
         self::ensureSchema();
         require_once __DIR__ . '/lib/NumberParser.php';
 
-        $rows = null;
-        if (class_exists('PluginManager') && method_exists('PluginManager', 'callServiceHook')) {
-            try {
-                $resp = PluginManager::callServiceHook('auto-dialer', 'parseNumbers', ['raw_text' => $rawText]);
-                if (is_array($resp) && !empty($resp['ok']) && isset($resp['rows']) && is_array($resp['rows'])) {
-                    $rows = $resp['rows'];
-                }
-            } catch (\Throwable $e) {
-                $rows = null;
-            }
+        if (strlen($rawText) > AutoDialerNumberParser::MAX_INPUT_BYTES) {
+            throw new \InvalidArgumentException('Number list exceeds maximum allowed size (4 MB).');
         }
-        if ($rows === null) {
+
+        $serviceEnforced = class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
+            && PluginManager::isServiceEnforced('auto-dialer');
+
+        if ($serviceEnforced) {
+            $resp = PluginManager::callServiceHook('auto-dialer', 'parseNumbers', ['raw_text' => $rawText]);
+            if (!is_array($resp) || empty($resp['ok']) || !isset($resp['rows']) || !is_array($resp['rows'])) {
+                throw new \RuntimeException((string) ($resp['error'] ?? 'Isolated Auto Dialer number parser failed.'));
+            }
+            $rows = $resp['rows'];
+        } else {
             $rows = AutoDialerNumberParser::parseText($rawText);
+        }
+
+        if (count($rows) > AutoDialerNumberParser::MAX_ROWS) {
+            throw new \InvalidArgumentException('Number list exceeds maximum allowed row count (' . AutoDialerNumberParser::MAX_ROWS . ').');
         }
 
         $added = 0;

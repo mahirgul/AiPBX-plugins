@@ -7,6 +7,8 @@ import base64
 import hashlib
 import json
 import struct
+import sys
+import time
 from typing import Optional, Tuple
 
 WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -18,11 +20,27 @@ OP_CLOSE = 0x8
 OP_PING = 0x9
 OP_PONG = 0xA
 
+VALID_OPCODES = frozenset((OP_CONT, OP_TEXT, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG))
+DEFAULT_MAX_PINGS_PER_WINDOW = 20
+DEFAULT_PING_WINDOW_SECS = 10.0
+
+
+def unmask_payload(payload: bytes, mask_key: bytes) -> bytes:
+    """Fast RFC 6455 XOR unmasking using big-integer C-level XOR."""
+    n = len(payload)
+    if n == 0:
+        return b''
+    full_mask = (mask_key * ((n + 3) // 4))[:n]
+    order = sys.byteorder
+    unmasked = int.from_bytes(payload, order) ^ int.from_bytes(full_mask, order)
+    return unmasked.to_bytes(n, order)
+
 
 async def read_http_request(
     reader: asyncio.StreamReader,
     max_header_bytes: int = 32768,
     max_body_bytes: int = 1048576,
+    allow_body: bool = True,
 ) -> Optional[Tuple[str, str, dict[str, str], bytes]]:
     """Read a single HTTP/1.1 request. Returns (method, path, headers_lower, body) or None on EOF."""
     raw = bytearray()
@@ -50,9 +68,18 @@ async def read_http_request(
             k, v = line.split(':', 1)
             headers[k.strip().lower()] = v.strip()
 
-    content_len = int(headers.get('content-length', '0') or '0')
+    raw_cl = headers.get('content-length', '0') or '0'
+    try:
+        content_len = int(raw_cl)
+    except ValueError:
+        raise ValueError('Invalid Content-Length')
     if content_len < 0 or content_len > max_body_bytes:
         raise ValueError('Invalid Content-Length')
+
+    if (not allow_body or headers.get('x-aipbx-public-proxy') == '1') and (
+        content_len > 0 or 'transfer-encoding' in headers
+    ):
+        raise ValueError('Request body not allowed')
 
     body = bytearray(rest)
     while len(body) < content_len:
@@ -104,10 +131,21 @@ def encode_ws_frame(opcode: int, payload: bytes) -> bytes:
 class WebSocketConnection:
     """Lightweight RFC 6455 server-side connection over asyncio streams."""
 
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        max_pings_per_window: int = DEFAULT_MAX_PINGS_PER_WINDOW,
+        ping_window_secs: float = DEFAULT_PING_WINDOW_SECS,
+    ) -> None:
         self.reader = reader
         self.writer = writer
         self.closed = False
+        self._write_lock = asyncio.Lock()
+        self._max_pings_per_window = max_pings_per_window
+        self._ping_window_secs = ping_window_secs
+        self._ping_window_start = 0.0
+        self._ping_count = 0
 
     async def accept(self, sec_ws_key: str) -> None:
         accept = ws_accept_key(sec_ws_key)
@@ -117,14 +155,19 @@ class WebSocketConnection:
             'Connection: Upgrade\r\n'
             f'Sec-WebSocket-Accept: {accept}\r\n\r\n'
         ).encode('ascii')
-        self.writer.write(resp)
-        await self.writer.drain()
+        async with self._write_lock:
+            self.writer.write(resp)
+            await self.writer.drain()
 
     async def send_text(self, text: str) -> None:
-        if self.closed:
-            return
-        self.writer.write(encode_ws_frame(OP_TEXT, text.encode('utf-8')))
-        await self.writer.drain()
+        async with self._write_lock:
+            if self.closed or self.writer.is_closing():
+                return
+            try:
+                self.writer.write(encode_ws_frame(OP_TEXT, text.encode('utf-8')))
+                await self.writer.drain()
+            except (ConnectionError, OSError):
+                self.closed = True
 
     async def send_json(self, obj: dict) -> None:
         await self.send_text(json.dumps(obj, separators=(',', ':')))
@@ -137,28 +180,52 @@ class WebSocketConnection:
         transport = self.writer.transport
         if transport is not None and transport.get_write_buffer_size() > 32768:
             return
-        self.writer.write(encode_ws_frame(OP_BINARY, data))
+        try:
+            self.writer.write(encode_ws_frame(OP_BINARY, data))
+        except (ConnectionError, OSError):
+            self.closed = True
 
     async def send_pong(self, payload: bytes = b'') -> None:
-        if self.closed:
-            return
-        self.writer.write(encode_ws_frame(OP_PONG, payload[:125]))
-        await self.writer.drain()
+        async with self._write_lock:
+            if self.closed or self.writer.is_closing():
+                return
+            try:
+                self.writer.write(encode_ws_frame(OP_PONG, payload[:125]))
+                await self.writer.drain()
+            except (ConnectionError, OSError):
+                self.closed = True
 
     async def close(self, code: int = 1000, reason: str = '') -> None:
-        if self.closed:
-            return
-        self.closed = True
+        async with self._write_lock:
+            if self.closed:
+                return
+            self.closed = True
+            try:
+                if not self.writer.is_closing():
+                    payload = struct.pack('!H', code) + reason.encode('utf-8')[:120]
+                    self.writer.write(encode_ws_frame(OP_CLOSE, payload))
+                    await self.writer.drain()
+            except (ConnectionError, OSError, Exception):
+                pass
+            try:
+                self.writer.close()
+            except Exception:
+                pass
+
+    async def _read_exact(self, n: int) -> Optional[bytes]:
         try:
-            payload = struct.pack('!H', code) + reason.encode('utf-8')[:120]
-            self.writer.write(encode_ws_frame(OP_CLOSE, payload))
-            await self.writer.drain()
-        except Exception:
-            pass
-        try:
-            self.writer.close()
-        except Exception:
-            pass
+            return await self.reader.readexactly(n)
+        except (asyncio.IncompleteReadError, ConnectionError, OSError):
+            self.closed = True
+            return None
+
+    def _allow_ping(self) -> bool:
+        now = time.monotonic()
+        if now - self._ping_window_start >= self._ping_window_secs:
+            self._ping_window_start = now
+            self._ping_count = 0
+        self._ping_count += 1
+        return self._ping_count <= self._max_pings_per_window
 
     async def recv(self, max_frame_bytes: int = 65536) -> Optional[Tuple[int, bytes]]:
         """Read next complete WebSocket message (handling fragmentation & control frames)."""
@@ -166,34 +233,64 @@ class WebSocketConnection:
         frag_buf = bytearray()
 
         while True:
-            try:
-                hdr = await self.reader.readexactly(2)
-            except (asyncio.IncompleteReadError, ConnectionError, OSError):
-                self.closed = True
+            hdr = await self._read_exact(2)
+            if hdr is None:
                 return None
 
             b1, b2 = hdr[0], hdr[1]
             fin = bool(b1 & 0x80)
+            rsv = b1 & 0x70
             opcode = b1 & 0x0F
             masked = bool(b2 & 0x80)
             length = b2 & 0x7F
 
+            if rsv != 0:
+                await self.close(1002, 'Non-zero RSV bits')
+                return None
+
+            if opcode not in VALID_OPCODES:
+                await self.close(1002, 'Reserved opcode')
+                return None
+
+            if not masked:
+                await self.close(1002, 'Unmasked client frame')
+                return None
+
+            if opcode >= 0x8 and (not fin or length > 125):
+                await self.close(1002, 'Invalid control frame')
+                return None
+
             if length == 126:
-                length = struct.unpack('!H', await self.reader.readexactly(2))[0]
+                ext = await self._read_exact(2)
+                if ext is None:
+                    return None
+                length = struct.unpack('!H', ext)[0]
             elif length == 127:
-                length = struct.unpack('!Q', await self.reader.readexactly(8))[0]
+                ext = await self._read_exact(8)
+                if ext is None:
+                    return None
+                length = struct.unpack('!Q', ext)[0]
 
             if length > max_frame_bytes:
                 await self.close(1009, 'Message too big')
                 return None
 
-            mask_key = await self.reader.readexactly(4) if masked else b''
-            payload = await self.reader.readexactly(length) if length else b''
+            mask_key = await self._read_exact(4)
+            if mask_key is None:
+                return None
 
-            if masked and length:
-                payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+            if length:
+                raw_payload = await self._read_exact(length)
+                if raw_payload is None:
+                    return None
+                payload = unmask_payload(raw_payload, mask_key)
+            else:
+                payload = b''
 
             if opcode == OP_PING:
+                if not self._allow_ping():
+                    await self.close(1008, 'Ping rate limit exceeded')
+                    return None
                 await self.send_pong(payload)
                 continue
             if opcode == OP_PONG:
@@ -217,6 +314,9 @@ class WebSocketConnection:
                     frag_buf.clear()
                     return out_op, out_data
             else:
+                if frag_opcode is not None:
+                    await self.close(1002, 'Interleaved data frame')
+                    return None
                 if fin:
                     return opcode, payload
                 frag_opcode = opcode

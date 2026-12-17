@@ -292,7 +292,7 @@ class DeviceSession:
         self._sip_send('\r\n'.join(lines) + '\r\n\r\n')
 
     async def _open_rtp(self) -> int:
-        self._close_rtp()
+        self._close_rtp(keep_remote=True)
         loop = asyncio.get_running_loop()
         self.rtp_transport, _ = await loop.create_datagram_endpoint(
             lambda: _RtpUdpProtocol(self),
@@ -304,7 +304,7 @@ class DeviceSession:
         self.rtp_ssrc = random.randint(1, 0xFFFFFFFF)
         return self.rtp_local_port
 
-    def _close_rtp(self) -> None:
+    def _close_rtp(self, keep_remote: bool = False) -> None:
         if self.rtp_transport:
             try:
                 self.rtp_transport.close()
@@ -312,7 +312,8 @@ class DeviceSession:
                 pass
             self.rtp_transport = None
         self.rtp_local_port = 0
-        self.remote_rtp_addr = None
+        if not keep_remote:
+            self.remote_rtp_addr = None
 
     def _reset_call(self) -> None:
         self._close_rtp()
@@ -332,9 +333,11 @@ class DeviceSession:
         if self.state != 'closed':
             self.state = 'idle'
 
-    def on_rtp_datagram(self, data: bytes, _addr: Tuple[str, int]) -> None:
+    def on_rtp_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         if self.state != 'connected':
             return
+        if self.remote_rtp_addr is None:
+            self.remote_rtp_addr = addr
         payload = extract_rtp_pcma(data)
         if payload:
             self.ws.send_binary_nowait(payload)

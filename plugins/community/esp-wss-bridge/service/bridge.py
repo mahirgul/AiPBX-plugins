@@ -1,0 +1,914 @@
+#!/usr/bin/env python3
+"""AiPBX ESP32-S3 WSS <-> Local Asterisk SIP/RTP Bridge (isolated plugin service).
+
+Listens strictly on $AIPBX_PLUGIN_SOCKET (Unix domain socket) and talks only to
+local Asterisk (127.0.0.1:5060 SIP/UDP + 127.0.0.1 RTP/UDP) under systemd
+network=loopback isolation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import random
+import re
+import signal
+import sys
+import time
+from typing import Dict, Optional, Tuple
+
+from sip_rtp import (
+    build_digest_auth,
+    build_pcma_sdp,
+    build_rtp_packet,
+    extract_rtp_pcma,
+    extract_tag,
+    extract_uri,
+    gen_branch,
+    gen_call_id,
+    gen_tag,
+    parse_digest_challenge,
+    parse_from_caller,
+    parse_sdp_rtp,
+    parse_sip_message,
+)
+from ws_proto import (
+    OP_BINARY,
+    OP_TEXT,
+    WebSocketConnection,
+    read_http_request,
+    send_http_json,
+)
+
+SIP_HOST = '127.0.0.1'
+SIP_PORT = 5060
+REGISTER_EXPIRES = 120
+REGISTER_REFRESH_SECS = 60
+AUTH_TIMEOUT_SECS = 15.0
+WS_IDLE_TIMEOUT_SECS = 90.0
+EXT_RE = re.compile(r'^[A-Za-z0-9_+*#.-]{1,48}$')
+
+
+def log(msg: str) -> None:
+    print(f'[esp-wss-bridge] {msg}', flush=True)
+
+
+def load_api_token() -> str:
+    cred_dir = os.environ.get('CREDENTIALS_DIRECTORY', '')
+    if cred_dir:
+        tok_path = Path(cred_dir) / 'api_token'
+        if tok_path.is_file():
+            return tok_path.read_text(encoding='utf-8').strip()
+    return os.environ.get('AIPBX_PLUGIN_TOKEN', '').strip()
+
+
+def sha256_hex(val: str) -> str:
+    return hashlib.sha256(val.encode('utf-8')).hexdigest()
+
+
+class DeviceStore:
+    """Stores token_hash -> device credential dict in $AIPBX_PLUGIN_STATE_DIR/devices.json."""
+
+    def __init__(self, state_dir: Path) -> None:
+        self.state_dir = state_dir
+        self.file_path = state_dir / 'devices.json'
+        self._by_hash: Dict[str, dict] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if not self.file_path.is_file():
+            return
+        try:
+            data = json.loads(self.file_path.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                self._by_hash = {
+                    str(k): v for k, v in data.items() if isinstance(v, dict) and v.get('ext')
+                }
+        except Exception as exc:
+            log(f'Failed to load devices.json: {exc}')
+
+    def _save(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_dir / '.devices.json.tmp'
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+                json.dump(self._by_hash, fh, separators=(',', ':'))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.file_path)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+
+    def replace_all(self, devices: list[dict]) -> set[str]:
+        """Replace device map atomically; return set of token_hashes that were removed/disabled."""
+        new_map: Dict[str, dict] = {}
+        for d in devices:
+            if not isinstance(d, dict) or not d.get('enabled', True):
+                continue
+            th = str(d.get('token_hash', '')).strip().lower()
+            if not th and d.get('token'):
+                th = sha256_hex(str(d['token']))
+            ext = str(d.get('ext', '')).strip()
+            sip_user = str(d.get('sip_user', ext)).strip()
+            sip_pass = str(d.get('sip_pass', ''))
+            if not th or not ext or not sip_user or not sip_pass:
+                continue
+            new_map[th] = {
+                'token_hash': th,
+                'ext': ext,
+                'sip_user': sip_user,
+                'sip_pass': sip_pass,
+                'sip_host': str(d.get('sip_host', SIP_HOST)) or SIP_HOST,
+                'sip_port': int(d.get('sip_port', SIP_PORT) or SIP_PORT),
+                'label': str(d.get('label', '')),
+            }
+        removed = set(self._by_hash.keys()) - set(new_map.keys())
+        self._by_hash = new_map
+        self._save()
+        return removed
+
+    def authenticate(self, raw_token: str) -> Optional[dict]:
+        if not raw_token:
+            return None
+        th = sha256_hex(raw_token)
+        dev = self._by_hash.get(th)
+        if dev is None:
+            return None
+        if not hmac.compare_digest(dev['token_hash'], th):
+            return None
+        return dev
+
+    def count(self) -> int:
+        return len(self._by_hash)
+
+
+class _SipUdpProtocol(asyncio.DatagramProtocol):
+    def __init__(self, session: 'DeviceSession') -> None:
+        self.session = session
+
+    def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+        self.session.on_sip_datagram(data, addr)
+
+
+class _RtpUdpProtocol(asyncio.DatagramProtocol):
+    def __init__(self, session: 'DeviceSession') -> None:
+        self.session = session
+
+    def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+        self.session.on_rtp_datagram(data, addr)
+
+
+class DeviceSession:
+    """One authenticated ESP32-S3 WebSocket connection bridged to one local Asterisk PJSIP extension."""
+
+    def __init__(self, ws: WebSocketConnection, device: dict, fw: str, bridge: 'BridgeServer') -> None:
+        self.ws = ws
+        self.device = device
+        self.ext: str = device['ext']
+        self.sip_user: str = device['sip_user']
+        self.sip_pass: str = device['sip_pass']
+        self.sip_host: str = device.get('sip_host', SIP_HOST)
+        self.sip_port: int = int(device.get('sip_port', SIP_PORT))
+        self.token_hash: str = device['token_hash']
+        self.fw = fw
+        self.bridge = bridge
+
+        self.connected_at = int(time.time())
+        self.last_ping = self.connected_at
+        self.state = 'registering'  # registering | idle | ringing_in | dialing | connected | closed
+        self.peer = ''
+
+        self.sip_transport: Optional[asyncio.DatagramTransport] = None
+        self.sip_local_port: int = 0
+        self.rtp_transport: Optional[asyncio.DatagramTransport] = None
+        self.rtp_local_port: int = 0
+        self.remote_rtp_addr: Optional[Tuple[str, int]] = None
+
+        # SIP REGISTER state
+        self.reg_call_id = gen_call_id()
+        self.reg_tag = gen_tag()
+        self.reg_cseq = 0
+        self.reg_ready = asyncio.Event()
+        self.reg_ok = False
+        self.reg_error = ''
+        self._reg_task: Optional[asyncio.Task] = None
+
+        # Active call dialog state
+        self.call_id = ''
+        self.local_tag = ''
+        self.remote_tag = ''
+        self.call_cseq = 0
+        self.invite_branch = ''
+        self.invite_uri = ''
+        self.remote_contact = ''
+        self.remote_from_hdr = ''
+        self.remote_to_hdr = ''
+        self.incoming_vias: list[str] = []
+        self.incoming_cseq = ''
+        self._invite_auth_tried = False
+
+        # RTP TX counters
+        self.rtp_seq = random.randint(0, 65535)
+        self.rtp_ts = random.randint(0, 0xFFFFFFFF)
+        self.rtp_ssrc = random.randint(1, 0xFFFFFFFF)
+
+    def status_dict(self) -> dict:
+        return {
+            'ext': self.ext,
+            'online': self.state != 'closed',
+            'state': self.state,
+            'peer': self.peer,
+            'fw': self.fw,
+            'connected_at': self.connected_at,
+            'last_ping': self.last_ping,
+        }
+
+    async def start(self) -> bool:
+        loop = asyncio.get_running_loop()
+        self.sip_transport, _ = await loop.create_datagram_endpoint(
+            lambda: _SipUdpProtocol(self),
+            local_addr=('127.0.0.1', 0),
+        )
+        self.sip_local_port = self.sip_transport.get_extra_info('sockname')[1]
+
+        self._send_register(expires=REGISTER_EXPIRES)
+        try:
+            await asyncio.wait_for(self.reg_ready.wait(), timeout=8.0)
+        except asyncio.TimeoutError:
+            self.reg_error = 'SIP REGISTER timeout'
+            return False
+
+        if not self.reg_ok:
+            return False
+
+        self.state = 'idle'
+        await self.ws.send_json({'type': 'registered', 'ext': self.ext})
+        self._reg_task = asyncio.create_task(self._register_refresh_loop())
+        log(f'ext={self.ext} registered on {self.sip_host}:{self.sip_port} (sip_port={self.sip_local_port}, fw={self.fw})')
+        return True
+
+    async def _register_refresh_loop(self) -> None:
+        try:
+            while self.state != 'closed':
+                await asyncio.sleep(REGISTER_REFRESH_SECS)
+                if self.state == 'closed':
+                    break
+                self._send_register(expires=REGISTER_EXPIRES)
+        except asyncio.CancelledError:
+            pass
+
+    def _sip_send(self, raw: str) -> None:
+        if self.sip_transport and not self.sip_transport.is_closing():
+            self.sip_transport.sendto(raw.encode('utf-8'), (self.sip_host, self.sip_port))
+
+    def _send_register(self, expires: int = REGISTER_EXPIRES, auth_hdr: str = '') -> None:
+        self.reg_cseq += 1
+        branch = gen_branch()
+        uri = f'sip:{self.sip_host}'
+        lines = [
+            f'REGISTER {uri} SIP/2.0',
+            f'Via: SIP/2.0/UDP 127.0.0.1:{self.sip_local_port};rport;branch={branch}',
+            'Max-Forwards: 70',
+            f'From: <sip:{self.sip_user}@{self.sip_host}>;tag={self.reg_tag}',
+            f'To: <sip:{self.sip_user}@{self.sip_host}>',
+            f'Call-ID: {self.reg_call_id}',
+            f'CSeq: {self.reg_cseq} REGISTER',
+            f'Contact: <sip:{self.sip_user}@127.0.0.1:{self.sip_local_port}>',
+            f'Expires: {expires}',
+            'User-Agent: AiPBX-ESP-WSS-Bridge/1.0',
+        ]
+        if auth_hdr:
+            lines.append(f'Authorization: {auth_hdr}')
+        lines.append('Content-Length: 0')
+        self._sip_send('\r\n'.join(lines) + '\r\n\r\n')
+
+    async def _open_rtp(self) -> int:
+        self._close_rtp()
+        loop = asyncio.get_running_loop()
+        self.rtp_transport, _ = await loop.create_datagram_endpoint(
+            lambda: _RtpUdpProtocol(self),
+            local_addr=('127.0.0.1', 0),
+        )
+        self.rtp_local_port = self.rtp_transport.get_extra_info('sockname')[1]
+        self.rtp_seq = random.randint(0, 65535)
+        self.rtp_ts = random.randint(0, 0xFFFFFFFF)
+        self.rtp_ssrc = random.randint(1, 0xFFFFFFFF)
+        return self.rtp_local_port
+
+    def _close_rtp(self) -> None:
+        if self.rtp_transport:
+            try:
+                self.rtp_transport.close()
+            except Exception:
+                pass
+            self.rtp_transport = None
+        self.rtp_local_port = 0
+        self.remote_rtp_addr = None
+
+    def _reset_call(self) -> None:
+        self._close_rtp()
+        self.call_id = ''
+        self.local_tag = ''
+        self.remote_tag = ''
+        self.call_cseq = 0
+        self.invite_branch = ''
+        self.invite_uri = ''
+        self.remote_contact = ''
+        self.remote_from_hdr = ''
+        self.remote_to_hdr = ''
+        self.incoming_vias = []
+        self.incoming_cseq = ''
+        self._invite_auth_tried = False
+        self.peer = ''
+        if self.state != 'closed':
+            self.state = 'idle'
+
+    def on_rtp_datagram(self, data: bytes, _addr: Tuple[str, int]) -> None:
+        if self.state != 'connected':
+            return
+        payload = extract_rtp_pcma(data)
+        if payload:
+            self.ws.send_binary_nowait(payload)
+
+    def handle_ws_binary(self, payload: bytes) -> None:
+        if self.state != 'connected' or not self.rtp_transport or not self.remote_rtp_addr:
+            return
+        if not payload:
+            return
+        pkt = build_rtp_packet(payload, self.rtp_seq, self.rtp_ts, self.rtp_ssrc)
+        self.rtp_seq = (self.rtp_seq + 1) & 0xFFFF
+        self.rtp_ts = (self.rtp_ts + len(payload)) & 0xFFFFFFFF
+        try:
+            self.rtp_transport.sendto(pkt, self.remote_rtp_addr)
+        except OSError:
+            pass
+
+    async def handle_ws_json(self, msg: dict) -> None:
+        mtype = str(msg.get('type', '')).strip().lower()
+        if mtype == 'ping':
+            self.last_ping = int(time.time())
+            await self.ws.send_json({'type': 'pong'})
+            return
+
+        if mtype == 'dial':
+            target = str(msg.get('to', '')).strip()
+            if not target or not EXT_RE.fullmatch(target):
+                await self.ws.send_json({'type': 'error', 'code': 'dial_failed', 'message': 'Invalid destination'})
+                return
+            if self.state != 'idle':
+                await self.ws.send_json({'type': 'error', 'code': 'busy', 'message': 'Already in a call'})
+                return
+            await self._start_outgoing_call(target)
+            return
+
+        if mtype == 'answer':
+            if self.state == 'ringing_in':
+                await self._answer_incoming_call()
+            return
+
+        if mtype == 'hangup':
+            await self._hangup_from_device()
+            return
+
+    async def _start_outgoing_call(self, target: str) -> None:
+        rtp_port = await self._open_rtp()
+        self.state = 'dialing'
+        self.peer = target
+        self.call_id = gen_call_id()
+        self.local_tag = gen_tag()
+        self.remote_tag = ''
+        self.call_cseq = 0
+        self.invite_uri = f'sip:{target}@{self.sip_host}'
+        self.remote_contact = self.invite_uri
+        self._invite_auth_tried = False
+        self._send_invite(rtp_port)
+
+    def _send_invite(self, rtp_port: int, auth_hdr: str = '') -> None:
+        self.call_cseq += 1
+        self.invite_branch = gen_branch()
+        sdp = build_pcma_sdp('127.0.0.1', rtp_port)
+        lines = [
+            f'INVITE {self.invite_uri} SIP/2.0',
+            f'Via: SIP/2.0/UDP 127.0.0.1:{self.sip_local_port};rport;branch={self.invite_branch}',
+            'Max-Forwards: 70',
+            f'From: <sip:{self.sip_user}@{self.sip_host}>;tag={self.local_tag}',
+            f'To: <{self.invite_uri}>',
+            f'Call-ID: {self.call_id}',
+            f'CSeq: {self.call_cseq} INVITE',
+            f'Contact: <sip:{self.sip_user}@127.0.0.1:{self.sip_local_port}>',
+            'User-Agent: AiPBX-ESP-WSS-Bridge/1.0',
+            'Content-Type: application/sdp',
+        ]
+        if auth_hdr:
+            lines.append(f'Authorization: {auth_hdr}')
+        lines.append(f'Content-Length: {len(sdp.encode("utf-8"))}')
+        self._sip_send('\r\n'.join(lines) + '\r\n\r\n' + sdp)
+
+    def _send_ack(self, to_hdr: str, branch: Optional[str] = None, cseq: Optional[int] = None) -> None:
+        ack_uri = self.remote_contact or self.invite_uri
+        ack_branch = branch or gen_branch()
+        ack_cseq = cseq if cseq is not None else self.call_cseq
+        lines = [
+            f'ACK {ack_uri} SIP/2.0',
+            f'Via: SIP/2.0/UDP 127.0.0.1:{self.sip_local_port};rport;branch={ack_branch}',
+            'Max-Forwards: 70',
+            f'From: <sip:{self.sip_user}@{self.sip_host}>;tag={self.local_tag}',
+            f'To: {to_hdr}',
+            f'Call-ID: {self.call_id}',
+            f'CSeq: {ack_cseq} ACK',
+            'Content-Length: 0',
+        ]
+        self._sip_send('\r\n'.join(lines) + '\r\n\r\n')
+
+    def _send_cancel(self) -> None:
+        if not self.call_id or not self.invite_branch:
+            return
+        lines = [
+            f'CANCEL {self.invite_uri} SIP/2.0',
+            f'Via: SIP/2.0/UDP 127.0.0.1:{self.sip_local_port};rport;branch={self.invite_branch}',
+            'Max-Forwards: 70',
+            f'From: <sip:{self.sip_user}@{self.sip_host}>;tag={self.local_tag}',
+            f'To: <{self.invite_uri}>',
+            f'Call-ID: {self.call_id}',
+            f'CSeq: {self.call_cseq} CANCEL',
+            'Content-Length: 0',
+        ]
+        self._sip_send('\r\n'.join(lines) + '\r\n\r\n')
+
+    def _send_bye(self) -> None:
+        if not self.call_id:
+            return
+        self.call_cseq += 1
+        target_uri = self.remote_contact or self.invite_uri or f'sip:{self.sip_host}'
+        to_hdr = self.remote_from_hdr if self.remote_from_hdr else f'<{self.invite_uri}>' + (f';tag={self.remote_tag}' if self.remote_tag else '')
+        from_hdr = f'<sip:{self.sip_user}@{self.sip_host}>;tag={self.local_tag}'
+        lines = [
+            f'BYE {target_uri} SIP/2.0',
+            f'Via: SIP/2.0/UDP 127.0.0.1:{self.sip_local_port};rport;branch={gen_branch()}',
+            'Max-Forwards: 70',
+            f'From: {from_hdr}',
+            f'To: {to_hdr}',
+            f'Call-ID: {self.call_id}',
+            f'CSeq: {self.call_cseq} BYE',
+            'Content-Length: 0',
+        ]
+        self._sip_send('\r\n'.join(lines) + '\r\n\r\n')
+
+    def _send_sip_response(
+        self,
+        status: int,
+        reason: str,
+        vias: list[str],
+        from_hdr: str,
+        to_hdr: str,
+        call_id: str,
+        cseq_hdr: str,
+        body: str = '',
+        content_type: str = '',
+        add_contact: bool = False,
+    ) -> None:
+        lines = [f'SIP/2.0 {status} {reason}']
+        for v in vias:
+            lines.append(f'Via: {v}')
+        lines.append(f'From: {from_hdr}')
+        lines.append(f'To: {to_hdr}')
+        lines.append(f'Call-ID: {call_id}')
+        lines.append(f'CSeq: {cseq_hdr}')
+        if add_contact:
+            lines.append(f'Contact: <sip:{self.sip_user}@127.0.0.1:{self.sip_local_port}>')
+        if content_type:
+            lines.append(f'Content-Type: {content_type}')
+        body_bytes = body.encode('utf-8')
+        lines.append(f'Content-Length: {len(body_bytes)}')
+        self._sip_send('\r\n'.join(lines) + '\r\n\r\n' + body)
+
+    async def _answer_incoming_call(self) -> None:
+        rtp_port = await self._open_rtp()
+        sdp = build_pcma_sdp('127.0.0.1', rtp_port)
+        to_hdr = self.remote_to_hdr
+        if ';tag=' not in to_hdr.lower():
+            to_hdr = f'{to_hdr};tag={self.local_tag}'
+        self._send_sip_response(
+            200, 'OK',
+            self.incoming_vias,
+            self.remote_from_hdr,
+            to_hdr,
+            self.call_id,
+            self.incoming_cseq,
+            body=sdp,
+            content_type='application/sdp',
+            add_contact=True,
+        )
+        self.state = 'connected'
+        await self.ws.send_json({'type': 'connected', 'peer': self.peer})
+
+    async def _hangup_from_device(self) -> None:
+        if self.state == 'ringing_in':
+            to_hdr = self.remote_to_hdr
+            if ';tag=' not in to_hdr.lower():
+                to_hdr = f'{to_hdr};tag={self.local_tag}'
+            self._send_sip_response(
+                486, 'Busy Here',
+                self.incoming_vias,
+                self.remote_from_hdr,
+                to_hdr,
+                self.call_id,
+                self.incoming_cseq,
+            )
+            self._reset_call()
+        elif self.state == 'dialing':
+            self._send_cancel()
+            self._reset_call()
+        elif self.state == 'connected':
+            self._send_bye()
+            self._reset_call()
+
+    def on_sip_datagram(self, data: bytes, _addr: Tuple[str, int]) -> None:
+        msg = parse_sip_message(data)
+        if not msg:
+            return
+        if msg['is_response']:
+            self._handle_sip_response(msg)
+        else:
+            self._handle_sip_request(msg)
+
+    def _handle_sip_response(self, msg: dict) -> None:
+        status = msg['status']
+        cseq_method = msg['cseq_method']
+        hdrs = msg['headers']
+
+        if cseq_method == 'REGISTER':
+            if status in (401, 407):
+                chal_raw = hdrs.get('www-authenticate') or hdrs.get('proxy-authenticate') or ''
+                chal = parse_digest_challenge(chal_raw)
+                auth = build_digest_auth(self.sip_user, self.sip_pass, 'REGISTER', f'sip:{self.sip_host}', chal)
+                self._send_register(expires=REGISTER_EXPIRES, auth_hdr=auth)
+            elif status == 200:
+                self.reg_ok = True
+                self.reg_ready.set()
+            elif status >= 400:
+                self.reg_ok = False
+                self.reg_error = f'SIP REGISTER failed ({status} {msg["reason"]})'
+                self.reg_ready.set()
+            return
+
+        if cseq_method == 'INVITE' and hdrs.get('call-id') == self.call_id:
+            to_hdr = hdrs.get('to', f'<{self.invite_uri}>')
+            if status in (180, 183):
+                asyncio.create_task(self.ws.send_json({'type': 'ringing', 'to': self.peer}))
+                return
+            if status in (401, 407) and not self._invite_auth_tried:
+                self._invite_auth_tried = True
+                self._send_ack(to_hdr, branch=self.invite_branch, cseq=msg['cseq_num'])
+                chal_raw = hdrs.get('www-authenticate') or hdrs.get('proxy-authenticate') or ''
+                chal = parse_digest_challenge(chal_raw)
+                auth = build_digest_auth(self.sip_user, self.sip_pass, 'INVITE', self.invite_uri, chal)
+                self._send_invite(self.rtp_local_port, auth_hdr=auth)
+                return
+            if status == 200:
+                self.remote_tag = extract_tag(to_hdr)
+                if hdrs.get('contact'):
+                    self.remote_contact = extract_uri(hdrs['contact']) or self.remote_contact
+                sdp_rtp = parse_sdp_rtp(msg['body'])
+                if sdp_rtp:
+                    self.remote_rtp_addr = sdp_rtp
+                self._send_ack(to_hdr)
+                self.state = 'connected'
+                asyncio.create_task(self.ws.send_json({'type': 'connected', 'peer': self.peer}))
+                return
+            if status >= 400:
+                self._send_ack(to_hdr, branch=self.invite_branch, cseq=msg['cseq_num'])
+                reason = 'busy' if status == 486 else 'failed'
+                self._reset_call()
+                asyncio.create_task(self.ws.send_json({'type': 'hangup', 'reason': reason}))
+                return
+
+    def _handle_sip_request(self, msg: dict) -> None:
+        method = msg['method']
+        hdrs = msg['headers']
+        vias = msg['vias']
+        from_hdr = hdrs.get('from', '')
+        to_hdr = hdrs.get('to', '')
+        call_id = hdrs.get('call-id', '')
+        cseq_hdr = hdrs.get('cseq', '')
+
+        if method in ('OPTIONS', 'NOTIFY'):
+            to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={gen_tag()}'
+            self._send_sip_response(200, 'OK', vias, from_hdr, to_resp, call_id, cseq_hdr)
+            return
+
+        if method == 'INVITE':
+            if self.state != 'idle' and call_id != self.call_id:
+                to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={gen_tag()}'
+                self._send_sip_response(486, 'Busy Here', vias, from_hdr, to_resp, call_id, cseq_hdr)
+                return
+
+            # Re-INVITE on existing call
+            if call_id == self.call_id and self.state == 'connected':
+                sdp_rtp = parse_sdp_rtp(msg['body'])
+                if sdp_rtp:
+                    self.remote_rtp_addr = sdp_rtp
+                sdp = build_pcma_sdp('127.0.0.1', self.rtp_local_port)
+                to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={self.local_tag}'
+                self._send_sip_response(200, 'OK', vias, from_hdr, to_resp, call_id, cseq_hdr, body=sdp, content_type='application/sdp', add_contact=True)
+                return
+
+            caller_num, caller_name = parse_from_caller(from_hdr)
+            self.state = 'ringing_in'
+            self.peer = caller_num
+            self.call_id = call_id
+            self.local_tag = gen_tag()
+            self.remote_tag = extract_tag(from_hdr)
+            self.remote_from_hdr = from_hdr
+            self.remote_to_hdr = to_hdr
+            self.incoming_vias = list(vias)
+            self.incoming_cseq = cseq_hdr
+            self.call_cseq = msg['cseq_num']
+            if hdrs.get('contact'):
+                self.remote_contact = extract_uri(hdrs['contact'])
+            sdp_rtp = parse_sdp_rtp(msg['body'])
+            if sdp_rtp:
+                self.remote_rtp_addr = sdp_rtp
+
+            self._send_sip_response(100, 'Trying', vias, from_hdr, to_hdr, call_id, cseq_hdr)
+            to_ring = f'{to_hdr};tag={self.local_tag}' if ';tag=' not in to_hdr.lower() else to_hdr
+            self._send_sip_response(180, 'Ringing', vias, from_hdr, to_ring, call_id, cseq_hdr, add_contact=True)
+            asyncio.create_task(self.ws.send_json({'type': 'incoming', 'from': caller_num, 'name': caller_name}))
+            return
+
+        if method == 'CANCEL' and call_id == self.call_id:
+            to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={self.local_tag}'
+            self._send_sip_response(200, 'OK', vias, from_hdr, to_resp, call_id, cseq_hdr)
+            if self.state == 'ringing_in':
+                self._send_sip_response(487, 'Request Terminated', self.incoming_vias, self.remote_from_hdr, to_resp, call_id, self.incoming_cseq)
+                self._reset_call()
+                asyncio.create_task(self.ws.send_json({'type': 'hangup', 'reason': 'remote'}))
+            return
+
+        if method == 'BYE' and call_id == self.call_id:
+            self._send_sip_response(200, 'OK', vias, from_hdr, to_hdr, call_id, cseq_hdr)
+            self._reset_call()
+            asyncio.create_task(self.ws.send_json({'type': 'hangup', 'reason': 'remote'}))
+            return
+
+        if method == 'ACK':
+            return
+
+    async def cleanup(self) -> None:
+        if self.state == 'closed':
+            return
+        prev_state = self.state
+        self.state = 'closed'
+        if self._reg_task:
+            self._reg_task.cancel()
+            self._reg_task = None
+        if prev_state == 'connected':
+            self._send_bye()
+        elif prev_state == 'dialing':
+            self._send_cancel()
+        elif prev_state == 'ringing_in':
+            to_hdr = self.remote_to_hdr
+            if ';tag=' not in to_hdr.lower():
+                to_hdr = f'{to_hdr};tag={self.local_tag}'
+            self._send_sip_response(486, 'Busy Here', self.incoming_vias, self.remote_from_hdr, to_hdr, self.call_id, self.incoming_cseq)
+        self._close_rtp()
+        if self.reg_ok and self.sip_transport and not self.sip_transport.is_closing():
+            self._send_register(expires=0)
+            await asyncio.sleep(0.05)
+        if self.sip_transport:
+            try:
+                self.sip_transport.close()
+            except Exception:
+                pass
+            self.sip_transport = None
+        await self.ws.close(1000)
+        log(f'ext={self.ext} disconnected (prev_state={prev_state})')
+
+
+class BridgeServer:
+    def __init__(self, socket_path: Path, state_dir: Path, api_token: str) -> None:
+        self.socket_path = socket_path
+        self.store = DeviceStore(state_dir)
+        self.api_token = api_token
+        self.sessions_by_ext: Dict[str, DeviceSession] = {}
+        self.server: Optional[asyncio.AbstractServer] = None
+
+    def _check_plugin_token(self, headers: dict[str, str]) -> bool:
+        if not self.api_token:
+            return True
+        got = headers.get('x-aipbx-plugin-token', '')
+        return bool(got) and hmac.compare_digest(got, self.api_token)
+
+    async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            req = await asyncio.wait_for(read_http_request(reader), timeout=15.0)
+            if req is None:
+                writer.close()
+                return
+            method, path, headers, body = req
+
+            if not self._check_plugin_token(headers):
+                await send_http_json(writer, 403, {'ok': False, 'error': 'forbidden'}, 'Forbidden')
+                writer.close()
+                return
+
+            is_public = headers.get('x-aipbx-public-proxy') == '1'
+            is_ws_upgrade = (
+                method == 'GET'
+                and path in ('/ws', '/ws/esp')
+                and headers.get('upgrade', '').lower() == 'websocket'
+                and bool(headers.get('sec-websocket-key'))
+            )
+
+            if is_ws_upgrade:
+                await self._handle_ws_session(reader, writer, headers)
+                return
+
+            if is_public:
+                await send_http_json(writer, 404, {'ok': False, 'error': 'not_found'}, 'Not Found')
+                writer.close()
+                return
+
+            if method == 'GET' and path == '/healthz':
+                active_calls = sum(1 for s in self.sessions_by_ext.values() if s.state == 'connected')
+                await send_http_json(writer, 200, {
+                    'ok': True,
+                    'configured_devices': self.store.count(),
+                    'connected_devices': len(self.sessions_by_ext),
+                    'active_calls': active_calls,
+                })
+                writer.close()
+                return
+
+            if method == 'GET' and path == '/internal/status':
+                await send_http_json(writer, 200, {
+                    'ok': True,
+                    'configured_devices': self.store.count(),
+                    'devices': {ext: s.status_dict() for ext, s in self.sessions_by_ext.items()},
+                })
+                writer.close()
+                return
+
+            if method == 'POST' and path == '/internal/sync-devices':
+                payload = json.loads(body.decode('utf-8') or '{}')
+                devices = payload.get('devices', [])
+                if not isinstance(devices, list):
+                    await send_http_json(writer, 400, {'ok': False, 'error': 'devices must be a list'}, 'Bad Request')
+                    writer.close()
+                    return
+                removed_hashes = self.store.replace_all(devices)
+                # Disconnect any active sessions whose tokens were revoked
+                for ext, sess in list(self.sessions_by_ext.items()):
+                    if sess.token_hash in removed_hashes:
+                        self.sessions_by_ext.pop(ext, None)
+                        await sess.cleanup()
+                await send_http_json(writer, 200, {'ok': True, 'configured_devices': self.store.count()})
+                writer.close()
+                return
+
+            await send_http_json(writer, 404, {'ok': False, 'error': 'not_found'}, 'Not Found')
+            writer.close()
+        except Exception as exc:
+            log(f'Client handler error: {exc}')
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def _handle_ws_session(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        headers: dict[str, str],
+    ) -> None:
+        ws = WebSocketConnection(reader, writer)
+        await ws.accept(headers['sec-websocket-key'])
+
+        header_bearer = ''
+        auth_h = headers.get('authorization', '')
+        if auth_h.lower().startswith('bearer '):
+            header_bearer = auth_h[7:].strip()
+
+        session: Optional[DeviceSession] = None
+        try:
+            # 1. Wait for mandatory first text frame: {"type":"auth","token":...}
+            frame = await asyncio.wait_for(ws.recv(), timeout=AUTH_TIMEOUT_SECS)
+            if not frame or frame[0] != OP_TEXT:
+                await ws.send_json({'type': 'error', 'code': 'auth_failed', 'message': 'Auth frame required'})
+                await ws.close(4001, 'Auth required')
+                return
+
+            auth_msg = json.loads(frame[1].decode('utf-8'))
+            if not isinstance(auth_msg, dict) or auth_msg.get('type') != 'auth':
+                await ws.send_json({'type': 'error', 'code': 'auth_failed', 'message': 'Expected auth message'})
+                await ws.close(4001, 'Expected auth')
+                return
+
+            raw_token = str(auth_msg.get('token') or header_bearer or '').strip()
+            device = self.store.authenticate(raw_token)
+            if device is None:
+                await ws.send_json({'type': 'error', 'code': 'auth_failed', 'message': 'Invalid token'})
+                await ws.close(4001, 'Invalid token')
+                return
+
+            req_ext = str(auth_msg.get('ext', '')).strip()
+            if req_ext and req_ext != device['ext']:
+                await ws.send_json({'type': 'error', 'code': 'auth_failed', 'message': 'Extension mismatch'})
+                await ws.close(4003, 'Extension mismatch')
+                return
+
+            fw = str(auth_msg.get('fw', 'esp-sip-client'))[:64]
+
+            # Replace any stale connection for the same extension
+            prev = self.sessions_by_ext.pop(device['ext'], None)
+            if prev is not None:
+                await prev.cleanup()
+
+            session = DeviceSession(ws, device, fw, self)
+            self.sessions_by_ext[device['ext']] = session
+
+            if not await session.start():
+                await ws.send_json({'type': 'error', 'code': 'sip_reg_failed', 'message': session.reg_error or 'Registration failed'})
+                await ws.close(4003, 'SIP reg failed')
+                return
+
+            # 2. Main WS message loop
+            while not ws.closed:
+                try:
+                    item = await asyncio.wait_for(ws.recv(), timeout=WS_IDLE_TIMEOUT_SECS)
+                except asyncio.TimeoutError:
+                    log(f'ext={session.ext} idle timeout ({WS_IDLE_TIMEOUT_SECS}s)')
+                    break
+                if item is None:
+                    break
+                opcode, payload = item
+                if opcode == OP_BINARY:
+                    session.handle_ws_binary(payload)
+                elif opcode == OP_TEXT:
+                    try:
+                        jmsg = json.loads(payload.decode('utf-8'))
+                    except Exception:
+                        continue
+                    if isinstance(jmsg, dict):
+                        await session.handle_ws_json(jmsg)
+        except asyncio.TimeoutError:
+            await ws.close(4001, 'Auth timeout')
+        except Exception as exc:
+            log(f'WS session error: {exc}')
+        finally:
+            if session is not None:
+                if self.sessions_by_ext.get(session.ext) is session:
+                    self.sessions_by_ext.pop(session.ext, None)
+                await session.cleanup()
+            else:
+                await ws.close(1000)
+
+    async def run(self) -> None:
+        self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.socket_path.exists():
+            self.socket_path.unlink()
+
+        self.server = await asyncio.start_unix_server(self.handle_client, path=str(self.socket_path))
+        os.chmod(self.socket_path, 0o660)
+        log(f'Listening on unix:{self.socket_path} (configured_devices={self.store.count()})')
+
+        stop_ev = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, stop_ev.set)
+
+        await stop_ev.wait()
+        log('Shutting down...')
+        for sess in list(self.sessions_by_ext.values()):
+            await sess.cleanup()
+        self.sessions_by_ext.clear()
+        if self.server:
+            self.server.close()
+            await self.server.wait_closed()
+        if self.socket_path.exists():
+            try:
+                self.socket_path.unlink()
+            except OSError:
+                pass
+
+
+def main() -> int:
+    sock = Path(os.environ.get('AIPBX_PLUGIN_SOCKET', '/run/aipbx-plugins/esp-wss-bridge/plugin.sock'))
+    state = Path(os.environ.get('AIPBX_PLUGIN_STATE_DIR', '/var/lib/aipbx-plugins/esp-wss-bridge'))
+    token = load_api_token()
+    bridge = BridgeServer(sock, state, token)
+    asyncio.run(bridge.run())
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

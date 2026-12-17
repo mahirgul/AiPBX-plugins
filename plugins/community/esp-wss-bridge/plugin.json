@@ -1,0 +1,38 @@
+{
+    "slug": "esp-wss-bridge",
+    "name": "ESP32 WSS Bridge",
+    "name_i18n": {
+        "en": "ESP32 WSS Bridge",
+        "tr": "ESP32 WSS Köprüsü"
+    },
+    "version": "0.1.0",
+    "requires_aipbx": "1.85.0",
+    "author": "AiPBX Official Team",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/esp-wss-bridge",
+    "type": "community",
+    "category": "integration",
+    "icon": "fas fa-microchip u-primary",
+    "description": "WebSocket-over-TLS (WSS) to local Asterisk SIP/RTP bridge for ESP32-S3 thin SIP clients over HTTPS port 443 without exposing SIP or RTP ports.",
+    "description_i18n": {
+        "en": "WebSocket-over-TLS (WSS) to local Asterisk SIP/RTP bridge for ESP32-S3 thin SIP clients over HTTPS port 443 without exposing SIP or RTP ports.",
+        "tr": "ESP32-S3 ince SIP istemcilerinin SIP/RTP portlarını dışarı açmadan 443 HTTPS portu üzerinden güvenli WebSocket (WSS) ile yerel Asterisk'e bağlanmasını sağlayan köprü."
+    },
+    "tables": [],
+    "scopes": [],
+    "service": {
+        "runtime": "python",
+        "entry": "service/bridge.py",
+        "network": "loopback",
+        "memory_max": "128M",
+        "cpu_quota": "50%",
+        "public_http": false,
+        "public_ws": true,
+        "hooks": []
+    },
+    "hooks": {
+        "admin_page": {
+            "group": "integrations"
+        }
+    },
+    "settings_schema": []
+}

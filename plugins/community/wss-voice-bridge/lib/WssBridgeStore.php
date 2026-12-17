@@ -2,15 +2,15 @@
 declare(strict_types=1);
 
 /**
- * Device registry and daemon sync helper for the esp-wss-bridge plugin.
+ * Device registry and daemon sync helper for the wss-voice-bridge plugin.
  *
  * Stores only token SHA-256 hashes in plugin KV storage (never plaintext tokens).
  * Resolves live Asterisk PJSIP passwords from AiPBX sys_users + SIPHelper and
  * pushes them to the isolated loopback Python daemon over its Unix socket.
  */
-final class EspBridgeStore
+final class WssBridgeStore
 {
-    public const SLUG = 'esp-wss-bridge';
+    public const SLUG = 'wss-voice-bridge';
     private const KV_NS = 'devices';
     private const KV_KEY = 'list';
 
@@ -90,7 +90,7 @@ final class EspBridgeStore
     }
 
     /**
-     * Create a new ESP device pairing for an existing AiPBX extension.
+     * Create a new WSS client pairing for an existing AiPBX extension.
      * Returns ['device' => ..., 'token' => plaintext_token_once].
      *
      * @return array{device: array<string, mixed>, token: string}

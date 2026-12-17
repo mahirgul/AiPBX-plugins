@@ -167,8 +167,8 @@ def extract_uri(hdr: str) -> str:
 def build_pcma_sdp(local_ip: str, rtp_port: int) -> str:
     return (
         'v=0\r\n'
-        f'o=aipbx-esp 0 0 IN IP4 {local_ip}\r\n'
-        's=AiPBX ESP WSS Bridge\r\n'
+        'o=aipbx-wss 0 0 IN IP4 ' + local_ip + '\r\n'
+        's=AiPBX WSS Voice Bridge\r\n'
         f'c=IN IP4 {local_ip}\r\n'
         't=0 0\r\n'
         f'm=audio {rtp_port} RTP/AVP 8\r\n'

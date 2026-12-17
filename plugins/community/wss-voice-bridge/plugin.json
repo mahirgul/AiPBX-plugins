@@ -1,0 +1,38 @@
+{
+    "slug": "wss-voice-bridge",
+    "name": "WSS Voice Bridge",
+    "name_i18n": {
+        "en": "WSS Voice Bridge",
+        "tr": "WSS Ses Köprüsü"
+    },
+    "version": "0.1.0",
+    "requires_aipbx": "1.85.0",
+    "author": "AiPBX Official Team",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/wss-voice-bridge",
+    "type": "community",
+    "category": "integration",
+    "icon": "fas fa-satellite-dish u-primary",
+    "description": "Universal WebSocket-over-TLS (WSS) to local Asterisk SIP/RTP voice gateway for thin clients (ESP32, Raspberry Pi, IoT intercoms, PA speakers, custom bots) over HTTPS port 443 without exposing SIP or RTP ports.",
+    "description_i18n": {
+        "en": "Universal WebSocket-over-TLS (WSS) to local Asterisk SIP/RTP voice gateway for thin clients (ESP32, Raspberry Pi, IoT intercoms, PA speakers, custom bots) over HTTPS port 443 without exposing SIP or RTP ports.",
+        "tr": "İnce istemcilerin (ESP32, Raspberry Pi, IoT interkomlar, IP anons/hoparlörler, özel botlar) SIP/RTP portlarını dışarı açmadan 443 HTTPS portu üzerinden güvenli WebSocket (WSS) ile yerel Asterisk'e bağlanmasını sağlayan genel ses köprüsü."
+    },
+    "tables": [],
+    "scopes": [],
+    "service": {
+        "runtime": "python",
+        "entry": "service/bridge.py",
+        "network": "loopback",
+        "memory_max": "128M",
+        "cpu_quota": "50%",
+        "public_http": false,
+        "public_ws": true,
+        "hooks": []
+    },
+    "hooks": {
+        "admin_page": {
+            "group": "integrations"
+        }
+    },
+    "settings_schema": []
+}

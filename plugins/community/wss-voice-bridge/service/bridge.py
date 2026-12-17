@@ -200,6 +200,8 @@ class DeviceSession:
         self.reg_ready = asyncio.Event()
         self.reg_ok = False
         self.reg_error = ''
+        self._last_reg_expires = REGISTER_EXPIRES
+        self._reg_auth_attempts = 0
         self._reg_task: Optional[asyncio.Task] = None
 
         # Active call dialog state
@@ -271,6 +273,9 @@ class DeviceSession:
             self.sip_transport.sendto(raw.encode('utf-8'), (self.sip_host, self.sip_port))
 
     def _send_register(self, expires: int = REGISTER_EXPIRES, auth_hdr: str = '') -> None:
+        self._last_reg_expires = expires
+        if not auth_hdr:
+            self._reg_auth_attempts = 0
         self.reg_cseq += 1
         branch = gen_branch()
         uri = f'sip:{self.sip_host}'
@@ -551,13 +556,21 @@ class DeviceSession:
 
         if cseq_method == 'REGISTER':
             if status in (401, 407):
+                self._reg_auth_attempts += 1
+                if self._reg_auth_attempts > 2:
+                    self.reg_ok = False
+                    self.reg_error = f'SIP authentication failed ({status})'
+                    self.reg_ready.set()
+                    return
                 chal_raw = hdrs.get('www-authenticate') or hdrs.get('proxy-authenticate') or ''
                 chal = parse_digest_challenge(chal_raw)
                 auth = build_digest_auth(self.sip_user, self.sip_pass, 'REGISTER', f'sip:{self.sip_host}', chal)
-                self._send_register(expires=REGISTER_EXPIRES, auth_hdr=auth)
+                self._send_register(expires=self._last_reg_expires, auth_hdr=auth)
             elif status == 200:
-                self.reg_ok = True
-                self.reg_ready.set()
+                self._reg_auth_attempts = 0
+                if self._last_reg_expires > 0:
+                    self.reg_ok = True
+                    self.reg_ready.set()
             elif status >= 400:
                 self.reg_ok = False
                 self.reg_error = f'SIP REGISTER failed ({status} {msg["reason"]})'
@@ -686,7 +699,7 @@ class DeviceSession:
         self._close_rtp()
         if self.reg_ok and self.sip_transport and not self.sip_transport.is_closing():
             self._send_register(expires=0)
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.15)
         if self.sip_transport:
             try:
                 self.sip_transport.close()

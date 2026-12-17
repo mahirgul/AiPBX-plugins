@@ -197,12 +197,13 @@ final class EspBridgeStore
             ];
         }
         try {
-            $resp = PluginSocketClient::request($slug, 'POST', '/internal/sync-devices', ['devices' => $payload], [], 5.0);
-            $decoded = json_decode((string) ($resp['body'] ?? ''), true);
+            $client = new PluginSocketClient();
+            $resp = $client->request($slug, 'POST', '/internal/sync-devices', ['devices' => $payload], 5000);
+            $decoded = is_array($resp['json'] ?? null) ? $resp['json'] : json_decode((string) ($resp['body'] ?? ''), true);
             if (($resp['status'] ?? 0) === 200 && is_array($decoded) && !empty($decoded['ok'])) {
                 return ['ok' => true, 'configured_devices' => (int) ($decoded['configured_devices'] ?? count($payload))];
             }
-            return ['ok' => false, 'error' => 'Daemon returned HTTP ' . (int) ($resp['status'] ?? 0)];
+            return ['ok' => false, 'error' => (string) ($resp['error'] ?? ('Daemon returned HTTP ' . (int) ($resp['status'] ?? 0)))];
         } catch (Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
         }
@@ -215,8 +216,9 @@ final class EspBridgeStore
             return ['ok' => false, 'devices' => [], 'error' => 'PluginSocketClient unavailable'];
         }
         try {
-            $resp = PluginSocketClient::request($slug, 'GET', '/internal/status', null, [], 3.0);
-            $decoded = json_decode((string) ($resp['body'] ?? ''), true);
+            $client = new PluginSocketClient();
+            $resp = $client->request($slug, 'GET', '/internal/status', null, 3000);
+            $decoded = is_array($resp['json'] ?? null) ? $resp['json'] : json_decode((string) ($resp['body'] ?? ''), true);
             if (($resp['status'] ?? 0) === 200 && is_array($decoded) && !empty($decoded['ok'])) {
                 return [
                     'ok'                 => true,
@@ -224,7 +226,7 @@ final class EspBridgeStore
                     'devices'            => is_array($decoded['devices'] ?? null) ? $decoded['devices'] : [],
                 ];
             }
-            return ['ok' => false, 'devices' => [], 'error' => 'HTTP ' . (int) ($resp['status'] ?? 0)];
+            return ['ok' => false, 'devices' => [], 'error' => (string) ($resp['error'] ?? ('HTTP ' . (int) ($resp['status'] ?? 0)))];
         } catch (Throwable $e) {
             return ['ok' => false, 'devices' => [], 'error' => $e->getMessage()];
         }

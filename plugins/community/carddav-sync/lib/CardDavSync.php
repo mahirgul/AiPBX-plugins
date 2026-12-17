@@ -23,6 +23,60 @@ final class CardDavSync
         'email'        => 191,
     ];
 
+    public static function isBlockedIp(string $ip): bool
+    {
+        $ip = trim($ip, '[]');
+        $packed = @inet_pton($ip);
+        if ($packed === false) {
+            return true;
+        }
+        if (strlen($packed) === 16) {
+            // ::/128 (unspecified) and ::1/128 (loopback)
+            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01") {
+                return true;
+            }
+            $b0 = ord($packed[0]);
+            $b1 = ord($packed[1]);
+            // fe80::/10 (link-local)
+            if ($b0 === 0xFE && ($b1 & 0xC0) === 0x80) {
+                return true;
+            }
+            // ff00::/8 (multicast)
+            if ($b0 === 0xFF) {
+                return true;
+            }
+            // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::0.0.0.0/96)
+            $prefix12 = substr($packed, 0, 12);
+            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
+                $packed = substr($packed, 12, 4);
+            } else {
+                return false;
+            }
+        }
+        if (strlen($packed) !== 4) {
+            return true;
+        }
+        $first = ord($packed[0]);
+        $second = ord($packed[1]);
+        // 0.0.0.0/8 (unspecified), 127.0.0.0/8 (loopback)
+        if ($first === 0 || $first === 127) {
+            return true;
+        }
+        // 169.254.0.0/16 (link-local / cloud metadata IMDS)
+        if ($first === 169 && $second === 254) {
+            return true;
+        }
+        // 100.100.100.200 (Alibaba Cloud IMDS)
+        if ($packed === "\x64\x64\x64\xc8") {
+            return true;
+        }
+        // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved/broadcast)
+        if ($first >= 224) {
+            return true;
+        }
+        return false;
+    }
+
     public static function validateUrl(string $url): string
     {
         $url = trim($url);
@@ -31,13 +85,83 @@ final class CardDavSync
         }
         $p = parse_url($url);
         $scheme = strtolower((string) ($p['scheme'] ?? ''));
-        $host = strtolower((string) ($p['host'] ?? ''));
+        $host = strtolower(trim((string) ($p['host'] ?? ''), '[]'));
         if (!is_array($p) || ($scheme !== 'https' && $scheme !== 'http')
             || $host === '' || isset($p['user']) || isset($p['pass']) || isset($p['fragment'])
             || str_contains((string) ($p['path'] ?? ''), '..')) {
             throw new InvalidArgumentException('CardDAV URL must be an http(s) URL without embedded credentials.');
         }
+        if (isset($p['port']) && ((int) $p['port'] < 1 || (int) $p['port'] > 65535)) {
+            throw new InvalidArgumentException('CardDAV URL contains an invalid port.');
+        }
+        if ($host === 'localhost' || str_ends_with($host, '.localhost')) {
+            throw new InvalidArgumentException('CardDAV URL cannot point to localhost.');
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (self::isBlockedIp($host)) {
+                throw new InvalidArgumentException('Blocked CardDAV server address.');
+            }
+        } elseif (preg_match('/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i', $host)) {
+            throw new InvalidArgumentException('Blocked CardDAV server address.');
+        }
         return $url;
+    }
+
+    /**
+     * Resolves and validates the target host against the SSRF blocklist so cURL
+     * can pin the verified IP via CURLOPT_RESOLVE.
+     *
+     * @return array{host: string, port: int, ip: string, is_ip: bool}
+     */
+    public static function resolveSafeTarget(string $url, ?Closure $resolver = null): array
+    {
+        $url = self::validateUrl($url);
+        $p = parse_url($url);
+        $scheme = strtolower((string) ($p['scheme'] ?? 'https'));
+        $host = strtolower(trim((string) ($p['host'] ?? ''), '[]'));
+        $port = (int) ($p['port'] ?? ($scheme === 'https' ? 443 : 80));
+
+        $isIpLiteral = filter_var($host, FILTER_VALIDATE_IP) !== false;
+        if ($isIpLiteral) {
+            if (self::isBlockedIp($host)) {
+                throw new RuntimeException('Blocked CardDAV server address.');
+            }
+            return ['host' => $host, 'port' => $port, 'ip' => $host, 'is_ip' => true];
+        }
+
+        if ($resolver !== null) {
+            $addresses = array_values(array_unique(array_map('strval', (array) $resolver($host))));
+        } else {
+            $addresses = [];
+            $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+            if (is_array($records)) {
+                foreach ($records as $record) {
+                    if (isset($record['ip'])) {
+                        $addresses[] = (string) $record['ip'];
+                    }
+                    if (isset($record['ipv6'])) {
+                        $addresses[] = (string) $record['ipv6'];
+                    }
+                }
+            }
+            $v4List = @gethostbynamel($host);
+            if (is_array($v4List)) {
+                foreach ($v4List as $ip) {
+                    $addresses[] = (string) $ip;
+                }
+            }
+            $addresses = array_values(array_unique($addresses));
+        }
+
+        if ($addresses === []) {
+            throw new RuntimeException('CardDAV host could not be resolved.');
+        }
+        foreach ($addresses as $ip) {
+            if (self::isBlockedIp($ip)) {
+                throw new RuntimeException('Blocked CardDAV server address.');
+            }
+        }
+        return ['host' => $host, 'port' => $port, 'ip' => $addresses[0], 'is_ip' => false];
     }
 
     private static function cleanText(mixed $value, int $max): string
@@ -62,7 +186,41 @@ final class CardDavSync
 
     private static function unescapeVcard(string $value): string
     {
-        return str_replace(['\\n', '\\N', '\\,', '\\;', '\\\\'], [' ', ' ', ',', ';', '\\'], $value);
+        return preg_replace_callback(
+            '/\\\\([nN,;\\\\])/',
+            static fn (array $m): string => match ($m[1]) {
+                'n', 'N' => ' ',
+                default  => $m[1],
+            },
+            $value
+        ) ?? $value;
+    }
+
+    private static function ensureUtf8(string $value, string $charset = ''): string
+    {
+        $charset = trim($charset, " \t\"'");
+        if ($charset !== '' && !in_array(strtoupper($charset), ['UTF-8', 'UTF8'], true)) {
+            try {
+                $converted = mb_convert_encoding($value, 'UTF-8', $charset);
+                if (is_string($converted) && mb_check_encoding($converted, 'UTF-8')) {
+                    return $converted;
+                }
+            } catch (ValueError) {
+                // Unsupported charset name; fall through to UTF-8 check / fallback.
+            }
+        }
+        if (!mb_check_encoding($value, 'UTF-8')) {
+            $detected = mb_detect_encoding($value, ['UTF-8', 'Windows-1252', 'ISO-8859-1', 'Windows-1254', 'ISO-8859-9'], true);
+            try {
+                $converted = mb_convert_encoding($value, 'UTF-8', $detected !== false ? $detected : 'ISO-8859-1');
+                if (is_string($converted)) {
+                    return $converted;
+                }
+            } catch (ValueError) {
+                // Last-resort fallback
+            }
+        }
+        return $value;
     }
 
     /**
@@ -101,9 +259,14 @@ final class CardDavSync
                 $prop = substr($prop, strrpos($prop, '.') + 1);
             }
             $paramsRaw = strtoupper(implode(';', $parts));
-            if (str_contains($paramsRaw, 'ENCODING=QUOTED-PRINTABLE')) {
+            $charset = '';
+            if (preg_match('/(?:^|;)CHARSET=([^;]+)/', $paramsRaw, $cm)) {
+                $charset = trim($cm[1], " \t\"'");
+            }
+            if (str_contains($paramsRaw, 'ENCODING=QUOTED-PRINTABLE') || preg_match('/(?:^|;)QUOTED-PRINTABLE(?:;|$)/', $paramsRaw)) {
                 $rawVal = quoted_printable_decode($rawVal);
             }
+            $rawVal = self::ensureUtf8($rawVal, $charset);
 
             switch ($prop) {
                 case 'UID':
@@ -116,7 +279,7 @@ final class CardDavSync
                     break;
                 case 'N':
                     // N:Last;First;Additional;Prefix;Suffix
-                    $nParts = explode(';', $rawVal);
+                    $nParts = preg_split('/(?<!\\\\)(?:\\\\\\\\)*\K;/', $rawVal) ?: [$rawVal];
                     if ($last === '' && isset($nParts[0])) {
                         $last = self::cleanText(self::unescapeVcard($nParts[0]), self::LIMITS['last_name']);
                     }
@@ -126,7 +289,7 @@ final class CardDavSync
                     break;
                 case 'ORG':
                     if ($company === '') {
-                        $orgParts = explode(';', $rawVal);
+                        $orgParts = preg_split('/(?<!\\\\)(?:\\\\\\\\)*\K;/', $rawVal) ?: [$rawVal];
                         $company = self::cleanText(self::unescapeVcard($orgParts[0] ?? ''), self::LIMITS['company']);
                     }
                     break;
@@ -204,10 +367,13 @@ final class CardDavSync
      *
      * @return array<string, array<string, string>>
      */
-    public static function parseMultistatusXml(string $xml, int $max = 20000): array
+    public static function parseMultistatusXml(string $xml, int $max = 20000, bool $throwOnTruncate = false): array
     {
         if (trim($xml) === '') {
             return [];
+        }
+        if (preg_match('/<!\s*(?:DOCTYPE|ENTITY)\b/i', $xml) === 1) {
+            throw new RuntimeException('CardDAV XML must not contain a DOCTYPE or ENTITY declaration.');
         }
         $dom = new DOMDocument();
         $dom->resolveExternals = false;
@@ -218,6 +384,9 @@ final class CardDavSync
         libxml_use_internal_errors($prev);
         if (!$ok) {
             throw new RuntimeException('CardDAV server returned invalid XML.');
+        }
+        if ($dom->doctype !== null) {
+            throw new RuntimeException('CardDAV XML must not contain a DOCTYPE declaration.');
         }
 
         $xpath = new DOMXPath($dom);
@@ -237,10 +406,13 @@ final class CardDavSync
             $vcard = (string) $dataNodes->item(0)->textContent;
             $row = self::rowFromVcard($vcard, $href);
             if ($row !== null) {
-                $out[$row['external_id']] = $row;
-                if (count($out) >= $max) {
+                if (!isset($out[$row['external_id']]) && count($out) >= $max) {
+                    if ($throwOnTruncate) {
+                        throw new RuntimeException("The CardDAV address book has more than {$max} contacts with a number. Nothing was changed.");
+                    }
                     break;
                 }
+                $out[$row['external_id']] = $row;
             }
         }
         return $out;
@@ -368,13 +540,14 @@ final class CardDavSync
         ];
 
         $transport = $http ?? static function (string $method, string $targetUrl, array $reqHeaders, string $body, string $user, string $pass, bool $insecure): array {
+            $target = self::resolveSafeTarget($targetUrl);
             $ch = curl_init($targetUrl);
             if ($ch === false) {
                 throw new RuntimeException('Failed to initialize HTTP client.');
             }
             $resp = '';
             $maxBytes = 16 * 1024 * 1024;
-            curl_setopt_array($ch, [
+            $curlOpts = [
                 CURLOPT_CUSTOMREQUEST  => $method,
                 CURLOPT_HTTPHEADER     => $reqHeaders,
                 CURLOPT_POSTFIELDS     => $body,
@@ -392,7 +565,12 @@ final class CardDavSync
                     $resp .= $chunk;
                     return strlen($chunk);
                 },
-            ]);
+            ];
+            if (!$target['is_ip']) {
+                $pinnedIp = str_contains($target['ip'], ':') ? '[' . $target['ip'] . ']' : $target['ip'];
+                $curlOpts[CURLOPT_RESOLVE] = [$target['host'] . ':' . $target['port'] . ':' . $pinnedIp];
+            }
+            curl_setopt_array($ch, $curlOpts);
             if ($user !== '') {
                 curl_setopt($ch, CURLOPT_HTTPAUTH, CURLAUTH_BASIC | CURLAUTH_DIGEST);
                 curl_setopt($ch, CURLOPT_USERPWD, $user . ':' . $pass);
@@ -414,7 +592,7 @@ final class CardDavSync
             throw new RuntimeException('CardDAV REPORT failed (HTTP ' . $code . '). Verify the address book URL.');
         }
 
-        return self::parseMultistatusXml($resp, $max);
+        return self::parseMultistatusXml($resp, $max, !$preview);
     }
 
     public static function sourceFingerprint(array $cfg): string

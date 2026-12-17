@@ -97,4 +97,112 @@ assertSame('+44 1908 640404', $fetched['AAMkAGE2']['phone_work'] ?? null, 'page 
 $errXml = '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages"><s:Body><m:FindItemResponse><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Error"><m:MessageText>Access is denied.</m:MessageText><m:ResponseCode>ErrorAccessDenied</m:ResponseCode></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></s:Body></s:Envelope>';
 assertThrows(static fn () => ExchangeEwsSync::parseFindItemResponse($errXml), 'throws on EWS Error response');
 
+// 5. SSRF guard (blocks loopback/link-local/IMDS/unspecified/multicast/IPv4-mapped IPv6, allows RFC 1918 LAN)
+assertSame('https://10.0.0.10/EWS/Exchange.asmx', ExchangeEwsSync::validateUrl('https://10.0.0.10/EWS/Exchange.asmx'), 'allow 10/8 LAN');
+assertSame('https://172.16.10.20/EWS/Exchange.asmx', ExchangeEwsSync::validateUrl('https://172.16.10.20/EWS/Exchange.asmx'), 'allow 172.16/12 LAN');
+assertSame('https://192.168.10.20/EWS/Exchange.asmx', ExchangeEwsSync::validateUrl('https://192.168.10.20/EWS/Exchange.asmx'), 'allow 192.168/16 LAN');
+foreach ([
+    'https://localhost/EWS/Exchange.asmx',
+    'https://mail.localhost/EWS/Exchange.asmx',
+    'https://127.0.0.1/EWS/Exchange.asmx',
+    'https://169.254.169.254/EWS/Exchange.asmx',
+    'https://0.0.0.0/EWS/Exchange.asmx',
+    'https://224.0.0.1/EWS/Exchange.asmx',
+    'https://[::1]/EWS/Exchange.asmx',
+    'https://[::]/EWS/Exchange.asmx',
+    'https://[fe80::1]/EWS/Exchange.asmx',
+    'https://[ff02::1]/EWS/Exchange.asmx',
+    'https://[::ffff:127.0.0.1]/EWS/Exchange.asmx',
+    'https://[::ffff:169.254.169.254]/EWS/Exchange.asmx',
+] as $blockedUrl) {
+    assertThrows(static fn () => ExchangeEwsSync::validateUrl($blockedUrl), "reject SSRF URL {$blockedUrl}");
+}
+$resolved = ExchangeEwsSync::resolveSafeTarget('https://mail.example.local/EWS/Exchange.asmx', static fn (string $h): array => ['10.1.2.3']);
+assertSame('10.1.2.3', $resolved['ip'], 'resolveSafeTarget pins LAN IP');
+assertThrows(
+    static fn () => ExchangeEwsSync::resolveSafeTarget('https://rebind.example/EWS/Exchange.asmx', static fn (string $h): array => ['10.1.2.3', '127.0.0.1']),
+    'resolveSafeTarget rejects if any resolved IP is blocked'
+);
+
+// 6. DTD / Billion Laughs XML rejection
+$dtdXml = '<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">&lol;</s:Envelope>';
+assertThrows(static fn () => ExchangeEwsSync::parseFindItemResponse($dtdXml), 'reject XML with DOCTYPE/ENTITY');
+
+// 7. HTTP 500 surfaces actionable <soap:Fault> before falling back to generic HTTP 500 error
+$faultXml = '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>a:ErrorNonExistentMailbox</faultcode><faultstring>The SMTP address has no mailbox associated with it.</faultstring></s:Fault></s:Body></s:Envelope>';
+$faultMsg = '';
+try {
+    ExchangeEwsSync::fetchLocal(
+        ['ews_url' => 'https://mail.example.local/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+        10,
+        false,
+        static fn (): array => [500, $faultXml]
+    );
+} catch (RuntimeException $e) {
+    $faultMsg = $e->getMessage();
+}
+assertSame(true, str_contains($faultMsg, 'The SMTP address has no mailbox associated with it.'), 'HTTP 500 surfaces SOAP faultstring');
+
+$htmlErrMsg = '';
+try {
+    ExchangeEwsSync::fetchLocal(
+        ['ews_url' => 'https://mail.example.local/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+        10,
+        false,
+        static fn (): array => [500, '<html><body>Server Error</body></html>']
+    );
+} catch (RuntimeException $e) {
+    $htmlErrMsg = $e->getMessage();
+}
+assertSame(true, str_contains($htmlErrMsg, 'HTTP 500'), 'HTTP 500 non-SOAP body falls back to generic HTTP 500');
+
+// 8. Truncation throws on !$preview (within a single page AND on 200-page cap exhaustion)
+$twoInOnePage = '<?xml version="1.0" encoding="utf-8"?>'
+    . '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types">'
+    . '<s:Body><m:FindItemResponse><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success">'
+    . '<m:RootFolder IndexedPagingOffset="2" IncludesLastItemInRange="true"><t:Items>'
+    . '<t:Contact><t:ItemId Id="ID1"/><t:DisplayName>One</t:DisplayName><t:PhoneNumbers><t:Entry Key="BusinessPhone">1001</t:Entry></t:PhoneNumbers></t:Contact>'
+    . '<t:Contact><t:ItemId Id="ID2"/><t:DisplayName>Two</t:DisplayName><t:PhoneNumbers><t:Entry Key="BusinessPhone">1002</t:Entry></t:PhoneNumbers></t:Contact>'
+    . '</t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></s:Body></s:Envelope>';
+assertThrows(
+    static fn () => ExchangeEwsSync::fetchLocal(
+        ['ews_url' => 'https://mail.example.local/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+        1,
+        false,
+        static fn (): array => [200, $twoInOnePage]
+    ),
+    'throws on within-page truncation when !$preview'
+);
+$prevTrunc = ExchangeEwsSync::fetchLocal(
+    ['ews_url' => 'https://mail.example.local/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+    1,
+    true,
+    static fn (): array => [200, $twoInOnePage]
+);
+assertSame(1, count($prevTrunc), 'preview allows within-page truncation');
+
+$pageIdx = 0;
+$pageErr = '';
+try {
+    ExchangeEwsSync::fetchLocal(
+        ['ews_url' => 'https://mail.example.local/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+        1000,
+        false,
+        static function () use (&$pageIdx): array {
+            $pageIdx++;
+            $xml = '<?xml version="1.0" encoding="utf-8"?>'
+                . '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types">'
+                . '<s:Body><m:FindItemResponse><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Success">'
+                . '<m:RootFolder IndexedPagingOffset="' . $pageIdx . '" IncludesLastItemInRange="false"><t:Items>'
+                . '<t:Contact><t:ItemId Id="P' . $pageIdx . '"/><t:DisplayName>C' . $pageIdx . '</t:DisplayName><t:PhoneNumbers><t:Entry Key="BusinessPhone">100' . $pageIdx . '</t:Entry></t:PhoneNumbers></t:Contact>'
+                . '</t:Items></m:RootFolder></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></s:Body></s:Envelope>';
+            return [200, $xml];
+        }
+    );
+} catch (RuntimeException $e) {
+    $pageErr = $e->getMessage();
+}
+assertSame(200, $pageIdx, 'ran all 200 pages before throwing on has_more=true');
+assertSame(true, str_contains($pageErr, '200 pages'), 'throws clear 200-page truncation error');
+
 echo "exchange-ews-sync: ALL TESTS PASSED\n";

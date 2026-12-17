@@ -9,11 +9,17 @@ declare(strict_types=1);
  */
 final class AutoDialerNumberParser
 {
+    public const MAX_INPUT_BYTES = 4 * 1024 * 1024;
+    public const MAX_ROWS = 50000;
+
     /**
      * @return list<array{phone: string, name: string, notes: string}>
      */
     public static function parseText(string $rawText): array
     {
+        if (strlen($rawText) > self::MAX_INPUT_BYTES) {
+            throw new \InvalidArgumentException('Number list exceeds maximum allowed size (4 MB).');
+        }
         $lines = preg_split('/\R/', $rawText) ?: [];
         $rows = [];
         $first = true;
@@ -33,6 +39,9 @@ final class AutoDialerNumberParser
             $phone = preg_replace('/[^0-9+]/', '', $rawPhone) ?? '';
             if (strlen($phone) < 3 || strlen($phone) > 40) {
                 continue;
+            }
+            if (count($rows) >= self::MAX_ROWS) {
+                throw new \InvalidArgumentException('Number list exceeds maximum allowed row count (' . self::MAX_ROWS . ').');
             }
             $rows[] = [
                 'phone' => $phone,

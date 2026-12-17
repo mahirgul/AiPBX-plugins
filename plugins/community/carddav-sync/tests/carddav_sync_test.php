@@ -94,4 +94,93 @@ assertSame(1, $review['insert'], '1 insert planned');
 assertSame(2, $review['delete'], '2 deletes planned');
 assertSame(true, $review['requires_approval'], 'bulk delete requires approval');
 
+// 5. SSRF guard (blocks loopback/link-local/IMDS/unspecified/multicast/IPv4-mapped IPv6, allows RFC 1918 LAN)
+assertSame('https://10.0.0.5/dav/', CardDavSync::validateUrl('https://10.0.0.5/dav/'), 'allow 10/8 LAN');
+assertSame('https://172.16.1.2/dav/', CardDavSync::validateUrl('https://172.16.1.2/dav/'), 'allow 172.16/12 LAN');
+assertSame('https://192.168.1.50/dav/', CardDavSync::validateUrl('https://192.168.1.50/dav/'), 'allow 192.168/16 LAN');
+foreach ([
+    'https://localhost/dav/',
+    'https://sub.localhost/dav/',
+    'https://127.0.0.1/dav/',
+    'https://127.1.2.3/dav/',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://0.0.0.0/dav/',
+    'https://224.0.0.1/dav/',
+    'https://[::1]/dav/',
+    'https://[::]/dav/',
+    'https://[fe80::1]/dav/',
+    'https://[ff02::1]/dav/',
+    'https://[::ffff:127.0.0.1]/dav/',
+    'https://[::ffff:169.254.169.254]/dav/',
+] as $blockedUrl) {
+    assertThrows(static fn () => CardDavSync::validateUrl($blockedUrl), "reject SSRF URL {$blockedUrl}");
+}
+$resolved = CardDavSync::resolveSafeTarget('https://dav.corp.local/books/', static fn (string $h): array => ['192.168.1.50']);
+assertSame('192.168.1.50', $resolved['ip'], 'resolveSafeTarget pins LAN IP');
+assertThrows(
+    static fn () => CardDavSync::resolveSafeTarget('https://rebind.example/dav/', static fn (string $h): array => ['192.168.1.50', '169.254.169.254']),
+    'resolveSafeTarget rejects if any DNS record is blocked'
+);
+assertThrows(
+    static fn () => CardDavSync::resolveSafeTarget('https://rebind6.example/dav/', static fn (string $h): array => ['::ffff:127.0.0.1']),
+    'resolveSafeTarget rejects IPv4-mapped loopback'
+);
+
+// 6. DTD / Billion Laughs XML rejection
+$dtdXml = '<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><d:multistatus xmlns:d="DAV:">&lol;</d:multistatus>';
+assertThrows(static fn () => CardDavSync::parseMultistatusXml($dtdXml), 'reject XML with DOCTYPE/ENTITY');
+
+// 7. Truncation throws on !$preview when (max + 1)th valid contact exists
+$vcard2 = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:urn:uuid:def-456\r\nFN:Grace Hopper\r\nTEL:+1 202 555 0101\r\nEND:VCARD\r\n";
+$xmlTwo = '<?xml version="1.0" encoding="utf-8"?>'
+    . '<d:multistatus xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">'
+    . '<d:response><d:href>/dav/1.vcf</d:href><d:propstat><d:prop><card:address-data>' . htmlspecialchars($vcard, ENT_XML1) . '</card:address-data></d:prop></d:propstat></d:response>'
+    . '<d:response><d:href>/dav/2.vcf</d:href><d:propstat><d:prop><card:address-data>' . htmlspecialchars($vcard2, ENT_XML1) . '</card:address-data></d:prop></d:propstat></d:response>'
+    . '</d:multistatus>';
+assertThrows(
+    static fn () => CardDavSync::fetchLocal(
+        ['addressbook_url' => 'https://cloud.example.com/dav/'],
+        1,
+        false,
+        static fn (): array => [207, $xmlTwo]
+    ),
+    'fetchLocal throws on non-preview truncation'
+);
+$previewOne = CardDavSync::fetchLocal(
+    ['addressbook_url' => 'https://cloud.example.com/dav/'],
+    1,
+    true,
+    static fn (): array => [207, $xmlTwo]
+);
+assertSame(1, count($previewOne), 'preview allows truncation to $max');
+
+// 8. CHARSET / QUOTED-PRINTABLE UTF-8 conversion and single-pass unescaping + escaped semicolon splitting
+$qpVcard = "BEGIN:VCARD\r\n"
+    . "VERSION:2.1\r\n"
+    . "UID:qp-1\r\n"
+    . "FN;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:Hans M=FCller\r\n"
+    . "N;CHARSET=WINDOWS-1254;ENCODING=QUOTED-PRINTABLE:=D6zt=FCrk;=C7a=F0la;;;\r\n"
+    . "ORG:Acme\\; Partners\\, Inc.;Sales\r\n"
+    . "TEL:+49 30 123456\r\n"
+    . "END:VCARD\r\n";
+$qpRow = CardDavSync::rowFromVcard($qpVcard);
+assertSame('Hans Müller', $qpRow['display_name'] ?? null, 'ISO-8859-1 quoted-printable FN decoded to UTF-8');
+assertSame('Öztürk', $qpRow['last_name'] ?? null, 'WINDOWS-1254 quoted-printable surname decoded to UTF-8');
+assertSame('Çağla', $qpRow['first_name'] ?? null, 'WINDOWS-1254 quoted-printable given name decoded to UTF-8');
+assertSame('Acme; Partners, Inc.', $qpRow['company'] ?? null, 'escaped semicolon in ORG preserved');
+
+$escVcard = "BEGIN:VCARD\r\n"
+    . "VERSION:3.0\r\n"
+    . "UID:esc-1\r\n"
+    . "FN:Foo\\\\nBar\\nBaz\r\n"
+    . "N:Doe\\;Sr.;Jane;;;\r\n"
+    . "ORG:Backslash\\\\;Dept\r\n"
+    . "TEL:+15550009999\r\n"
+    . "END:VCARD\r\n";
+$escRow = CardDavSync::rowFromVcard($escVcard);
+assertSame('Foo\\nBar Baz', $escRow['display_name'] ?? null, 'single-pass unescape keeps literal \\n after escaped backslash');
+assertSame('Doe;Sr.', $escRow['last_name'] ?? null, 'escaped semicolon in N surname preserved');
+assertSame('Jane', $escRow['first_name'] ?? null, 'N first name after escaped semicolon');
+assertSame('Backslash\\', $escRow['company'] ?? null, 'escaped backslash before ORG delimiter splits properly');
+
 echo "carddav-sync: ALL TESTS PASSED\n";

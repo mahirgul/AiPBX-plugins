@@ -9,6 +9,7 @@ network=loopback isolation.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import hashlib
 import hmac
 import json
@@ -50,6 +51,11 @@ REGISTER_EXPIRES = 120
 REGISTER_REFRESH_SECS = 60
 AUTH_TIMEOUT_SECS = 15.0
 WS_IDLE_TIMEOUT_SECS = 90.0
+CANCEL_FALLBACK_TIMEOUT_SECS = 5.0
+MAX_CONNECTIONS = 128
+MAX_PREAUTH = 32
+PCMA_FRAME_BYTES = 160
+MAX_WS_AUDIO_BYTES = 1280
 EXT_RE = re.compile(r'^[A-Za-z0-9_+*#.-]{1,48}$')
 
 
@@ -184,7 +190,7 @@ class DeviceSession:
 
         self.connected_at = int(time.time())
         self.last_ping = self.connected_at
-        self.state = 'registering'  # registering | idle | ringing_in | dialing | connected | closed
+        self.state = 'registering'  # registering | idle | ringing_in | dialing | cancelling | connected | closed
         self.peer = ''
 
         self.sip_transport: Optional[asyncio.DatagramTransport] = None
@@ -203,6 +209,10 @@ class DeviceSession:
         self._last_reg_expires = REGISTER_EXPIRES
         self._reg_auth_attempts = 0
         self._reg_task: Optional[asyncio.Task] = None
+        self._cancel_timer: Optional[asyncio.TimerHandle] = None
+        self._send_queue: deque[dict] = deque()
+        self._send_task: Optional[asyncio.Task] = None
+        self._reg_fail_task: Optional[asyncio.Task] = None
 
         # Active call dialog state
         self.call_id = ''
@@ -249,7 +259,7 @@ class DeviceSession:
             self.reg_error = 'SIP REGISTER timeout'
             return False
 
-        if not self.reg_ok:
+        if self.state == 'closed' or not self.reg_ok:
             return False
 
         self.state = 'idle'
@@ -257,6 +267,49 @@ class DeviceSession:
         self._reg_task = asyncio.create_task(self._register_refresh_loop())
         log(f'ext={self.ext} registered on {self.sip_host}:{self.sip_port} (sip_port={self.sip_local_port}, fw={self.fw})')
         return True
+
+    def _spawn_send(self, obj: dict) -> None:
+        if self.state == 'closed' or self.ws.closed:
+            return
+        self._send_queue.append(obj)
+        if self._send_task is None or self._send_task.done():
+            try:
+                self._send_task = asyncio.create_task(self._drain_send_queue())
+            except RuntimeError:
+                pass
+
+    async def _drain_send_queue(self) -> None:
+        try:
+            while self._send_queue and not self.ws.closed and self.state != 'closed':
+                obj = self._send_queue.popleft()
+                try:
+                    await self.ws.send_json(obj)
+                except (ConnectionError, OSError) as exc:
+                    log(f'ext={self.ext} WS send closed: {exc}')
+                    break
+                except Exception as exc:
+                    log(f'ext={self.ext} WS send error: {exc}')
+        except asyncio.CancelledError:
+            pass
+
+    def _spawn_reg_refresh_failure(self, err_msg: str) -> None:
+        if self._reg_fail_task is not None and not self._reg_fail_task.done():
+            return
+        try:
+            self._reg_fail_task = asyncio.create_task(self._handle_reg_refresh_failure(err_msg))
+        except RuntimeError:
+            pass
+
+    async def _handle_reg_refresh_failure(self, err_msg: str) -> None:
+        try:
+            log(f'ext={self.ext} periodic SIP REGISTER refresh failed: {err_msg}')
+            await self.ws.send_json({'type': 'error', 'code': 'sip_reg_failed', 'message': err_msg})
+        except (ConnectionError, OSError, Exception):
+            pass
+        try:
+            await self.ws.close(4003, 'SIP reg failed')
+        except Exception:
+            pass
 
     async def _register_refresh_loop(self) -> None:
         try:
@@ -272,7 +325,12 @@ class DeviceSession:
         if self.sip_transport and not self.sip_transport.is_closing():
             self.sip_transport.sendto(raw.encode('utf-8'), (self.sip_host, self.sip_port))
 
-    def _send_register(self, expires: int = REGISTER_EXPIRES, auth_hdr: str = '') -> None:
+    def _send_register(
+        self,
+        expires: int = REGISTER_EXPIRES,
+        auth_hdr: str = '',
+        auth_header_name: str = 'Authorization',
+    ) -> None:
         self._last_reg_expires = expires
         if not auth_hdr:
             self._reg_auth_attempts = 0
@@ -292,7 +350,7 @@ class DeviceSession:
             'User-Agent: AiPBX-WSS-Voice-Bridge/1.0',
         ]
         if auth_hdr:
-            lines.append(f'Authorization: {auth_hdr}')
+            lines.append(f'{auth_header_name}: {auth_hdr}')
         lines.append('Content-Length: 0')
         self._sip_send('\r\n'.join(lines) + '\r\n\r\n')
 
@@ -321,6 +379,9 @@ class DeviceSession:
             self.remote_rtp_addr = None
 
     def _reset_call(self) -> None:
+        if self._cancel_timer is not None:
+            self._cancel_timer.cancel()
+            self._cancel_timer = None
         self._close_rtp()
         self.call_id = ''
         self.local_tag = ''
@@ -352,13 +413,17 @@ class DeviceSession:
             return
         if not payload:
             return
-        pkt = build_rtp_packet(payload, self.rtp_seq, self.rtp_ts, self.rtp_ssrc)
-        self.rtp_seq = (self.rtp_seq + 1) & 0xFFFF
-        self.rtp_ts = (self.rtp_ts + len(payload)) & 0xFFFFFFFF
-        try:
-            self.rtp_transport.sendto(pkt, self.remote_rtp_addr)
-        except OSError:
-            pass
+        if len(payload) > MAX_WS_AUDIO_BYTES:
+            payload = payload[:MAX_WS_AUDIO_BYTES]
+        for offset in range(0, len(payload), PCMA_FRAME_BYTES):
+            chunk = payload[offset:offset + PCMA_FRAME_BYTES]
+            pkt = build_rtp_packet(chunk, self.rtp_seq, self.rtp_ts, self.rtp_ssrc)
+            self.rtp_seq = (self.rtp_seq + 1) & 0xFFFF
+            self.rtp_ts = (self.rtp_ts + len(chunk)) & 0xFFFFFFFF
+            try:
+                self.rtp_transport.sendto(pkt, self.remote_rtp_addr)
+            except OSError:
+                break
 
     async def handle_ws_json(self, msg: dict) -> None:
         mtype = str(msg.get('type', '')).strip().lower()
@@ -400,7 +465,12 @@ class DeviceSession:
         self._invite_auth_tried = False
         self._send_invite(rtp_port)
 
-    def _send_invite(self, rtp_port: int, auth_hdr: str = '') -> None:
+    def _send_invite(
+        self,
+        rtp_port: int,
+        auth_hdr: str = '',
+        auth_header_name: str = 'Authorization',
+    ) -> None:
         self.call_cseq += 1
         self.invite_branch = gen_branch()
         sdp = build_pcma_sdp('127.0.0.1', rtp_port)
@@ -417,7 +487,7 @@ class DeviceSession:
             'Content-Type: application/sdp',
         ]
         if auth_hdr:
-            lines.append(f'Authorization: {auth_hdr}')
+            lines.append(f'{auth_header_name}: {auth_hdr}')
         lines.append(f'Content-Length: {len(sdp.encode("utf-8"))}')
         self._sip_send('\r\n'.join(lines) + '\r\n\r\n' + sdp)
 
@@ -535,9 +605,22 @@ class DeviceSession:
             self._reset_call()
         elif self.state == 'dialing':
             self._send_cancel()
-            self._reset_call()
+            self.state = 'cancelling'
+            self._close_rtp(keep_remote=False)
+            if self._cancel_timer is not None:
+                self._cancel_timer.cancel()
+            try:
+                loop = asyncio.get_running_loop()
+                self._cancel_timer = loop.call_later(CANCEL_FALLBACK_TIMEOUT_SECS, self._on_cancel_timeout)
+            except RuntimeError:
+                self._cancel_timer = None
         elif self.state == 'connected':
             self._send_bye()
+            self._reset_call()
+
+    def _on_cancel_timeout(self) -> None:
+        self._cancel_timer = None
+        if self.state == 'cancelling':
             self._reset_call()
 
     def on_sip_datagram(self, data: bytes, _addr: Tuple[str, int]) -> None:
@@ -558,54 +641,85 @@ class DeviceSession:
             if status in (401, 407):
                 self._reg_auth_attempts += 1
                 if self._reg_auth_attempts > 2:
+                    was_registered = self.reg_ok and self.state not in ('registering', 'closed') and self._last_reg_expires > 0
                     self.reg_ok = False
                     self.reg_error = f'SIP authentication failed ({status})'
                     self.reg_ready.set()
+                    if was_registered:
+                        self._spawn_reg_refresh_failure(self.reg_error)
                     return
-                chal_raw = hdrs.get('www-authenticate') or hdrs.get('proxy-authenticate') or ''
+                auth_header_name = 'Proxy-Authorization' if status == 407 else 'Authorization'
+                chal_raw = (
+                    hdrs.get('proxy-authenticate') if status == 407 else hdrs.get('www-authenticate')
+                ) or hdrs.get('www-authenticate') or hdrs.get('proxy-authenticate') or ''
                 chal = parse_digest_challenge(chal_raw)
                 auth = build_digest_auth(self.sip_user, self.sip_pass, 'REGISTER', f'sip:{self.sip_host}', chal)
-                self._send_register(expires=self._last_reg_expires, auth_hdr=auth)
+                self._send_register(expires=self._last_reg_expires, auth_hdr=auth, auth_header_name=auth_header_name)
             elif status == 200:
                 self._reg_auth_attempts = 0
                 if self._last_reg_expires > 0:
                     self.reg_ok = True
                     self.reg_ready.set()
             elif status >= 400:
+                was_registered = self.reg_ok and self.state not in ('registering', 'closed') and self._last_reg_expires > 0
                 self.reg_ok = False
                 self.reg_error = f'SIP REGISTER failed ({status} {msg["reason"]})'
                 self.reg_ready.set()
+                if was_registered:
+                    self._spawn_reg_refresh_failure(self.reg_error)
             return
 
-        if cseq_method == 'INVITE' and hdrs.get('call-id') == self.call_id:
+        if cseq_method == 'INVITE' and self.call_id and hdrs.get('call-id') == self.call_id:
             to_hdr = hdrs.get('to', f'<{self.invite_uri}>')
-            if status in (180, 183):
-                asyncio.create_task(self.ws.send_json({'type': 'ringing', 'to': self.peer}))
+            if self.state == 'cancelling':
+                if status == 200:
+                    self.remote_tag = extract_tag(to_hdr)
+                    if hdrs.get('contact'):
+                        self.remote_contact = extract_uri(hdrs['contact']) or self.remote_contact
+                    self._send_ack(to_hdr, cseq=msg['cseq_num'])
+                    self._send_bye()
+                    self._reset_call()
+                elif status >= 400:
+                    self._send_ack(to_hdr, branch=self.invite_branch, cseq=msg['cseq_num'])
+                    self._reset_call()
                 return
-            if status in (401, 407) and not self._invite_auth_tried:
+            if status in (180, 183):
+                if self.state == 'dialing':
+                    self._spawn_send({'type': 'ringing', 'to': self.peer})
+                return
+            if status in (401, 407) and not self._invite_auth_tried and self.state == 'dialing':
                 self._invite_auth_tried = True
                 self._send_ack(to_hdr, branch=self.invite_branch, cseq=msg['cseq_num'])
-                chal_raw = hdrs.get('www-authenticate') or hdrs.get('proxy-authenticate') or ''
+                auth_header_name = 'Proxy-Authorization' if status == 407 else 'Authorization'
+                chal_raw = (
+                    hdrs.get('proxy-authenticate') if status == 407 else hdrs.get('www-authenticate')
+                ) or hdrs.get('www-authenticate') or hdrs.get('proxy-authenticate') or ''
                 chal = parse_digest_challenge(chal_raw)
                 auth = build_digest_auth(self.sip_user, self.sip_pass, 'INVITE', self.invite_uri, chal)
-                self._send_invite(self.rtp_local_port, auth_hdr=auth)
+                self._send_invite(self.rtp_local_port, auth_hdr=auth, auth_header_name=auth_header_name)
                 return
             if status == 200:
+                if self.state == 'connected':
+                    self._send_ack(to_hdr, cseq=msg['cseq_num'])
+                    return
+                if self.state != 'dialing':
+                    return
                 self.remote_tag = extract_tag(to_hdr)
                 if hdrs.get('contact'):
                     self.remote_contact = extract_uri(hdrs['contact']) or self.remote_contact
                 sdp_rtp = parse_sdp_rtp(msg['body'])
                 if sdp_rtp:
                     self.remote_rtp_addr = sdp_rtp
-                self._send_ack(to_hdr)
+                self._send_ack(to_hdr, cseq=msg['cseq_num'])
                 self.state = 'connected'
-                asyncio.create_task(self.ws.send_json({'type': 'connected', 'peer': self.peer}))
+                self._spawn_send({'type': 'connected', 'peer': self.peer})
                 return
             if status >= 400:
                 self._send_ack(to_hdr, branch=self.invite_branch, cseq=msg['cseq_num'])
-                reason = 'busy' if status == 486 else 'failed'
-                self._reset_call()
-                asyncio.create_task(self.ws.send_json({'type': 'hangup', 'reason': reason}))
+                if self.state == 'dialing':
+                    reason = 'busy' if status == 486 else 'failed'
+                    self._reset_call()
+                    self._spawn_send({'type': 'hangup', 'reason': reason})
                 return
 
     def _handle_sip_request(self, msg: dict) -> None:
@@ -623,19 +737,25 @@ class DeviceSession:
             return
 
         if method == 'INVITE':
-            if self.state != 'idle' and call_id != self.call_id:
-                to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={gen_tag()}'
-                self._send_sip_response(486, 'Busy Here', vias, from_hdr, to_resp, call_id, cseq_hdr)
-                return
-
             # Re-INVITE on existing call
-            if call_id == self.call_id and self.state == 'connected':
+            if self.call_id and call_id == self.call_id and self.state == 'connected':
                 sdp_rtp = parse_sdp_rtp(msg['body'])
                 if sdp_rtp:
                     self.remote_rtp_addr = sdp_rtp
                 sdp = build_pcma_sdp('127.0.0.1', self.rtp_local_port)
                 to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={self.local_tag}'
                 self._send_sip_response(200, 'OK', vias, from_hdr, to_resp, call_id, cseq_hdr, body=sdp, content_type='application/sdp', add_contact=True)
+                return
+
+            # Retransmitted incoming INVITE while ringing_in: resend 180 with existing local_tag
+            if self.call_id and call_id == self.call_id and self.state == 'ringing_in':
+                to_ring = f'{to_hdr};tag={self.local_tag}' if ';tag=' not in to_hdr.lower() else to_hdr
+                self._send_sip_response(180, 'Ringing', vias, from_hdr, to_ring, call_id, cseq_hdr, add_contact=True)
+                return
+
+            if self.state != 'idle':
+                to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={gen_tag()}'
+                self._send_sip_response(486, 'Busy Here', vias, from_hdr, to_resp, call_id, cseq_hdr)
                 return
 
             caller_num, caller_name = parse_from_caller(from_hdr)
@@ -658,22 +778,30 @@ class DeviceSession:
             self._send_sip_response(100, 'Trying', vias, from_hdr, to_hdr, call_id, cseq_hdr)
             to_ring = f'{to_hdr};tag={self.local_tag}' if ';tag=' not in to_hdr.lower() else to_hdr
             self._send_sip_response(180, 'Ringing', vias, from_hdr, to_ring, call_id, cseq_hdr, add_contact=True)
-            asyncio.create_task(self.ws.send_json({'type': 'incoming', 'from': caller_num, 'name': caller_name}))
+            self._spawn_send({'type': 'incoming', 'from': caller_num, 'name': caller_name})
             return
 
-        if method == 'CANCEL' and call_id == self.call_id:
+        if method == 'CANCEL':
+            if not self.call_id or call_id != self.call_id:
+                to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={gen_tag()}'
+                self._send_sip_response(481, 'Call/Transaction Does Not Exist', vias, from_hdr, to_resp, call_id, cseq_hdr)
+                return
             to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={self.local_tag}'
             self._send_sip_response(200, 'OK', vias, from_hdr, to_resp, call_id, cseq_hdr)
             if self.state == 'ringing_in':
                 self._send_sip_response(487, 'Request Terminated', self.incoming_vias, self.remote_from_hdr, to_resp, call_id, self.incoming_cseq)
                 self._reset_call()
-                asyncio.create_task(self.ws.send_json({'type': 'hangup', 'reason': 'remote'}))
+                self._spawn_send({'type': 'hangup', 'reason': 'remote'})
             return
 
-        if method == 'BYE' and call_id == self.call_id:
+        if method == 'BYE':
+            if not self.call_id or call_id != self.call_id:
+                to_resp = to_hdr if ';tag=' in to_hdr.lower() else f'{to_hdr};tag={gen_tag()}'
+                self._send_sip_response(481, 'Call/Transaction Does Not Exist', vias, from_hdr, to_resp, call_id, cseq_hdr)
+                return
             self._send_sip_response(200, 'OK', vias, from_hdr, to_hdr, call_id, cseq_hdr)
             self._reset_call()
-            asyncio.create_task(self.ws.send_json({'type': 'hangup', 'reason': 'remote'}))
+            self._spawn_send({'type': 'hangup', 'reason': 'remote'})
             return
 
         if method == 'ACK':
@@ -684,9 +812,25 @@ class DeviceSession:
             return
         prev_state = self.state
         self.state = 'closed'
+        self.reg_ready.set()
+        if self._cancel_timer is not None:
+            self._cancel_timer.cancel()
+            self._cancel_timer = None
         if self._reg_task:
             self._reg_task.cancel()
             self._reg_task = None
+        if self._send_task and not self._send_task.done():
+            self._send_task.cancel()
+        self._send_task = None
+        self._send_queue.clear()
+        if self._reg_fail_task and not self._reg_fail_task.done():
+            try:
+                cur = asyncio.current_task()
+            except RuntimeError:
+                cur = None
+            if self._reg_fail_task is not cur:
+                self._reg_fail_task.cancel()
+        self._reg_fail_task = None
         if prev_state == 'connected':
             self._send_bye()
         elif prev_state == 'dialing':
@@ -711,22 +855,63 @@ class DeviceSession:
 
 
 class BridgeServer:
-    def __init__(self, socket_path: Path, state_dir: Path, api_token: str) -> None:
+    def __init__(
+        self,
+        socket_path: Path,
+        state_dir: Path,
+        api_token: str,
+        max_connections: int = MAX_CONNECTIONS,
+        max_preauth: int = MAX_PREAUTH,
+    ) -> None:
         self.socket_path = socket_path
         self.store = DeviceStore(state_dir)
         self.api_token = api_token
         self.sessions_by_ext: Dict[str, DeviceSession] = {}
+        self.active_sessions: set[DeviceSession] = set()
+        self._ext_locks: Dict[str, asyncio.Lock] = {}
+        self.max_connections = max_connections
+        self.max_preauth = max_preauth
+        self._active_connections = 0
+        self._preauth_connections = 0
         self.server: Optional[asyncio.AbstractServer] = None
+
+    def _ext_lock(self, ext: str) -> asyncio.Lock:
+        lock = self._ext_locks.get(ext)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._ext_locks[ext] = lock
+        return lock
 
     def _check_plugin_token(self, headers: dict[str, str]) -> bool:
         if not self.api_token:
-            return True
+            return False
         got = headers.get('x-aipbx-plugin-token', '')
         return bool(got) and hmac.compare_digest(got, self.api_token)
 
     async def handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self._active_connections >= self.max_connections:
+            try:
+                await send_http_json(writer, 503, {'ok': False, 'error': 'too_many_connections'}, 'Service Unavailable')
+            except Exception:
+                pass
+            try:
+                writer.close()
+            except Exception:
+                pass
+            return
+
+        self._active_connections += 1
         try:
-            req = await asyncio.wait_for(read_http_request(reader), timeout=15.0)
+            try:
+                req = await asyncio.wait_for(read_http_request(reader), timeout=15.0)
+            except ValueError as exc:
+                try:
+                    await send_http_json(writer, 400, {'ok': False, 'error': str(exc)}, 'Bad Request')
+                except Exception:
+                    pass
+                writer.close()
+                return
+
             if req is None:
                 writer.close()
                 return
@@ -783,10 +968,13 @@ class BridgeServer:
                     return
                 removed_hashes = self.store.replace_all(devices)
                 # Disconnect any active sessions whose tokens were revoked
-                for ext, sess in list(self.sessions_by_ext.items()):
+                for sess in list(self.active_sessions):
                     if sess.token_hash in removed_hashes:
-                        self.sessions_by_ext.pop(ext, None)
-                        await sess.cleanup()
+                        async with self._ext_lock(sess.ext):
+                            if self.sessions_by_ext.get(sess.ext) is sess:
+                                self.sessions_by_ext.pop(sess.ext, None)
+                            self.active_sessions.discard(sess)
+                            await sess.cleanup()
                 await send_http_json(writer, 200, {'ok': True, 'configured_devices': self.store.count()})
                 writer.close()
                 return
@@ -799,6 +987,8 @@ class BridgeServer:
                 writer.close()
             except Exception:
                 pass
+        finally:
+            self._active_connections -= 1
 
     async def _handle_ws_session(
         self,
@@ -806,16 +996,26 @@ class BridgeServer:
         writer: asyncio.StreamWriter,
         headers: dict[str, str],
     ) -> None:
+        if self._preauth_connections >= self.max_preauth:
+            try:
+                await send_http_json(writer, 503, {'ok': False, 'error': 'too_many_preauth'}, 'Service Unavailable')
+            except Exception:
+                pass
+            writer.close()
+            return
+
+        self._preauth_connections += 1
+        preauth_counted = True
         ws = WebSocketConnection(reader, writer)
-        await ws.accept(headers['sec-websocket-key'])
-
-        header_bearer = ''
-        auth_h = headers.get('authorization', '')
-        if auth_h.lower().startswith('bearer '):
-            header_bearer = auth_h[7:].strip()
-
         session: Optional[DeviceSession] = None
         try:
+            await ws.accept(headers['sec-websocket-key'])
+
+            header_bearer = ''
+            auth_h = headers.get('authorization', '')
+            if auth_h.lower().startswith('bearer '):
+                header_bearer = auth_h[7:].strip()
+
             # 1. Wait for mandatory first text frame: {"type":"auth","token":...}
             frame = await asyncio.wait_for(ws.recv(), timeout=AUTH_TIMEOUT_SECS)
             if not frame or frame[0] != OP_TEXT:
@@ -844,17 +1044,37 @@ class BridgeServer:
 
             fw = str(auth_msg.get('fw', 'wss-thin-client'))[:64]
 
-            # Replace any stale connection for the same extension
-            prev = self.sessions_by_ext.pop(device['ext'], None)
-            if prev is not None:
-                await prev.cleanup()
+            # Authenticated: release pre-auth slot before entering per-extension lock / SIP registration
+            self._preauth_connections -= 1
+            preauth_counted = False
 
-            session = DeviceSession(ws, device, fw, self)
-            self.sessions_by_ext[device['ext']] = session
+            locked_ext = device['ext']
+            async with self._ext_lock(locked_ext):
+                # Replace any stale connection for the same extension
+                prev = self.sessions_by_ext.pop(locked_ext, None)
+                if prev is not None:
+                    self.active_sessions.discard(prev)
+                    await prev.cleanup()
+
+                # Re-verify token after yielding during prev.cleanup() in case it was revoked
+                device = self.store.authenticate(raw_token)
+                if device is None:
+                    await ws.send_json({'type': 'error', 'code': 'auth_failed', 'message': 'Token revoked'})
+                    await ws.close(4001, 'Token revoked')
+                    return
+                if device['ext'] != locked_ext or (req_ext and req_ext != device['ext']):
+                    await ws.send_json({'type': 'error', 'code': 'auth_failed', 'message': 'Extension mismatch'})
+                    await ws.close(4003, 'Extension mismatch')
+                    return
+
+                session = DeviceSession(ws, device, fw, self)
+                self.sessions_by_ext[locked_ext] = session
+                self.active_sessions.add(session)
 
             if not await session.start():
-                await ws.send_json({'type': 'error', 'code': 'sip_reg_failed', 'message': session.reg_error or 'Registration failed'})
-                await ws.close(4003, 'SIP reg failed')
+                if not ws.closed:
+                    await ws.send_json({'type': 'error', 'code': 'sip_reg_failed', 'message': session.reg_error or 'Registration failed'})
+                    await ws.close(4003, 'SIP reg failed')
                 return
 
             # 2. Main WS message loop
@@ -881,10 +1101,14 @@ class BridgeServer:
         except Exception as exc:
             log(f'WS session error: {exc}')
         finally:
+            if preauth_counted:
+                self._preauth_connections -= 1
             if session is not None:
-                if self.sessions_by_ext.get(session.ext) is session:
-                    self.sessions_by_ext.pop(session.ext, None)
-                await session.cleanup()
+                async with self._ext_lock(session.ext):
+                    if self.sessions_by_ext.get(session.ext) is session:
+                        self.sessions_by_ext.pop(session.ext, None)
+                    self.active_sessions.discard(session)
+                    await session.cleanup()
             else:
                 await ws.close(1000)
 
@@ -904,9 +1128,11 @@ class BridgeServer:
 
         await stop_ev.wait()
         log('Shutting down...')
-        for sess in list(self.sessions_by_ext.values()):
-            await sess.cleanup()
+        all_sessions = list(self.active_sessions | set(self.sessions_by_ext.values()))
+        self.active_sessions.clear()
         self.sessions_by_ext.clear()
+        for sess in all_sessions:
+            await sess.cleanup()
         if self.server:
             self.server.close()
             await self.server.wait_closed()
@@ -921,6 +1147,9 @@ def main() -> int:
     sock = Path(os.environ.get('AIPBX_PLUGIN_SOCKET', '/run/aipbx-plugins/wss-voice-bridge/plugin.sock'))
     state = Path(os.environ.get('AIPBX_PLUGIN_STATE_DIR', '/var/lib/aipbx-plugins/wss-voice-bridge'))
     token = load_api_token()
+    if not token:
+        log('FATAL: Missing plugin API token; refusing to start.')
+        return 1
     bridge = BridgeServer(sock, state, token)
     asyncio.run(bridge.run())
     return 0

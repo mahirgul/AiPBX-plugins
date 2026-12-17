@@ -179,18 +179,37 @@ def build_pcma_sdp(local_ip: str, rtp_port: int) -> str:
 
 
 def parse_sdp_rtp(sdp: str) -> Optional[Tuple[str, int]]:
-    ip = '127.0.0.1'
-    port = 0
-    for ln in sdp.replace('\r\n', '\n').split('\n'):
-        if ln.startswith('c=IN IP4 '):
-            ip = ln[9:].strip().split('/', 1)[0]
-        elif ln.startswith('m=audio '):
-            parts = ln.split()
-            if len(parts) >= 2 and parts[1].isdigit():
-                port = int(parts[1])
-    if port <= 0:
+    session_ip: Optional[str] = None
+    audio_ip: Optional[str] = None
+    audio_port = 0
+    section = 'session'  # 'session' | 'audio' | 'other'
+
+    for raw_ln in sdp.replace('\r\n', '\n').split('\n'):
+        ln = raw_ln.strip()
+        if ln.startswith('m='):
+            if ln.startswith('m=audio '):
+                parts = ln.split()
+                p = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
+                if audio_port == 0 and p > 0:
+                    audio_port = p
+                    section = 'audio'
+                else:
+                    section = 'other'
+            else:
+                section = 'other'
+        elif ln.startswith('c=IN IP4 '):
+            cand = ln[9:].strip().split('/', 1)[0]
+            if section == 'session':
+                session_ip = cand
+            elif section == 'audio':
+                audio_ip = cand
+
+    if audio_port <= 0:
         return None
-    return ip, port
+    ip = audio_ip if audio_ip is not None else (session_ip if session_ip is not None else '127.0.0.1')
+    if not ip or ip == '0.0.0.0':
+        return None
+    return ip, audio_port
 
 
 def build_rtp_packet(payload: bytes, seq: int, timestamp: int, ssrc: int, pt: int = PCMA_PT) -> bytes:

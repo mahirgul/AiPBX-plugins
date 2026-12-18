@@ -1,0 +1,16 @@
+{
+  "name": "CNAM Caller ID Lookup",
+  "description": "Resolves incoming caller names via external CNAM HTTP providers with SQLite caching and cooldown protection.",
+  "provider_tab": "Provider",
+  "lookup_tab": "Test Lookup",
+  "cache_tab": "Cache",
+  "cache_cleared": "Cache cleared (%d entries removed).",
+  "expired_purged": "Expired cache entries purged (%d removed).",
+  "err_number_empty": "Please enter a phone number to test.",
+  "lookup_success": "Lookup result for \"%s\": \"%s\" (source: %s, latency: %d ms)",
+  "lookup_empty": "No caller name found for \"%s\" (source: %s, latency: %d ms).",
+  "lookup_provider_error": "The CNAM provider timed out or returned an error.",
+  "lookup_provider_cooldown": "Provider lookup is paused briefly after repeated failures.",
+  "lookup_not_configured": "Configure a CNAM provider before testing an external lookup.",
+  "lookup_invalid_number": "Enter a valid phone number."
+}

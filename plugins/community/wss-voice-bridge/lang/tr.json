@@ -1,0 +1,4 @@
+{
+  "name": "WSS Ses Köprüsü",
+  "description": "İnce istemciler (ESP32, IoT interkomlar, gömülü donanım ve özel uygulamalar) için evrensel WebSocket–SIP/RTP ses köprüsü."
+}

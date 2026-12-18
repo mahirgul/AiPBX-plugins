@@ -1,0 +1,4 @@
+{
+  "name": "WSS Voice Bridge",
+  "description": "Universal WebSocket-to-SIP/RTP voice bridge for thin clients (ESP32, IoT intercoms, embedded hardware, and custom apps)."
+}

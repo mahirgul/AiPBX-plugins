@@ -1,0 +1,6 @@
+{
+  "name": "HubSpot-Anrufprotokoll",
+  "description": "Protokolliert externe Anrufe bei passenden HubSpot-Kontakten.",
+  "settings.send_calls.label": "Geeignete Anrufe an HubSpot senden",
+  "settings.access_token.label": "HubSpot Private-App-Token"
+}

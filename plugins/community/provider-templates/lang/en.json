@@ -1,0 +1,4 @@
+{
+  "name": "SIP Provider Templates",
+  "description": "Create a SIP trunk from a provider template written by the community. Needs AiPBX 1.60.6 or newer."
+}

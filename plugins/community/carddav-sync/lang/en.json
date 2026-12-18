@@ -1,0 +1,10 @@
+{
+  "name": "CardDAV contacts",
+  "description": "Synchronizes contacts from any CardDAV address book (Nextcloud, Baikal, Radicale, Synology, SOGo, DavMail, iCloud) into the AiPBX shared phonebook for reverse caller ID lookup and desk phone LDAP.",
+  "settings.enabled.label": "Enable scheduled CardDAV contact sync",
+  "settings.addressbook_url.label": "CardDAV address book URL",
+  "settings.username.label": "Username",
+  "settings.password.label": "Password or app password",
+  "settings.skip_cert_check.label": "Do not check the server certificate (self-signed LAN servers only)",
+  "settings.interval_minutes.label": "Sync every (minutes)"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "VoIP Faturalama",
+  "description": "Dahili eşleştirmeleri ve ön ek tarifeleri kullanarak giden çağrı kayıtlarından (CDR) çoklu hesap VoIP ücretlendirme ve taslak fatura (ClientFence) oluşturma.",
+  "settings.default_currency.label": "Varsayılan para birimi",
+  "settings.default_currency.help": "Fatura özetlerinde gösterilen üç harfli para birimi kodu (ClientFence müşterinin tanımlı para birimini kullanır).",
+  "settings.default_rate_per_minute.label": "Varsayılan dakika ücreti",
+  "settings.default_rate_per_minute.help": "Hedef ön eki veya müşteri özel tarifesi eşleşmediğinde kullanılacak dakika ücreti.",
+  "settings.billing_increment_seconds.label": "Ücretlendirme periyodu",
+  "settings.default_taxed.label": "Fatura kalemlerini varsayılan olarak vergilendir",
+  "settings.default_taxed.help": "Müşteri bazında değiştirilmedikçe taslak fatura kalemlerine uygulanır."
+}

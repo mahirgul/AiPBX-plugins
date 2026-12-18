@@ -1,4 +1,4 @@
 {
   "name": "WSS Voice Bridge",
-  "description": "Universal WebSocket-to-SIP/RTP voice bridge for thin clients (ESP32, IoT intercoms, embedded hardware, and custom apps)."
+  "description": "Universal WebSocket-over-TLS (WSS) to local Asterisk SIP/RTP voice gateway for thin clients (ESP32, Raspberry Pi, IoT intercoms, PA speakers, custom bots) over HTTPS port 443 without exposing SIP or RTP ports."
 }

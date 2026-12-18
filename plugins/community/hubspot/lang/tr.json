@@ -1,0 +1,6 @@
+{
+  "name": "HubSpot Çağrı Günlüğü",
+  "description": "Harici aramaları eşleşen HubSpot kişilerinin geçmişine işler.",
+  "settings.send_calls.label": "Uygun çağrıları HubSpot’a gönder",
+  "settings.access_token.label": "HubSpot özel uygulama belirteci"
+}

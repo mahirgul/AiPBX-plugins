@@ -1,0 +1,9 @@
+{
+  "name": "Otomatik Arama",
+  "description": "Asterisk Telesekreter Tespiti (AMD), kuyruk boşta operatör hız kontrolü, telesekretere sesli mesaj, numaraları listeden ya da dış veritabanından alma, kampanya yöneticileri ve sonuçları webhook ile gönderme ya da veritabanınıza geri yazma ile otomatik dış arama kampanyaları.",
+  "user_page.label": "Kampanyalar",
+  "settings.default_caller_id.label": "Varsayılan Dış Arama Numarası (Caller ID)",
+  "settings.default_caller_id.help": "Kampanyada özel bir Caller ID belirtilmediğinde kullanılır.",
+  "settings.dial_timeout_sec.label": "Çaldırma Süresi (Saniye)",
+  "settings.dial_timeout_sec.help": "Cevapsız sayılmadan önce karşı tarafın kaç saniye çaldırılacağı (10-120 sn)."
+}

@@ -1,0 +1,11 @@
+{
+  "name": "ClientFence SIP Siparişleri",
+  "description": "AiPBX portalından ClientFence SIP siparişleri için dahili aralığını ve arama yetkilerini yapılandırır.",
+  "settings.extension_start.label": "İlk ayrılmış dahili",
+  "settings.extension_end.label": "Son ayrılmış dahili",
+  "settings.extension_end.help": "Dahililer 3–6 haneli olmalıdır. En fazla 1.000 ardışık numara ayırabilirsiniz.",
+  "settings.permission_group.label": "Arama yetki grubu ID",
+  "settings.permission_group.help": "Varsayılan eylemi Reddet olan ve izin verilen aramalar için açık kurallar içeren aktif bir grup seçin.",
+  "settings.outbound_group.label": "Dış arama rota grubu numarası",
+  "settings.outbound_group.help": "Bu SIP hesaplarının dış arama rotalarına atanan grup numarasını kullanın."
+}

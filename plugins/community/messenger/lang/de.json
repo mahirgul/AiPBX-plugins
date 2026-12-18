@@ -1,0 +1,11 @@
+{
+  "name": "Facebook Messenger",
+  "description": "Gemeinsamer Posteingang für Meta Facebook-Messenger-Seiten mit Agenten-Warteschlangen, Weiterleitungen, Anhängen, Lesebestätigungen und 24-Stunden-Antwortfenster.",
+  "user_page.label": "Messenger",
+  "settings.app_secret.label": "Meta-App-Secret",
+  "settings.verify_token.label": "Webhook-Verifizierungstoken",
+  "settings.page_access_token.label": "Seiten-Zugriffstoken",
+  "settings.graph_version.label": "Graph-API-Version",
+  "settings.auto_unassign_hours.label": "Inaktive Unterhaltungen nach dieser Stundenzahl freigeben (0 deaktiviert)",
+  "settings.email_notify.label": "Agenten per E-Mail über neue Einträge und Weiterleitungen benachrichtigen"
+}

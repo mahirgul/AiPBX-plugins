@@ -1,0 +1,14 @@
+{
+  "name": "Unify SIP-Provisionierung",
+  "description": "Pilot-WPI-Provisionierung für Unify OpenStage und OpenScape Desk Phone IP SIP-Endgeräte.",
+  "settings.gateway_key.label": "Provisioning-Gateway-Schlüssel",
+  "settings.gateway_key.help": "Mit openssl rand -hex 32 erzeugen und denselben Wert am LAN-Gateway eintragen.",
+  "settings.gateway_ips.label": "Vertrauenswürdige Gateway-IPs",
+  "settings.gateway_ips.help": "Kommagetrennte Gateway-IPs aus Sicht von AiPBX. Verwenden Sie 127.0.0.1 für das Beispiel-NGINX-Gateway auf dem PBX-Host.",
+  "settings.sip_server.label": "SIP-Registrar",
+  "settings.sip_server.help": "IPv4-Adresse oder DNS-Name der Telefonanlage aus Sicht der Telefone.",
+  "settings.sip_port.label": "SIP-Port",
+  "settings.sip_transport.label": "SIP-Transport",
+  "settings.devices.label": "Registrierte Geräte",
+  "settings.devices.help": "Eine Zeile pro Telefon: MAC-Adresse, reservierte IPv4-Adresse, reine Geräte-SIP-Nebenstelle."
+}

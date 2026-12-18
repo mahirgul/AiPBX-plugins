@@ -1,0 +1,10 @@
+{
+  "name": "Outlook / Microsoft 365 kişileri",
+  "description": "Bir Microsoft 365 / Outlook posta kutusundaki kişileri izole bir OAuth2 servisi üzerinden Microsoft Graph ile AiPBX paylaşılan telefon rehberine aktarır.",
+  "settings.enabled.label": "Zamanlanmış Microsoft 365 kişi eşitlemesini etkinleştir",
+  "settings.tenant_id.label": "Entra ID Kiracı (Tenant) ID veya alan adı",
+  "settings.client_id.label": "Uygulama (Client) ID",
+  "settings.client_secret.label": "İstemci sırrı (Client secret)",
+  "settings.mailbox_upn.label": "Hedef posta kutusu (UPN veya Object ID)",
+  "settings.interval_minutes.label": "Eşitleme aralığı (dakika)"
+}

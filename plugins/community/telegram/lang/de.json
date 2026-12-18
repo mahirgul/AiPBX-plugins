@@ -1,0 +1,8 @@
+{
+  "name": "Telegram-Posteingang",
+  "description": "Gemeinsamer Posteingang für Telegram-Bot-Unterhaltungen, Agentenübergaben und Anhänge.",
+  "user_page.label": "Telegram",
+  "settings.bot_token.label": "BotFather-Token",
+  "settings.webhook_secret.label": "Webhook-Secret (16–256 Buchstaben, Ziffern, Unterstriche oder Bindestriche)",
+  "settings.email_notify.label": "Agenten per E-Mail über neue Einträge und Weiterleitungen benachrichtigen"
+}

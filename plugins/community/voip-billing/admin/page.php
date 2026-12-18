@@ -127,12 +127,13 @@ $pluginTabs = [
             </div>
         </form>
 
-        <?php echo uiTableOpen(['Name', 'Type', 'Base URL', 'Status', 'Last Test', 'Actions'], ['search' => false]); ?>
+        <?php echo uiTableOpen(['Name', 'Type', 'Base URL', 'Last Test', ['label' => 'Actions', 'class' => 'text-right']], ['search' => false]); ?>
         <?php if ($providers === []): ?>
-            <?php echo uiTableEmptyRow(6, 'No billing providers configured yet.'); ?>
+            <?php echo uiTableEmptyRow(5, 'No billing providers configured yet.'); ?>
         <?php else: ?>
             <?php foreach ($providers as $p):
                 $pid = (int) $p['id'];
+                $pActive = ((int) $p['is_active'] === 1);
                 $typeLabel = isset($providerTypes[$p['provider']]) ? $providerTypes[$p['provider']]::label() : (string) $p['provider'];
                 $testStatus = (string) ($p['last_test_status'] ?? '');
                 $testBadge = $testStatus === 'ok' ? 'badge-success' : ($testStatus === 'error' ? 'badge-danger' : 'badge-secondary');
@@ -141,13 +142,6 @@ $pluginTabs = [
                     <td><strong><?php echo $h($p['name']); ?></strong></td>
                     <td><?php echo $h($typeLabel); ?></td>
                     <td><code><?php echo $h($p['base_url']); ?></code></td>
-                    <td>
-                        <?php if ((int) $p['is_active'] === 1): ?>
-                            <span class="badge badge-success">Active</span>
-                        <?php else: ?>
-                            <span class="badge badge-secondary">Disabled</span>
-                        <?php endif; ?>
-                    </td>
                     <td>
                         <?php if ($testStatus !== ''): ?>
                             <span class="badge <?php echo $testBadge; ?>"><?php echo $h(strtoupper($testStatus)); ?></span>
@@ -159,32 +153,34 @@ $pluginTabs = [
                             <span class="badge badge-secondary">Not tested</span>
                         <?php endif; ?>
                     </td>
-                    <td class="u-nowrap">
-                        <a href="/plugins/voip-billing?edit_provider=<?php echo $pid; ?>#billing-providers" class="btn btn-secondary btn-sm" title="Edit">
-                            <i class="fas fa-edit"></i>
-                        </a>
-                        <form method="post" action="/plugins/voip-billing" class="u-inline">
-                            <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
-                            <input type="hidden" name="billing_action" value="test_provider">
-                            <input type="hidden" name="provider_id" value="<?php echo $pid; ?>">
-                            <button type="submit" class="btn btn-secondary btn-sm" title="Test Connection">
-                                <i class="fas fa-plug"></i> Test
-                            </button>
-                        </form>
-                        <form method="post" action="/plugins/voip-billing" class="u-inline">
-                            <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
-                            <input type="hidden" name="billing_action" value="toggle_provider">
-                            <input type="hidden" name="provider_id" value="<?php echo $pid; ?>">
-                            <button type="submit" class="btn btn-secondary btn-sm" title="<?php echo (int) $p['is_active'] === 1 ? 'Disable' : 'Enable'; ?>">
-                                <?php echo (int) $p['is_active'] === 1 ? 'Disable' : 'Enable'; ?>
-                            </button>
-                        </form>
-                        <form method="post" action="/plugins/voip-billing" class="u-inline" onsubmit="return confirm('Delete this provider and all its customers, rates, and invoice history?');">
-                            <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
-                            <input type="hidden" name="billing_action" value="delete_provider">
-                            <input type="hidden" name="provider_id" value="<?php echo $pid; ?>">
-                            <button type="submit" class="btn btn-danger btn-sm" title="Delete"><i class="fas fa-trash-alt"></i></button>
-                        </form>
+                    <td class="text-right">
+                        <div class="table-actions-cell">
+                            <form method="post" action="/plugins/voip-billing" class="u-inline">
+                                <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                                <input type="hidden" name="billing_action" value="toggle_provider">
+                                <input type="hidden" name="provider_id" value="<?php echo $pid; ?>">
+                                <button type="submit" class="ui-status-icon ui-status-toggle <?php echo $pActive ? 'is-active' : 'is-inactive'; ?>" data-tip="<?php echo $pActive ? 'Active — Disable' : 'Disabled — Enable'; ?>" aria-label="<?php echo $pActive ? 'Disable' : 'Enable'; ?>">
+                                    <i class="fas <?php echo $pActive ? 'fa-check-circle' : 'fa-times-circle'; ?>" aria-hidden="true"></i>
+                                </button>
+                            </form>
+                            <form method="post" action="/plugins/voip-billing" class="u-inline">
+                                <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                                <input type="hidden" name="billing_action" value="test_provider">
+                                <input type="hidden" name="provider_id" value="<?php echo $pid; ?>">
+                                <button type="submit" class="btn btn-icon btn-secondary btn-sm" data-tip="Test Connection" aria-label="Test Connection">
+                                    <i class="fas fa-plug"></i>
+                                </button>
+                            </form>
+                            <a href="/plugins/voip-billing?edit_provider=<?php echo $pid; ?>#billing-providers" class="btn btn-icon btn-secondary btn-sm" data-tip="Edit" aria-label="Edit">
+                                <i class="fas fa-edit"></i>
+                            </a>
+                            <form method="post" action="/plugins/voip-billing" class="u-inline" onsubmit="return confirm('Delete this provider and all its customers, rates, and invoice history?');">
+                                <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                                <input type="hidden" name="billing_action" value="delete_provider">
+                                <input type="hidden" name="provider_id" value="<?php echo $pid; ?>">
+                                <button type="submit" class="btn btn-icon btn-danger btn-sm" data-tip="Delete" aria-label="Delete"><i class="fas fa-trash-alt"></i></button>
+                            </form>
+                        </div>
                     </td>
                 </tr>
             <?php endforeach; ?>
@@ -213,22 +209,23 @@ $pluginTabs = [
                     <td><?php echo $c['rate_per_minute'] !== null ? $h($c['rate_per_minute'] . ' ' . $currency) : '<span class="u-muted">Default / Prefix</span>'; ?></td>
                     <td><?php echo $c['taxed'] === null ? '<span class="u-muted">Default</span>' : ((int) $c['taxed'] === 1 ? 'Yes' : 'No'); ?></td>
                     <td>
-                        <?php if ((int) $c['is_active'] === 1): ?>
-                            <span class="badge badge-success">Active</span>
-                        <?php else: ?>
-                            <span class="badge badge-secondary">Disabled</span>
-                        <?php endif; ?>
+                        <?php $cActive = ((int) $c['is_active'] === 1); ?>
+                        <span class="ui-status-icon <?php echo $cActive ? 'is-active' : 'is-inactive'; ?>" data-tip="<?php echo $cActive ? 'Active' : 'Disabled'; ?>" data-tip-tap="1" aria-label="<?php echo $cActive ? 'Active' : 'Disabled'; ?>">
+                            <i class="fas <?php echo $cActive ? 'fa-check-circle' : 'fa-times-circle'; ?>" aria-hidden="true"></i>
+                        </span>
                     </td>
-                    <td class="u-nowrap">
-                        <a href="/plugins/voip-billing?edit_customer=<?php echo $cid; ?>#billing-customers" class="btn btn-secondary btn-sm" title="Edit">
-                            <i class="fas fa-edit"></i>
-                        </a>
-                        <form method="post" action="/plugins/voip-billing" class="u-inline" onsubmit="return confirm('Delete this customer mapping?');">
-                            <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
-                            <input type="hidden" name="billing_action" value="delete_customer">
-                            <input type="hidden" name="customer_id" value="<?php echo $cid; ?>">
-                            <button type="submit" class="btn btn-danger btn-sm" title="Delete"><i class="fas fa-trash-alt"></i></button>
-                        </form>
+                    <td class="text-right">
+                        <div class="table-actions-cell">
+                            <a href="/plugins/voip-billing?edit_customer=<?php echo $cid; ?>#billing-customers" class="btn btn-icon btn-secondary btn-sm" data-tip="Edit" aria-label="Edit">
+                                <i class="fas fa-edit"></i>
+                            </a>
+                            <form method="post" action="/plugins/voip-billing" class="u-inline" onsubmit="return confirm('Delete this customer mapping?');">
+                                <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                                <input type="hidden" name="billing_action" value="delete_customer">
+                                <input type="hidden" name="customer_id" value="<?php echo $cid; ?>">
+                                <button type="submit" class="btn btn-icon btn-danger btn-sm" data-tip="Delete" aria-label="Delete"><i class="fas fa-trash-alt"></i></button>
+                            </form>
+                        </div>
                     </td>
                 </tr>
             <?php endforeach; ?>

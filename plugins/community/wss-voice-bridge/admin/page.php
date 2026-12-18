@@ -87,7 +87,7 @@ if (!empty($_SESSION['_wss_bridge_new_token']) && is_array($_SESSION['_wss_bridg
 
 <div class="card">
     <div class="card-header">
-        <div class="card-title"><i class="fas fa-plug u-primary"></i> Paired Clients (<?php echo count($devices); ?>)</div>
+        <div class="card-title"><i class="fas fa-plug u-primary"></i> Paired Clients</div>
     </div>
     <?php if (empty($devices)): ?>
         <p class="u-muted u-fs-13 u-m-0">No WSS clients paired yet. Select an extension above to generate a client token.</p>
@@ -120,20 +120,20 @@ if (!empty($_SESSION['_wss_bridge_new_token']) && is_array($_SESSION['_wss_bridg
                         <td><?php echo $e(is_array($live) ? ($live['fw'] ?? '—') : '—'); ?></td>
                         <td><?php echo (is_array($live) && !empty($live['last_ping'])) ? $e(date('H:i:s', (int) $live['last_ping'])) : '—'; ?></td>
                         <td class="u-ta-right">
-                            <div class="u-d-inline-flex u-gap-6">
+                            <div class="table-actions-cell">
+                                <form method="POST" class="u-m-0">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $e($csrf); ?>">
+                                    <input type="hidden" name="wss_bridge_action" value="toggle_device">
+                                    <input type="hidden" name="device_id" value="<?php echo $e($d['id']); ?>">
+                                    <button type="submit" class="ui-status-icon ui-status-toggle <?php echo $isEnabled ? 'is-active' : 'is-inactive'; ?>" data-tip="<?php echo $isEnabled ? 'Active — Disable' : 'Disabled — Enable'; ?>" aria-label="<?php echo $isEnabled ? 'Disable' : 'Enable'; ?>">
+                                        <i class="fas <?php echo $isEnabled ? 'fa-check-circle' : 'fa-times-circle'; ?>" aria-hidden="true"></i>
+                                    </button>
+                                </form>
                                 <form method="POST" class="u-m-0">
                                     <input type="hidden" name="csrf_token" value="<?php echo $e($csrf); ?>">
                                     <input type="hidden" name="wss_bridge_action" value="rotate_token">
                                     <input type="hidden" name="device_id" value="<?php echo $e($d['id']); ?>">
                                     <button type="submit" class="btn btn-icon btn-secondary btn-sm" data-tip="Rotate Token" aria-label="Rotate Token"><i class="fas fa-rotate"></i></button>
-                                </form>
-                                <form method="POST" class="u-m-0">
-                                    <input type="hidden" name="csrf_token" value="<?php echo $e($csrf); ?>">
-                                    <input type="hidden" name="wss_bridge_action" value="toggle_device">
-                                    <input type="hidden" name="device_id" value="<?php echo $e($d['id']); ?>">
-                                    <button type="submit" class="btn btn-icon btn-secondary btn-sm" data-tip="<?php echo $isEnabled ? 'Disable' : 'Enable'; ?>" aria-label="<?php echo $isEnabled ? 'Disable' : 'Enable'; ?>">
-                                        <i class="fas <?php echo $isEnabled ? 'fa-pause' : 'fa-play'; ?>"></i>
-                                    </button>
                                 </form>
                                 <form method="POST" class="u-m-0" onsubmit="return confirm('Remove this WSS client pairing?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo $e($csrf); ?>">

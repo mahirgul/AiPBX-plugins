@@ -349,7 +349,6 @@ if (!$adManagerView) {
         <span class="badge badge-secondary u-fs-11 u-ml-8"><?php echo count($campaigns); ?></span>
     </h2>
     <?php echo uiTableOpen([
-        'ID',
         $isTr ? 'Kampanya' : 'Campaign',
         $isTr ? 'Durum' : 'Status',
         $isTr ? 'Hedef' : 'Destination',
@@ -359,7 +358,7 @@ if (!$adManagerView) {
         $isTr ? 'İşlemler' : 'Actions',
     ]); ?>
                 <?php if (empty($campaigns)): ?>
-                    <?php echo uiTableEmptyRow(8, $isTr ? 'Henüz oluşturulmuş bir kampanya yok.' : 'No campaigns created yet.', 'fa-phone-volume'); ?>
+                    <?php echo uiTableEmptyRow(7, $isTr ? 'Henüz oluşturulmuş bir kampanya yok.' : 'No campaigns created yet.', 'fa-phone-volume'); ?>
                 <?php else: ?>
                     <?php foreach ($campaigns as $c): ?>
                         <?php
@@ -368,7 +367,6 @@ if (!$adManagerView) {
                         $badgeClass = $st === 'running' ? 'badge-success' : ($st === 'completed' ? 'badge-info' : 'badge-warning');
                         ?>
                         <tr <?php echo $cid === $selectedCampId ? 'class="active"' : ''; ?>>
-                            <td><strong>#<?php echo $cid; ?></strong></td>
                             <td>
                                 <a href="<?php echo $adBase; ?>?campaign_id=<?php echo $cid; ?>#ad-results" class="u-fw-600">
                                     <?php echo $h($c['name']); ?>

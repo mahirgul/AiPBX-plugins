@@ -1,0 +1,14 @@
+{
+  "name": "Unify SIP Provizyonlama",
+  "description": "Unify OpenStage ve OpenScape Desk Phone IP SIP cihazları için pilot WPI provizyonlama.",
+  "settings.gateway_key.label": "Provizyonlama ağ geçidi anahtarı",
+  "settings.gateway_key.help": "openssl rand -hex 32 ile üretin ve aynı değeri yerel ağ geçidine tanımlayın.",
+  "settings.gateway_ips.label": "Güvenilen ağ geçidi IP’leri",
+  "settings.gateway_ips.help": "AiPBX tarafından görülen virgülle ayrılmış ağ geçidi IP adresleri. Santral üzerindeki örnek NGINX ağ geçidi için 127.0.0.1 kullanın.",
+  "settings.sip_server.label": "SIP kayıt sunucusu (registrar)",
+  "settings.sip_server.help": "Telefonların gördüğü santral IPv4 adresi veya DNS adı.",
+  "settings.sip_port.label": "SIP portu",
+  "settings.sip_transport.label": "SIP taşıma protokolü",
+  "settings.devices.label": "Kayıtlı cihazlar",
+  "settings.devices.help": "Telefon başına bir satır: MAC adresi, ayrılmış IPv4 adresi, yalnızca cihaz SIP dahilisi."
+}

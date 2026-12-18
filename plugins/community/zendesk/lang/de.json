@@ -1,0 +1,11 @@
+{
+  "name": "Zendesk Verpasste Anrufe",
+  "description": "Erstellt interne Rückruf-Tickets für verpasste eingehende Anrufe passender Zendesk-Benutzer.",
+  "settings.merge_minutes.label": "Zeitfenster zum Gruppieren wiederholter Anrufe (Minuten)",
+  "settings.merge_minutes.help": "0 erstellt pro Anruf ein Ticket. Andernfalls wird pro Anrufer, DID und Warteschlange im Zeitfenster ein Ticket verwendet.",
+  "settings.routing.label": "Ticket-Routing nach DID oder Warteschlange",
+  "settings.routing.help": "Optionales JSON. Schlüssel im Format did:+Nummer oder queue:Name. Unterstützt group_id, priority oder tags. Warteschlangenregeln haben Vorrang.",
+  "settings.send_calls.label": "Geeignete Anrufe an Zendesk senden",
+  "settings.subdomain.label": "Zendesk-Subdomain",
+  "settings.access_token.label": "Zendesk-OAuth-Zugriffstoken"
+}

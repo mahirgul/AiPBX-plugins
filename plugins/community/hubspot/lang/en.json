@@ -1,0 +1,6 @@
+{
+  "name": "HubSpot Call Log",
+  "description": "Logs external calls on matching HubSpot contacts.",
+  "settings.send_calls.label": "Send eligible calls to HubSpot",
+  "settings.access_token.label": "HubSpot private app token"
+}

@@ -1,0 +1,4 @@
+{
+  "name": "SIP Sağlayıcı Şablonları",
+  "description": "Topluluğun yazdığı sağlayıcı şablonundan SIP trunk oluşturur. AiPBX 1.60.6 veya üstü gerekir."
+}

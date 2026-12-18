@@ -1,0 +1,9 @@
+{
+  "name": "Auto-Dialer",
+  "description": "Automatisierte Outbound-Kampagnen mit Asterisk-Anrufbeantwortererkennung (AMD), Warteschlangen-Pacing, Voicemail-Drop, Nummern aus Listen oder externen Datenbanken, Kampagnenmanagern und Ergebnis-Webhooks oder Datenbank-Rückschreibung.",
+  "user_page.label": "Kampagnen",
+  "settings.default_caller_id.label": "Standard-Anrufernummer (Caller ID)",
+  "settings.default_caller_id.help": "Wird verwendet, wenn eine Kampagne keine eigene Caller ID festlegt.",
+  "settings.dial_timeout_sec.label": "Klingeldauer (Sekunden)",
+  "settings.dial_timeout_sec.help": "Wie lange das Zieltelefon klingelt, bevor der Anruf als unbeantwortet markiert wird (10–120 s)."
+}

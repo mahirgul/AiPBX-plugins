@@ -1,0 +1,10 @@
+{
+  "name": "CardDAV-Kontakte",
+  "description": "Synchronisiert Kontakte aus beliebigen CardDAV-Adressbüchern (Nextcloud, Baikal, Radicale, Synology, SOGo, DavMail, iCloud) in das gemeinsame AiPBX-Telefonbuch für Anrufererkennung und Tischtelefon-LDAP.",
+  "settings.enabled.label": "Geplante CardDAV-Kontaktsynchronisierung aktivieren",
+  "settings.addressbook_url.label": "CardDAV-Adressbuch-URL",
+  "settings.username.label": "Benutzername",
+  "settings.password.label": "Passwort oder App-Passwort",
+  "settings.skip_cert_check.label": "Serverzertifikat nicht prüfen (nur selbstsignierte LAN-Server)",
+  "settings.interval_minutes.label": "Synchronisieren alle (Minuten)"
+}

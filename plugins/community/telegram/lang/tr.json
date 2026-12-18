@@ -1,0 +1,8 @@
+{
+  "name": "Telegram Gelen Kutusu",
+  "description": "Telegram bot konuşmaları, temsilci devirleri ve dosya ekleri için paylaşımlı gelen kutusu.",
+  "user_page.label": "Telegram",
+  "settings.bot_token.label": "BotFather belirteci",
+  "settings.webhook_secret.label": "Webhook sırrı (16–256 harf, rakam, alt çizgi veya tire)",
+  "settings.email_notify.label": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder"
+}

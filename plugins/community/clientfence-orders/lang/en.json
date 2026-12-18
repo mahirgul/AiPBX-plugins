@@ -1,0 +1,11 @@
+{
+  "name": "ClientFence SIP Orders",
+  "description": "Configure the extension range and calling permissions for ClientFence SIP orders from the AiPBX portal.",
+  "settings.extension_start.label": "First reserved extension",
+  "settings.extension_end.label": "Last reserved extension",
+  "settings.extension_end.help": "Extensions must have 3–6 digits. Reserve up to 1,000 consecutive numbers.",
+  "settings.permission_group.label": "Calling permission group ID",
+  "settings.permission_group.help": "Select an active group with default action Deny and explicit rules for allowed calls.",
+  "settings.outbound_group.label": "Outbound route group number",
+  "settings.outbound_group.help": "Use the group number assigned to the outbound routes for these SIP accounts."
+}

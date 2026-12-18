@@ -1,0 +1,9 @@
+{
+  "name": "Auto Dialer",
+  "description": "Automated outbound calling campaigns with Asterisk Answering Machine Detection (AMD), queue free-agent pacing, voicemail drop, numbers from a list or an external database, campaign managers, and results by webhook or written back to your database.",
+  "user_page.label": "Campaigns",
+  "settings.default_caller_id.label": "Default Outbound Caller ID",
+  "settings.default_caller_id.help": "Used when a campaign does not specify its own Caller ID.",
+  "settings.dial_timeout_sec.label": "Ring Timeout (Seconds)",
+  "settings.dial_timeout_sec.help": "How long to ring the destination phone before marking No Answer (10-120s)."
+}

@@ -1,0 +1,11 @@
+{
+  "name": "VoIP Billing",
+  "description": "Multi-account VoIP call billing and draft invoice creation (ClientFence) from outbound CDRs using extension mappings and prefix rates.",
+  "settings.default_currency.label": "Default currency",
+  "settings.default_currency.help": "Three-letter currency code displayed on invoice summaries (ClientFence uses the client's configured currency).",
+  "settings.default_rate_per_minute.label": "Default rate per minute",
+  "settings.default_rate_per_minute.help": "Fallback per-minute rate when neither a destination prefix rate nor a customer override matches.",
+  "settings.billing_increment_seconds.label": "Billing increment",
+  "settings.default_taxed.label": "Tax invoice items by default",
+  "settings.default_taxed.help": "Applied to draft invoice items unless overridden per customer."
+}

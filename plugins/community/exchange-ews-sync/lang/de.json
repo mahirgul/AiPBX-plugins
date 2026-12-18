@@ -1,0 +1,12 @@
+{
+  "name": "Exchange On-Premises (EWS) Kontakte",
+  "description": "Synchronisiert Kontakte von einem lokalen Microsoft Exchange Server (2010–2019/SE) über Exchange Web Services (EWS SOAP mit NTLM/Basic) in das gemeinsame AiPBX-Telefonbuch.",
+  "settings.enabled.label": "Geplante Exchange-EWS-Kontaktsynchronisierung aktivieren",
+  "settings.ews_url.label": "Exchange-EWS-Endpunkt-URL",
+  "settings.username.label": "Benutzername",
+  "settings.password.label": "Passwort",
+  "settings.auth_type.label": "Authentifizierung",
+  "settings.mailbox_email.label": "Freigegebene / Ziel-Postfach-SMTP-Adresse (optional)",
+  "settings.skip_cert_check.label": "Serverzertifikat nicht prüfen (nur selbstsignierte LAN-Server)",
+  "settings.interval_minutes.label": "Synchronisieren alle (Minuten)"
+}

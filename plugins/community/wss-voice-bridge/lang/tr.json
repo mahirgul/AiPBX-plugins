@@ -1,4 +1,4 @@
 {
   "name": "WSS Ses Köprüsü",
-  "description": "İnce istemciler (ESP32, IoT interkomlar, gömülü donanım ve özel uygulamalar) için evrensel WebSocket–SIP/RTP ses köprüsü."
+  "description": "İnce istemcilerin (ESP32, Raspberry Pi, IoT interkomlar, IP anons/hoparlörler, özel botlar) SIP/RTP portlarını dışarı açmadan 443 HTTPS portu üzerinden güvenli WebSocket (WSS) ile yerel Asterisk'e bağlanmasını sağlayan genel ses köprüsü."
 }

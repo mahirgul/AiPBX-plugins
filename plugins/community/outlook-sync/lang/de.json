@@ -1,0 +1,10 @@
+{
+  "name": "Outlook- / Microsoft-365-Kontakte",
+  "description": "Synchronisiert Kontakte aus einem Microsoft-365-/Outlook-Postfach über Microsoft Graph und einen isolierten OAuth2-Dienst in das gemeinsame AiPBX-Telefonbuch.",
+  "settings.enabled.label": "Geplante Microsoft-365-Kontaktsynchronisierung aktivieren",
+  "settings.tenant_id.label": "Entra-ID Mandanten-ID oder Domain",
+  "settings.client_id.label": "Anwendungs-ID (Client ID)",
+  "settings.client_secret.label": "Geheimer Clientschlüssel",
+  "settings.mailbox_upn.label": "Zielpostfach (User Principal Name oder Object ID)",
+  "settings.interval_minutes.label": "Synchronisieren alle (Minuten)"
+}

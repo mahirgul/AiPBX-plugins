@@ -1,0 +1,10 @@
+{
+  "name": "Outlook / Microsoft 365 contacts",
+  "description": "Synchronizes contacts from a Microsoft 365 / Outlook mailbox into the AiPBX shared phonebook via Microsoft Graph using an isolated OAuth2 client-credentials service.",
+  "settings.enabled.label": "Enable scheduled Microsoft 365 contact sync",
+  "settings.tenant_id.label": "Entra ID Tenant ID or domain",
+  "settings.client_id.label": "Application (client) ID",
+  "settings.client_secret.label": "Client secret",
+  "settings.mailbox_upn.label": "Target mailbox (User Principal Name or Object ID)",
+  "settings.interval_minutes.label": "Sync every (minutes)"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "ClientFence SIP-Bestellungen",
+  "description": "Konfiguriert Nebenstellenbereich und Anrufberechtigungen für ClientFence-SIP-Bestellungen im AiPBX-Portal.",
+  "settings.extension_start.label": "Erste reservierte Nebenstelle",
+  "settings.extension_end.label": "Letzte reservierte Nebenstelle",
+  "settings.extension_end.help": "Nebenstellen müssen 3–6 Ziffern haben. Reservieren Sie bis zu 1.000 fortlaufende Nummern.",
+  "settings.permission_group.label": "ID der Anrufberechtigungsgruppe",
+  "settings.permission_group.help": "Wählen Sie eine aktive Gruppe mit Standardaktion Verweigern und expliziten Erlaubnisregeln.",
+  "settings.outbound_group.label": "Gruppennummer der ausgehenden Route",
+  "settings.outbound_group.help": "Verwenden Sie die Gruppennummer der ausgehenden Routen für diese SIP-Konten."
+}

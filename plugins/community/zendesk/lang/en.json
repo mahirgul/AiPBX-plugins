@@ -1,0 +1,11 @@
+{
+  "name": "Zendesk Missed Calls",
+  "description": "Opens internal callback tickets for missed inbound calls from matching Zendesk users.",
+  "settings.merge_minutes.label": "Repeat call grouping window in minutes",
+  "settings.merge_minutes.help": "0 creates a ticket per call. Otherwise use one ticket per requester, DID and queue in each fixed time window.",
+  "settings.routing.label": "Ticket routing by DID or queue",
+  "settings.routing.help": "Optional JSON. Keys use did:+number or queue:name. Set group_id, priority or tags. A queue rule takes precedence.",
+  "settings.send_calls.label": "Send eligible calls to Zendesk",
+  "settings.subdomain.label": "Zendesk subdomain",
+  "settings.access_token.label": "Zendesk OAuth access token"
+}

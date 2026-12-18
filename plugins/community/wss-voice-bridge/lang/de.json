@@ -1,0 +1,4 @@
+{
+  "name": "WSS-Sprachbrücke",
+  "description": "Universelles WebSocket-über-TLS-(WSS)-zu-Asterisk-SIP/RTP-Sprachgateway für Thin Clients (ESP32, Raspberry Pi, IoT-Sprechanlagen, PA-Lautsprecher, Bots) über HTTPS-Port 443 ohne offene SIP- oder RTP-Ports."
+}

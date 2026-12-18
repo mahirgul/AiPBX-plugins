@@ -1,0 +1,8 @@
+{
+  "name": "Telegram Inbox",
+  "description": "A shared inbox for Telegram bot conversations, agent handoffs, and attachments.",
+  "user_page.label": "Telegram",
+  "settings.bot_token.label": "BotFather token",
+  "settings.webhook_secret.label": "Webhook secret (16–256 letters, digits, underscores or hyphens)",
+  "settings.email_notify.label": "Email agents about new queue items and transfers"
+}

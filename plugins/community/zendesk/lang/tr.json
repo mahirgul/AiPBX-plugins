@@ -1,0 +1,11 @@
+{
+  "name": "Zendesk Cevapsız Aramalar",
+  "description": "Eşleşen Zendesk kullanıcılarının cevapsız gelen çağrıları için dahili geri arama kaydı açar.",
+  "settings.merge_minutes.label": "Tekrarlı arama gruplama penceresi (dakika)",
+  "settings.merge_minutes.help": "0 her çağrı için ayrı kayıt açar. Aksi halde sabit zaman penceresinde aynı arayan, DID ve kuyruk için tek kayıt kullanılır.",
+  "settings.routing.label": "DID veya kuyruğa göre kayıt yönlendirme",
+  "settings.routing.help": "İsteğe bağlı JSON. Anahtarlar did:+numara veya queue:ad biçimindedir. group_id, priority veya tags ayarlanabilir. Kuyruk kuralı önceliklidir.",
+  "settings.send_calls.label": "Uygun çağrıları Zendesk’e gönder",
+  "settings.subdomain.label": "Zendesk alt alan adı",
+  "settings.access_token.label": "Zendesk OAuth erişim anahtarı"
+}

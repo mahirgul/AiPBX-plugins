@@ -1,0 +1,12 @@
+{
+  "name": "Exchange On-Premises (EWS) kişileri",
+  "description": "Şirket içi Microsoft Exchange sunucusundaki (EWS SOAP, NTLM/Basic) kişileri arayan kimliği eşleştirmesi ve masa telefonu rehberi için AiPBX paylaşılan rehberine aktarır.",
+  "settings.enabled.label": "Zamanlanmış Exchange EWS kişi eşitlemesini etkinleştir",
+  "settings.ews_url.label": "Exchange EWS uç nokta URL’si",
+  "settings.username.label": "Kullanıcı adı",
+  "settings.password.label": "Parola",
+  "settings.auth_type.label": "Kimlik doğrulama",
+  "settings.mailbox_email.label": "Paylaşılan / hedef posta kutusu SMTP adresi (isteğe bağlı)",
+  "settings.skip_cert_check.label": "Sunucu sertifikasını doğrulama (yalnızca kendinden imzalı yerel ağ sunucuları)",
+  "settings.interval_minutes.label": "Eşitleme aralığı (dakika)"
+}

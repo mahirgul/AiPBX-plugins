@@ -1,0 +1,11 @@
+{
+  "name": "VoIP-Abrechnung",
+  "description": "Mandantenfähige VoIP-Anrufabrechnung und Entwurfsrechnungen (ClientFence) aus ausgehenden CDRs mittels Nebenstellenzuordnung und Vorwahltarifen.",
+  "settings.default_currency.label": "Standardwährung",
+  "settings.default_currency.help": "Dreistelliger Währungscode für Rechnungsübersichten (ClientFence nutzt die konfigurierte Kundenwährung).",
+  "settings.default_rate_per_minute.label": "Standard-Minutenpreis",
+  "settings.default_rate_per_minute.help": "Fallback-Minutenpreis, wenn weder ein Zielvorwahltarif noch eine Kundenausnahme greift.",
+  "settings.billing_increment_seconds.label": "Abrechnungstakt",
+  "settings.default_taxed.label": "Rechnungspositionen standardmäßig besteuern",
+  "settings.default_taxed.help": "Gilt für Entwurfsrechnungspositionen, sofern pro Kunde nicht anders festgelegt."
+}

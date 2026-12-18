@@ -1,0 +1,4 @@
+{
+  "name": "SIP-Anbietervorlagen",
+  "description": "Erstellt einen SIP-Trunk aus einer von der Community gepflegten Anbietervorlage. Erfordert AiPBX 1.60.6 oder neuer."
+}

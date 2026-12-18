@@ -1,0 +1,11 @@
+{
+  "name": "Facebook Messenger",
+  "description": "Meta Facebook Messenger Sayfaları için paylaşımlı gelen kutusu: ajan kuyrukları, devirler, ekler, okundu bilgisi ve 24 saatlik yanıt penceresi takibi.",
+  "user_page.label": "Messenger",
+  "settings.app_secret.label": "Meta uygulama sırrı",
+  "settings.verify_token.label": "Webhook doğrulama belirteci",
+  "settings.page_access_token.label": "Sayfa erişim belirteci",
+  "settings.graph_version.label": "Graph API sürümü",
+  "settings.auto_unassign_hours.label": "Etkin olmayan konuşmaları bu kadar saat sonra kuyruğa bırak (0 kapatır)",
+  "settings.email_notify.label": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder"
+}

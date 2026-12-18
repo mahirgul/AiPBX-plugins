@@ -1,0 +1,12 @@
+{
+  "name": "WhatsApp Business",
+  "description": "A shared inbox for Meta WhatsApp Cloud API with agent queues, transfers, attachments and approved templates.",
+  "user_page.label": "WhatsApp",
+  "settings.app_secret.label": "Meta app secret",
+  "settings.verify_token.label": "Webhook verify token",
+  "settings.access_token.label": "System user access token",
+  "settings.graph_version.label": "Graph API version",
+  "settings.auto_unassign_hours.label": "Release inactive conversations after this many hours (0 disables)",
+  "settings.email_notify.label": "Email agents about new queue items and transfers",
+  "settings.phonebook_match.label": "Match participants against the shared AiPBX phonebook"
+}

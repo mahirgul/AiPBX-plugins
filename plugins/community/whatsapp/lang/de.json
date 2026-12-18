@@ -1,0 +1,12 @@
+{
+  "name": "WhatsApp Business",
+  "description": "Gemeinsamer Posteingang für die Meta WhatsApp Cloud API mit Agenten-Warteschlangen, Weiterleitungen, Anhängen und genehmigten Vorlagen.",
+  "user_page.label": "WhatsApp",
+  "settings.app_secret.label": "Meta-App-Secret",
+  "settings.verify_token.label": "Webhook-Verifizierungstoken",
+  "settings.access_token.label": "Systembenutzer-Zugriffstoken",
+  "settings.graph_version.label": "Graph-API-Version",
+  "settings.auto_unassign_hours.label": "Inaktive Unterhaltungen nach dieser Stundenzahl freigeben (0 deaktiviert)",
+  "settings.email_notify.label": "Agenten per E-Mail über neue Einträge und Weiterleitungen benachrichtigen",
+  "settings.phonebook_match.label": "Teilnehmer mit dem gemeinsamen AiPBX-Telefonbuch abgleichen"
+}

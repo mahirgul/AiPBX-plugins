@@ -5,11 +5,22 @@ declare(strict_types=1);
 $root = dirname(__DIR__, 2);
 $core = getenv('AIPBX_CORE_DIR') ?: dirname($root) . '/AiPBX';
 require_once $core . '/web/src/services/CallEventTracker.php';
-$pluginManagerSource = (string) file_get_contents($core . '/web/src/core/PluginManager.php');
-if (!preg_match('/public static function parseAndValidatePluginSchemaSql\(string \$rawSql\): array\s*\{(.*?)\n    \}/s', $pluginManagerSource, $schemaMatch)) {
-    throw new RuntimeException('Could not locate PluginManager::parseAndValidatePluginSchemaSql in ' . $core);
+$extractValidator = static function (string $file, string $method): ?callable {
+    if (!is_file($file)) {
+        return null;
+    }
+    $source = (string) file_get_contents($file);
+    $pattern = '/public static function ' . preg_quote($method, '/') . '\(string \$rawSql\): array\s*\{(.*?)\n    \}/s';
+    if (!preg_match($pattern, $source, $match) || str_contains($match[1], 'PluginSchemaValidator::')) {
+        return null;
+    }
+    return eval('return static function (string $rawSql): array {' . $match[1] . "\n};");
+};
+$validateSchema = $extractValidator($core . '/web/src/core/PluginSchemaValidator.php', 'parseAndValidate')
+    ?? $extractValidator($core . '/web/src/core/PluginManager.php', 'parseAndValidatePluginSchemaSql');
+if ($validateSchema === null) {
+    throw new RuntimeException('Could not locate self-contained plugin schema validator in ' . $core);
 }
-$validateSchema = eval('return static function (string $rawSql): array {' . $schemaMatch[1] . "\n};");
 require_once $root . '/plugins/community/hubspot/lib/HubSpotDeliveryQueue.php';
 require_once $root . '/plugins/community/zendesk/lib/ZendeskCalls.php';
 

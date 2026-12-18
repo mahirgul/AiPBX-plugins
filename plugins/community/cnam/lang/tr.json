@@ -1,0 +1,16 @@
+{
+  "name": "CNAM Arayan Kimliği Sorgulama",
+  "description": "Gelen arayan isimlerini harici CNAM HTTP sağlayıcıları üzerinden önbellek ve bekleme korumasıyla çözümler.",
+  "provider_tab": "Sağlayıcı",
+  "lookup_tab": "Sorgu Testi",
+  "cache_tab": "Önbellek",
+  "cache_cleared": "Önbellek temizlendi (%d kayıt silindi).",
+  "expired_purged": "Süresi dolan önbellek kayıtları temizlendi (%d kayıt silindi).",
+  "err_number_empty": "Lütfen test etmek için bir telefon numarası girin.",
+  "lookup_success": "\"%s\" için sorgu sonucu: \"%s\" (kaynak: %s, gecikme: %d ms)",
+  "lookup_empty": "\"%s\" için arayan adı bulunamadı (kaynak: %s, gecikme: %d ms).",
+  "lookup_provider_error": "CNAM sağlayıcısı zaman aşımına uğradı veya hata döndürdü.",
+  "lookup_provider_cooldown": "Tekrarlanan hatalar nedeniyle sağlayıcı sorgusu kısa süreliğine duraklatıldı.",
+  "lookup_not_configured": "Harici sorgu testinden önce bir CNAM sağlayıcısı yapılandırın.",
+  "lookup_invalid_number": "Geçerli bir telefon numarası girin."
+}

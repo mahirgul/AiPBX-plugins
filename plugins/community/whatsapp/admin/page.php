@@ -18,7 +18,7 @@ $callback = WhatsAppWebhook::baseUrl() . '/api/plugins/whatsapp/webhook';
             'wa-inboxes' => ['label' => 'Inboxes & agents', 'icon' => 'fa-inbox', 'onclick' => 'void 0'],
         ], 'wa-connection') ?>
     </div>
-    <section id="wa-connection" class="u-pt-16" data-admin-panel data-tab-pane>
+    <section id="wa-connection" class="u-pt-16" data-admin-panel data-tab-pane="wa-connection">
         <div data-connection-settings hidden></div>
         <div class="u-mt-20 u-pt-16 u-border-top-1-solid-border-color" id="wa-admin">
             <h3 class="u-m-0-0-12">Meta webhook</h3>
@@ -28,7 +28,7 @@ $callback = WhatsAppWebhook::baseUrl() . '/api/plugins/whatsapp/webhook';
         </div>
     </section>
 
-    <section id="wa-inboxes" class="u-pt-16" data-admin-panel data-tab-pane>
+    <section id="wa-inboxes" class="u-pt-16" data-admin-panel data-tab-pane="wa-inboxes">
         <?php foreach ([...$numbers, ['id' => 0, 'label' => '', 'phone_number_id' => '', 'waba_id' => '', 'display_number' => '', 'enabled' => 1, 'agents' => []]] as $number): ?>
             <details class="u-pb-16 u-mb-16 u-border-bottom-1-solid-border-color" <?= $number['id'] ? '' : 'open' ?>>
                 <summary class="u-fw-600 u-pointer"><?= $number['id'] ? $h($number['label'] . ' · ' . $number['display_number']) : 'Add an inbox' ?></summary>

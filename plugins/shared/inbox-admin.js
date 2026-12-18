@@ -5,15 +5,16 @@
     if (!root) return;
 
     // Keep using the portal's existing settings form and secret handling inside the same card as the header.
-    const hostCard = root.previousElementSibling;
+    const hostCard = document.querySelector('input[name="save_plugin_settings"][value="1"]')?.form?.closest('.card') || root.previousElementSibling;
     const settings = hostCard?.querySelector('input[name="save_plugin_settings"][value="1"]')?.form;
     const connection = root.querySelector('[data-connection-settings]');
-    if (hostCard?.classList.contains('card') && settings) {
+    if (hostCard?.classList.contains('card') && settings && connection) {
         settings.classList.remove('u-p-20');
         const fields = settings.querySelector('.u-gtc-repeat-auto-fit-minmax-280-1fr');
         fields?.classList.remove('u-d-grid', 'u-gtc-repeat-auto-fit-minmax-280-1fr', 'u-gap-16');
         fields?.classList.add('u-grid-2');
         connection.replaceWith(settings);
+        hostCard.classList.add('tabbed-page');
         hostCard.append(root);
     }
 
@@ -23,12 +24,13 @@
 
     for (const [index, panel] of panels.entries()) {
         const tab = tabs[index];
+        if (!tab) continue;
         tab.id = panel.id + '-tab';
         tab.setAttribute('aria-controls', panel.id);
         panel.setAttribute('role', 'tabpanel');
         panel.setAttribute('aria-labelledby', tab.id);
         for (const form of panel.querySelectorAll('form')) {
-            const action = new URL(form.action);
+            const action = new URL(form.getAttribute('action') || location.pathname + location.search, location.href);
             action.hash = panel.id;
             form.action = action.href;
         }
@@ -45,7 +47,8 @@
     }
 
     function restoreTab() {
-        const index = panels.findIndex(panel => '#' + panel.id === location.hash);
+        const targetId = location.hash ? location.hash.slice(1) : new URLSearchParams(location.search).get('tab');
+        const index = targetId ? panels.findIndex(panel => panel.id === targetId) : 0;
         activate(Math.max(0, index));
     }
 
@@ -73,6 +76,7 @@
     });
     restoreTab();
     window.addEventListener('hashchange', restoreTab);
+    tabList.classList.add('u-mt-16');
     tabList.hidden = false;
 
     for (const picker of root.querySelectorAll('[data-agent-picker]')) {
@@ -111,7 +115,12 @@
 
     for (const button of root.querySelectorAll('[data-copy-from]')) {
         const input = document.getElementById(button.dataset.copyFrom);
+        if (!input) continue;
         button.addEventListener('click', () => {
+            if (window.UIHelper && typeof window.UIHelper.copyToClipboard === 'function') {
+                window.UIHelper.copyToClipboard(input.value, 'Copied to clipboard');
+                return;
+            }
             input.select();
             if (window.isSecureContext && navigator.clipboard) {
                 navigator.clipboard.writeText(input.value).catch(() => input.select());

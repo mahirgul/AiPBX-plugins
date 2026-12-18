@@ -16,7 +16,7 @@ $base = TelegramClient::origin();
             'tg-agents' => ['label' => 'Agents', 'icon' => 'fa-users', 'onclick' => 'void 0'],
         ], 'tg-connection') ?>
     </div>
-    <section id="tg-connection" class="u-pt-16" data-admin-panel data-tab-pane>
+    <section id="tg-connection" class="u-pt-16" data-admin-panel data-tab-pane="tg-connection">
         <div data-connection-settings hidden></div>
         <div class="u-mt-20 u-pt-16 u-border-top-1-solid-border-color">
             <h3 class="u-m-0-0-12">Telegram webhook</h3>
@@ -39,7 +39,7 @@ $base = TelegramClient::origin();
         </div>
     </section>
 
-    <section id="tg-agents" class="u-pt-16" data-admin-panel data-tab-pane>
+    <section id="tg-agents" class="u-pt-16" data-admin-panel data-tab-pane="tg-agents">
         <form method="post">
             <input type="hidden" name="csrf_token" value="<?= $h($csrf_token) ?>">
             <?php

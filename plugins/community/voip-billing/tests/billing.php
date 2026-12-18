@@ -944,15 +944,23 @@ $check($dupThrew, 'Duplicate primary key (provider_id, linkedid) raises 23000');
 $manifest = json_decode((string) file_get_contents(dirname(__DIR__) . '/plugin.json'), true);
 $check(is_array($manifest) && ($manifest['slug'] ?? '') === 'voip-billing', 'plugin.json is valid JSON with voip-billing slug');
 
-$pluginManagerFile = $core . '/web/src/core/PluginManager.php';
-if (is_file($pluginManagerFile)) {
-    $pmSource = (string) file_get_contents($pluginManagerFile);
-    if (preg_match('/public static function parseAndValidatePluginSchemaSql\(string \$rawSql\): array\s*\{(.*?)\n    \}/s', $pmSource, $m)) {
-        $validator = eval('return static function (string $rawSql): array {' . $m[1] . "\n};");
-        $parsedTables = $validator((string) file_get_contents(dirname(__DIR__) . '/schema.sql'));
-        $tableNames = array_column($parsedTables, 'table');
-        $check($tableNames === ($manifest['tables'] ?? []), 'schema.sql passes PluginManager::parseAndValidatePluginSchemaSql() and matches plugin.json tables');
+$extractValidator = static function (string $file, string $method): ?callable {
+    if (!is_file($file)) {
+        return null;
     }
+    $source = (string) file_get_contents($file);
+    $pattern = '/public static function ' . preg_quote($method, '/') . '\(string \$rawSql\): array\s*\{(.*?)\n    \}/s';
+    if (!preg_match($pattern, $source, $match) || str_contains($match[1], 'PluginSchemaValidator::')) {
+        return null;
+    }
+    return eval('return static function (string $rawSql): array {' . $match[1] . "\n};");
+};
+$validator = $extractValidator($core . '/web/src/core/PluginSchemaValidator.php', 'parseAndValidate')
+    ?? $extractValidator($core . '/web/src/core/PluginManager.php', 'parseAndValidatePluginSchemaSql');
+if ($validator !== null) {
+    $parsedTables = $validator((string) file_get_contents(dirname(__DIR__) . '/schema.sql'));
+    $tableNames = array_column($parsedTables, 'table');
+    $check($tableNames === ($manifest['tables'] ?? []), 'schema.sql passes plugin schema validator and matches plugin.json tables');
 }
 
 echo $failed === 0 ? "OK ({$passed} checks passed)\n" : "{$failed} failed, {$passed} passed\n";

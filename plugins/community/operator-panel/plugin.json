@@ -10,7 +10,7 @@
     "version": "0.3.0",
     "requires_aipbx": "1.84.0",
     "author": "soymgomez",
-    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/operator-panel",
+    "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/operator-panel",
     "type": "community",
     "category": "integration",
     "icon": "fas fa-table-cells",
@@ -45,11 +45,19 @@
             "type": "text",
             "default": "admin,cc_manager,read_only_admin",
             "placeholder": "admin,cc_manager,read_only_admin",
-            "label": "Roles that may open the panel (comma separated). The panel shows every call and caller number.",
+            "label": "Roles that may open the panel",
             "label_i18n": {
-                "es": "Roles que pueden abrir el panel (separados por comas). El panel muestra todas las llamadas y números.",
-                "tr": "Paneli açabilecek roller (virgülle ayrılmış). Panel tüm çağrıları ve arayan numaralarını gösterir.",
-                "de": "Rollen, die das Panel öffnen dürfen (durch Kommas getrennt). Das Panel zeigt alle Anrufe und Rufnummern."
+                "en": "Roles that may open the panel",
+                "es": "Roles que pueden abrir el panel",
+                "tr": "Paneli açabilecek roller",
+                "de": "Rollen, die das Panel öffnen dürfen"
+            },
+            "help": "Comma-separated role keys. The panel shows every active call and caller number.",
+            "help_i18n": {
+                "en": "Comma-separated role keys. The panel shows every active call and caller number.",
+                "es": "Roles separados por comas. El panel muestra todas las llamadas activas y números.",
+                "tr": "Virgülle ayrılmış rol anahtarları. Panel tüm aktif çağrıları ve arayan numaralarını gösterir.",
+                "de": "Durch Kommas getrennte Rollen. Das Panel zeigt alle aktiven Anrufe und Rufnummern."
             }
         },
         {
@@ -57,11 +65,19 @@
             "type": "text",
             "default": "admin,cc_manager",
             "placeholder": "admin,cc_manager",
-            "label": "Roles that may hang up and transfer calls from the panel (comma separated; empty: nobody). read_only_admin never can. A transfer dials with the operator's own outbound routes and permission group.",
+            "label": "Roles that may hang up and transfer",
             "label_i18n": {
-                "es": "Roles que pueden colgar y transferir llamadas desde el panel (separados por comas; vacío: nadie). read_only_admin nunca puede. La transferencia marca con las rutas salientes y el grupo de permisos del operador.",
-                "tr": "Panelden çağrı kapatabilecek ve aktarabilecek roller (virgülle ayrılmış; boş: hiç kimse). read_only_admin asla yapamaz. Aktarma, operatörün kendi giden rotaları ve izin grubuyla arar.",
-                "de": "Rollen, die im Panel Anrufe beenden und weiterleiten dürfen (durch Kommas getrennt; leer: niemand). read_only_admin darf das nie. Eine Weiterleitung wählt mit den eigenen ausgehenden Routen und der Berechtigungsgruppe des Vermittlers."
+                "en": "Roles that may hang up and transfer",
+                "es": "Roles que pueden colgar y transferir",
+                "tr": "Çağrı kapatabilecek ve aktarabilecek roller",
+                "de": "Rollen zum Auflegen und Weiterleiten"
+            },
+            "help": "Comma-separated role keys (empty: nobody). read_only_admin is always refused. Transfers dial with the operator's own outbound routes and permission group.",
+            "help_i18n": {
+                "en": "Comma-separated role keys (empty: nobody). read_only_admin is always refused. Transfers dial with the operator's own outbound routes and permission group.",
+                "es": "Roles separados por comas (vacío: nadie). read_only_admin nunca puede. Las transferencias marcan con las rutas salientes y el grupo de permisos del operador.",
+                "tr": "Virgülle ayrılmış roller (boş: hiç kimse). read_only_admin asla işlem yapamaz. Aktarma, operatörün kendi giden rotaları ve izin grubuyla arar.",
+                "de": "Durch Kommas getrennte Rollen (leer: niemand). read_only_admin wird immer abgelehnt. Weiterleitungen wählen mit den ausgehenden Routen und der Berechtigungsgruppe des Vermittlers."
             }
         },
         {
@@ -69,22 +85,38 @@
             "type": "text",
             "default": "admin,cc_manager",
             "placeholder": "admin,cc_manager",
-            "label": "Roles that may listen to, whisper to or barge into calls (comma separated; empty: nobody). The user needs an extension: their phone rings first. read_only_admin never can.",
+            "label": "Roles that may listen, whisper or barge",
             "label_i18n": {
-                "es": "Roles que pueden escuchar, susurrar o intervenir en llamadas (separados por comas; vacío: nadie). El usuario necesita una extensión: primero suena su teléfono. read_only_admin nunca puede.",
-                "tr": "Çağrıları dinleyebilecek, fısıldayabilecek veya araya girebilecek roller (virgülle ayrılmış; boş: hiç kimse). Kullanıcının bir dahilisi olmalı: önce kendi telefonu çalar. read_only_admin asla yapamaz.",
-                "de": "Rollen, die Anrufe mithören, flüstern oder sich aufschalten dürfen (durch Kommas getrennt; leer: niemand). Der Benutzer braucht eine eigene Nebenstelle: Zuerst klingelt sein Telefon. read_only_admin darf das nie."
+                "en": "Roles that may listen, whisper or barge",
+                "es": "Roles que pueden escuchar, susurrar o intervenir",
+                "tr": "Dinleme, fısıldama veya araya girme rolleri",
+                "de": "Rollen zum Mithören, Flüstern oder Aufschalten"
+            },
+            "help": "Comma-separated role keys (empty: nobody). The operator needs an extension of their own (their phone rings first). read_only_admin is always refused.",
+            "help_i18n": {
+                "en": "Comma-separated role keys (empty: nobody). The operator needs an extension of their own (their phone rings first). read_only_admin is always refused.",
+                "es": "Roles separados por comas (vacío: nadie). El operador necesita una extensión propia (primero suena su teléfono). read_only_admin nunca puede.",
+                "tr": "Virgülle ayrılmış roller (boş: hiç kimse). Operatörün kendi dahilisi olmalıdır (önce kendi telefonu çalar). read_only_admin asla işlem yapamaz.",
+                "de": "Durch Kommas getrennte Rollen (leer: niemand). Der Benutzer benötigt eine eigene Nebenstelle (zuerst klingelt sein Telefon). read_only_admin wird immer abgelehnt."
             }
         },
         {
             "key": "refresh_seconds",
             "type": "number",
             "default": "2",
-            "label": "Refresh interval in seconds (1-30)",
+            "label": "Refresh interval (seconds)",
             "label_i18n": {
-                "es": "Intervalo de refresco en segundos (1-30)",
-                "tr": "Yenileme aralığı (saniye, 1-30)",
-                "de": "Aktualisierungsintervall in Sekunden (1-30)"
+                "en": "Refresh interval (seconds)",
+                "es": "Intervalo de refresco (segundos)",
+                "tr": "Yenileme aralığı (saniye)",
+                "de": "Aktualisierungsintervall (Sekunden)"
+            },
+            "help": "Polling interval between 1 and 30 seconds.",
+            "help_i18n": {
+                "en": "Polling interval between 1 and 30 seconds.",
+                "es": "Intervalo de actualización entre 1 y 30 segundos.",
+                "tr": "1 ile 30 saniye arasında yenileme aralığı.",
+                "de": "Abfrageintervall zwischen 1 und 30 Sekunden."
             }
         },
         {
@@ -92,11 +124,19 @@
             "type": "textarea",
             "default": "",
             "placeholder": "Reception: 100-109\nSales: 200-219, 250\nSupport: 300-399",
-            "label": "Extension groups, one per line as \"Name: ranges and numbers\". Extensions in no group are shown last. Empty: one block with all.",
+            "label": "Extension groups",
             "label_i18n": {
-                "es": "Grupos de extensiones, uno por línea como \"Nombre: rangos y números\". Las que no estén en ningún grupo salen al final. Vacío: un único bloque con todas.",
-                "tr": "Dahili grupları, her satırda bir tane \"Ad: aralıklar ve numaralar\" biçiminde. Hiçbir gruba girmeyen dahililer en sonda gösterilir. Boş: hepsi tek blokta.",
-                "de": "Nebenstellengruppen, eine pro Zeile als \"Name: Bereiche und Nummern\". Nebenstellen ohne Gruppe erscheinen zuletzt. Leer: ein Block mit allen."
+                "en": "Extension groups",
+                "es": "Grupos de extensiones",
+                "tr": "Dahili grupları",
+                "de": "Nebenstellengruppen"
+            },
+            "help": "One per line as \"Name: ranges and numbers\". Extensions in no group appear last; leave empty for one block with all extensions.",
+            "help_i18n": {
+                "en": "One per line as \"Name: ranges and numbers\". Extensions in no group appear last; leave empty for one block with all extensions.",
+                "es": "Uno por línea como \"Nombre: rangos y números\". Las que no estén en ningún grupo salen al final; vacío muestra todas en un bloque.",
+                "tr": "Her satırda bir tane \"Ad: aralıklar ve numaralar\" biçiminde. Hiçbir gruba girmeyenler en sonda gösterilir; boş bırakılırsa hepsi tek blokta görünür.",
+                "de": "Eine pro Zeile als \"Name: Bereiche und Nummern\". Nebenstellen ohne Gruppe erscheinen zuletzt; leer zeigt alle in einem Block."
             }
         },
         {
@@ -105,6 +145,7 @@
             "default": "1",
             "label": "Show queues",
             "label_i18n": {
+                "en": "Show queues",
                 "es": "Mostrar colas",
                 "tr": "Kuyrukları göster",
                 "de": "Warteschlangen anzeigen"
@@ -116,6 +157,7 @@
             "default": "1",
             "label": "Show parked calls",
             "label_i18n": {
+                "en": "Show parked calls",
                 "es": "Mostrar llamadas aparcadas",
                 "tr": "Park edilen çağrıları göster",
                 "de": "Geparkte Anrufe anzeigen"
@@ -127,6 +169,7 @@
             "default": "1",
             "label": "Show conference rooms",
             "label_i18n": {
+                "en": "Show conference rooms",
                 "es": "Mostrar salas de conferencia",
                 "tr": "Konferans odalarını göster",
                 "de": "Konferenzräume anzeigen"
@@ -138,6 +181,7 @@
             "default": "1",
             "label": "Show trunks",
             "label_i18n": {
+                "en": "Show trunks",
                 "es": "Mostrar troncales",
                 "tr": "Hatları göster",
                 "de": "Amtsleitungen anzeigen"

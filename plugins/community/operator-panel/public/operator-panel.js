@@ -40,7 +40,9 @@
     const canControl = root.dataset.canControl === '1';
     const canListen = root.dataset.canListen === '1';
     const myExt = root.dataset.myExt || '';
-    const fmt = (s, a, b) => String(s || '').replace('%1', a).replace('%2', b === undefined ? '' : b);
+    const fmt = (s, a, b) => String(s || '')
+        .replace('%1', () => String(a))
+        .replace('%2', () => (b === undefined ? '' : String(b)));
 
     const STATES = ['available', 'busy', 'ringing', 'dnd', 'offline'];
     const STORE = 'aipbx.operator-panel.';
@@ -354,7 +356,8 @@
         const out = [];
         if (canControl) out.push('hangup');
         if (canControl && transferable(x)) out.push('transfer');
-        if (canListen && x.ext !== myExt && x.call.state === 'talking') out.push('spy', 'whisper', 'barge');
+        if (canListen && x.ext !== myExt && x.call.state === 'talking'
+            && x.call.where !== 'voicemail' && x.call.where !== 'spy') out.push('spy', 'whisper', 'barge');
         return out;
     }
 

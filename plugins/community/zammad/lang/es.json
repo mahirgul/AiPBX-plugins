@@ -1,0 +1,13 @@
+{
+  "name": "Zammad CTI",
+  "description": "Envía las llamadas entrantes y salientes al registro de llamadas de Zammad (CTI genérico): aviso de llamada y, al agente que contesta, la ficha del cliente o un ticket nuevo.",
+  "settings.send_calls.label": "Enviar las llamadas a Zammad",
+  "settings.endpoint.label": "Endpoint CTI de Zammad",
+  "settings.endpoint.help": "En Zammad: Ajustes → Integraciones → CTI (genérico) → Endpoint. El token que lleva es la contraseña.",
+  "settings.country_code.label": "Prefijo de país para números nacionales",
+  "settings.country_code.help": "Opcional. Zammad busca a los clientes por el número internacional sin +. Con 44, 07700 900123 se envía como 447700900123.",
+  "settings.agent_map.label": "Extensión → usuario de Zammad",
+  "settings.agent_map.help": "Opcional, una línea extensión=usuario. Sin ella, Zammad busca al agente cuyo teléfono es la extensión.",
+  "settings.allow_http.label": "Permitir HTTP sin cifrar (solo sistemas de prueba)",
+  "settings.allow_http.help": "El token va en la dirección: en producción, usar HTTPS."
+}

@@ -138,6 +138,10 @@ try {
                     ['url' => 'file:///etc/passwd', 'allow_http' => true],
                     ['url' => 'https://zammad.example/api/v1/users/me', 'allow_http' => true],
                     ['url' => 'http://zammad.example/api/v1/cti/Abcdefghijklmnop1234', 'allow_http' => false],
+                    ['url' => 'https://localhost/api/v1/cti/Abcdefghijklmnop1234', 'allow_http' => true],
+                    ['url' => 'https://127.0.0.1/api/v1/cti/Abcdefghijklmnop1234', 'allow_http' => true],
+                    ['url' => 'https://169.254.169.254/api/v1/cti/Abcdefghijklmnop1234', 'allow_http' => true],
+                    ['url' => 'https://[::1]/api/v1/cti/Abcdefghijklmnop1234', 'allow_http' => true],
                 ];
                 foreach ($bad as $req) {
                     $res = $client->callHook($slug, 'httpRequest', $req + ['params' => ['event' => 'newCall']]);

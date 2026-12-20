@@ -11,7 +11,7 @@ We thank all the developers and contributors who have built and extended plugins
 
 ### Plugin Contributors
 
-No outside plugin contributions yet.
+- **[@soymgomez](https://github.com/soymgomez)** — Zammad CTI (`zammad`) community plugin
 
 ---
 

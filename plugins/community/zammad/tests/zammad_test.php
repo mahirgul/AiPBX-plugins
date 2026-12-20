@@ -254,4 +254,57 @@ $reject = ZammadCti::process(ZammadCti::build('call.ringing', ['linkedid' => '17
     static fn(): array => ['complete' => true, 'status' => 200, 'body' => '{"action":"reject","reason":"busy"}']);
 check($reject['state'] === 'ringing' && str_contains($reject['detail'], 'not applied'), 'A reject from Zammad is noted, the call stays logged.');
 
+// 10. SSRF guard and DNS pinning (RFC 1918 LAN / IPv6 ULA allowed; loopback/link-local/IMDS/multicast blocked).
+foreach ([
+    'https://10.0.0.5/api/v1/cti/Abcdefghijklmnop1234',
+    'https://172.16.1.2:8443/api/v1/cti/Abcdefghijklmnop1234',
+    'https://192.168.1.50/api/v1/cti/Abcdefghijklmnop1234',
+    'https://[fd00::10]/api/v1/cti/Abcdefghijklmnop1234',
+] as $lanUrl) {
+    check(ZammadCti::endpoint($lanUrl, false) === $lanUrl, "LAN/ULA endpoint allowed: {$lanUrl}");
+}
+foreach ([
+    'https://localhost/api/v1/cti/Abcdefghijklmnop1234',
+    'https://localhost./api/v1/cti/Abcdefghijklmnop1234',
+    'https://sub.localhost/api/v1/cti/Abcdefghijklmnop1234',
+    'https://127.0.0.1/api/v1/cti/Abcdefghijklmnop1234',
+    'https://127.1.2.3/api/v1/cti/Abcdefghijklmnop1234',
+    'https://169.254.169.254/api/v1/cti/Abcdefghijklmnop1234',
+    'https://100.100.100.200/api/v1/cti/Abcdefghijklmnop1234',
+    'https://0.0.0.0/api/v1/cti/Abcdefghijklmnop1234',
+    'https://224.0.0.1/api/v1/cti/Abcdefghijklmnop1234',
+    'https://[::1]/api/v1/cti/Abcdefghijklmnop1234',
+    'https://[::]/api/v1/cti/Abcdefghijklmnop1234',
+    'https://[fe80::1]/api/v1/cti/Abcdefghijklmnop1234',
+    'https://[ff02::1]/api/v1/cti/Abcdefghijklmnop1234',
+    'https://[::ffff:127.0.0.1]/api/v1/cti/Abcdefghijklmnop1234',
+    'https://[::ffff:169.254.169.254]/api/v1/cti/Abcdefghijklmnop1234',
+    'https://2130706433/api/v1/cti/Abcdefghijklmnop1234',
+    'https://0x7f000001/api/v1/cti/Abcdefghijklmnop1234',
+    'https://0177.0.0.1/api/v1/cti/Abcdefghijklmnop1234',
+    'https://127.0.0.1\\@zammad.example/api/v1/cti/Abcdefghijklmnop1234',
+    'https://zammad.example:0/api/v1/cti/Abcdefghijklmnop1234',
+] as $blockedUrl) {
+    try {
+        ZammadCti::endpoint($blockedUrl, true);
+        throw new LogicException("Accepted SSRF/blocked URL {$blockedUrl}");
+    } catch (InvalidArgumentException) {
+    }
+}
+$pinnedLan = ZammadCti::resolveSafeTarget('https://zammad.corp.local:8443/api/v1/cti/Abcdefghijklmnop1234', false, static fn(string $h): array => ['192.168.1.50']);
+check($pinnedLan['ip'] === '192.168.1.50' && $pinnedLan['port'] === 8443 && $pinnedLan['is_ip'] === false, 'resolveSafeTarget pins LAN IP.');
+$pinnedUla = ZammadCti::resolveSafeTarget('https://zammad6.corp.local/api/v1/cti/Abcdefghijklmnop1234', false, static fn(string $h): array => ['fd00::10']);
+check($pinnedUla['ip'] === 'fd00::10' && $pinnedUla['port'] === 443 && $pinnedUla['is_ip'] === false, 'resolveSafeTarget pins IPv6 ULA.');
+foreach ([
+    ['records' => [], 'label' => 'unresolved host'],
+    ['records' => ['192.168.1.50', '169.254.169.254'], 'label' => 'mixed LAN + IMDS DNS records'],
+    ['records' => ['::ffff:127.0.0.1'], 'label' => 'IPv4-mapped loopback DNS record'],
+] as $case) {
+    try {
+        ZammadCti::resolveSafeTarget('https://rebind.example/api/v1/cti/Abcdefghijklmnop1234', false, static fn(string $h): array => $case['records']);
+        throw new LogicException('resolveSafeTarget accepted ' . $case['label']);
+    } catch (RuntimeException) {
+    }
+}
+
 echo "zammad: all checks passed\n";

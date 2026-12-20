@@ -3,7 +3,11 @@
 declare(strict_types=1);
 
 $log = PluginManager::kvList('zammad', 'log', 30);
-usort($log, static fn(array $a, array $b): int => ($b['value']['at'] ?? 0) <=> ($a['value']['at'] ?? 0));
+usort($log, static function (array $a, array $b): int {
+    $atA = is_array($a['value'] ?? null) ? (int) ($a['value']['at'] ?? 0) : 0;
+    $atB = is_array($b['value'] ?? null) ? (int) ($b['value']['at'] ?? 0) : 0;
+    return $atB <=> $atA;
+});
 $escape = static fn(mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 
 $pluginTabs = [

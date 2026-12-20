@@ -1,0 +1,13 @@
+{
+  "name": "Zammad CTI",
+  "description": "Gelen ve giden çağrıları Zammad çağrı kaydına (Generic CTI) gönderir: arayan bildirimi ve yanıtlayan temsilci için müşteri profili veya yeni talep ekranı.",
+  "settings.send_calls.label": "Çağrıları Zammad’a gönder",
+  "settings.endpoint.label": "Zammad CTI uç noktası",
+  "settings.endpoint.help": "Zammad: Ayarlar → Entegrasyonlar → CTI (genel) → Uç Nokta. Adresteki token parolanızdır.",
+  "settings.country_code.label": "Ulusal numaralar için ülke kodu",
+  "settings.country_code.help": "İsteğe bağlı. Zammad müşterileri + işareti olmadan uluslararası numarayla eşleştirir. 44 ile 07700 900123 numarası 447700900123 olarak gönderilir.",
+  "settings.agent_map.label": "Dahili → Zammad kullanıcısı",
+  "settings.agent_map.help": "İsteğe bağlı, her satırda bir dahili=kullanıcı olacak şekilde. Boşsa Zammad telefon alanı dahiliyle eşleşen temsilciyi bulur.",
+  "settings.allow_http.label": "Düz HTTP’ye izin ver (yalnızca test sistemleri)",
+  "settings.allow_http.help": "Token adres içinde taşınır: canlı ortamda HTTPS kullanın."
+}

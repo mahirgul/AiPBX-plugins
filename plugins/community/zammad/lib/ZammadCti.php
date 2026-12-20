@@ -16,21 +16,148 @@ final class ZammadCti
     public const EVENTS = ['call.ringing' => 'newCall', 'call.answered' => 'answer', 'call.completed' => 'hangup'];
     private const MAX_BODY = 16384;
 
+    /** Return true for loopback, link-local, cloud metadata (IMDS), unspecified, or multicast IPs. */
+    public static function isBlockedIp(string $ip): bool
+    {
+        $ip = trim($ip, '[]');
+        $packed = @inet_pton($ip);
+        if ($packed === false) {
+            return true;
+        }
+        if (strlen($packed) === 16) {
+            // ::/128 (unspecified) and ::1/128 (loopback)
+            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01") {
+                return true;
+            }
+            $b0 = ord($packed[0]);
+            $b1 = ord($packed[1]);
+            // fe80::/10 (link-local)
+            if ($b0 === 0xFE && ($b1 & 0xC0) === 0x80) {
+                return true;
+            }
+            // ff00::/8 (multicast)
+            if ($b0 === 0xFF) {
+                return true;
+            }
+            // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::0.0.0.0/96)
+            $prefix12 = substr($packed, 0, 12);
+            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
+                $packed = substr($packed, 12, 4);
+            } else {
+                return false;
+            }
+        }
+        if (strlen($packed) !== 4) {
+            return true;
+        }
+        $first = ord($packed[0]);
+        $second = ord($packed[1]);
+        // 0.0.0.0/8 (unspecified), 127.0.0.0/8 (loopback)
+        if ($first === 0 || $first === 127) {
+            return true;
+        }
+        // 169.254.0.0/16 (link-local / cloud metadata IMDS)
+        if ($first === 169 && $second === 254) {
+            return true;
+        }
+        // 100.100.100.200 (Alibaba Cloud IMDS)
+        if ($packed === "\x64\x64\x64\xc8") {
+            return true;
+        }
+        // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved/broadcast)
+        if ($first >= 224) {
+            return true;
+        }
+        return false;
+    }
+
     /** Validate the CTI endpoint copied from Zammad (Integrations → CTI (generic) → Endpoint). */
     public static function endpoint(string $url, bool $allowHttp = false): string
     {
         $url = trim($url);
         $parts = parse_url($url);
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-        if (!is_array($parts) || !in_array($scheme, $allowHttp ? ['https', 'http'] : ['https'], true)
-            || ($parts['host'] ?? '') === '' || isset($parts['user']) || isset($parts['pass'])
-            || isset($parts['query']) || isset($parts['fragment']) || preg_match('/[\x00-\x20\x7f]/', $url)
+        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
+        if (!is_array($parts) || strlen($url) > 1024
+            || !in_array($scheme, $allowHttp ? ['https', 'http'] : ['https'], true)
+            || $host === '' || isset($parts['user']) || isset($parts['pass'])
+            || isset($parts['query']) || isset($parts['fragment']) || preg_match('/[\x00-\x20\x7f\\\\]/', $url)
             || !preg_match('#\A/api/v1/cti/[A-Za-z0-9_-]{16,128}\z#D', (string) ($parts['path'] ?? ''))) {
             throw new InvalidArgumentException($allowHttp
                 ? 'Enter the Zammad CTI endpoint: http(s)://<zammad>/api/v1/cti/<token>.'
                 : 'Enter the Zammad CTI endpoint: https://<zammad>/api/v1/cti/<token>.');
         }
+        if (isset($parts['port']) && ((int) $parts['port'] < 1 || (int) $parts['port'] > 65535)) {
+            throw new InvalidArgumentException('Zammad CTI endpoint contains an invalid port.');
+        }
+        $normalizedHost = rtrim($host, '.');
+        if ($normalizedHost === 'localhost' || str_ends_with($normalizedHost, '.localhost')) {
+            throw new InvalidArgumentException('Zammad CTI endpoint cannot point to localhost.');
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (self::isBlockedIp($host)) {
+                throw new InvalidArgumentException('Blocked Zammad server address.');
+            }
+        } elseif (preg_match('/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i', $normalizedHost)) {
+            throw new InvalidArgumentException('Blocked Zammad server address.');
+        }
         return $url;
+    }
+
+    /**
+     * Resolve and validate the target host against the SSRF blocklist so cURL can pin the
+     * verified IP via CURLOPT_RESOLVE while still allowing RFC 1918 LAN targets.
+     *
+     * @return array{url: string, host: string, port: int, ip: string, is_ip: bool}
+     */
+    public static function resolveSafeTarget(string $url, bool $allowHttp = false, ?Closure $resolver = null): array
+    {
+        $url = self::endpoint($url, $allowHttp);
+        $parts = parse_url($url);
+        $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
+        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
+        $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            if (self::isBlockedIp($host)) {
+                throw new RuntimeException('Blocked Zammad server address.');
+            }
+            return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $host, 'is_ip' => true];
+        }
+
+        if ($resolver !== null) {
+            $addresses = array_values(array_unique(array_map('strval', (array) $resolver($host))));
+        } else {
+            $addresses = [];
+            $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+            if (is_array($records)) {
+                foreach ($records as $record) {
+                    if (isset($record['ip'])) {
+                        $addresses[] = (string) $record['ip'];
+                    }
+                    if (isset($record['ipv6'])) {
+                        $addresses[] = (string) $record['ipv6'];
+                    }
+                }
+            }
+            $v4List = @gethostbynamel($host);
+            if (is_array($v4List)) {
+                foreach ($v4List as $ip) {
+                    $addresses[] = (string) $ip;
+                }
+            }
+            $addresses = array_values(array_unique($addresses));
+        }
+
+        if ($addresses === []) {
+            throw new RuntimeException('Zammad host could not be resolved.');
+        }
+        foreach ($addresses as $ip) {
+            if (self::isBlockedIp($ip)) {
+                throw new RuntimeException('Blocked Zammad server address.');
+            }
+        }
+        return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $addresses[0], 'is_ip' => false];
     }
 
     /**
@@ -209,13 +336,13 @@ final class ZammadCti
      */
     public static function executeHttp(string $url, bool $allowHttp, array $params): array
     {
-        $url = self::endpoint($url, $allowHttp);
+        $target = self::resolveSafeTarget($url, $allowHttp);
         $body = '';
-        $curl = curl_init($url);
+        $curl = curl_init($target['url']);
         if ($curl === false) {
             throw new RuntimeException('HTTP client could not be initialized.');
         }
-        curl_setopt_array($curl, [
+        $curlOpts = [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => json_encode($params, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
@@ -234,7 +361,12 @@ final class ZammadCti
                 $body .= $chunk;
                 return strlen($chunk);
             },
-        ]);
+        ];
+        if (!$target['is_ip']) {
+            $pinnedIp = str_contains($target['ip'], ':') ? '[' . $target['ip'] . ']' : $target['ip'];
+            $curlOpts[CURLOPT_RESOLVE] = [$target['host'] . ':' . $target['port'] . ':' . $pinnedIp];
+        }
+        curl_setopt_array($curl, $curlOpts);
         $complete = curl_exec($curl) !== false;
         return ['complete' => $complete, 'status' => (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'body' => $body];
     }
@@ -247,6 +379,7 @@ final class ZammadCti
     {
         if (class_exists('PluginManager', false)
             && method_exists('PluginManager', 'isServiceEnforced')
+            && method_exists('PluginManager', 'callServiceHook')
             && PluginManager::isServiceEnforced(self::SLUG)) {
             $res = PluginManager::callServiceHook(self::SLUG, 'httpRequest', ['url' => $url, 'allow_http' => $allowHttp, 'params' => $params], 6000);
             return ['complete' => !empty($res['complete']), 'status' => (int) ($res['status'] ?? 0), 'body' => (string) ($res['body'] ?? '')];

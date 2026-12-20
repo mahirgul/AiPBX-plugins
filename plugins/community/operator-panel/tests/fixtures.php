@@ -8,9 +8,9 @@ $row = static function (string $chan, string $ctx, string $exten, string $state,
 };
 
 $users = [
-    ['100', 'Recepción', 0], ['101', 'Laura Méndez', 0], ['102', 'Pablo Rey', 0], ['103', 'Sala de juntas', 0],
-    ['200', 'Ana Castro', 0], ['201', 'Javier Soto', 0], ['202', 'Marta Iglesias', 0], ['203', 'Diego Varela', 1],
-    ['204', 'Lucía Fernández', 0], ['205', 'Hugo Pérez', 0], ['206', 'Elena Rivas', 0], ['207', 'Carlos Núñez', 0],
+    ['100', 'Recepción', 0], ['101', 'Laura Méndez', 0], ['102', 'Tomás Vidal', 0], ['103', 'Sala de juntas', 0],
+    ['200', 'Ana Molina', 0], ['201', 'Raúl Soto', 0], ['202', 'Marta Iglesias', 0], ['203', 'Bruno Lorenzo', 1],
+    ['204', 'Lucía Herrera', 0], ['205', 'Hugo Prieto', 0], ['206', 'Elena Rivas', 0], ['207', 'Carlos Núñez', 0],
     ['300', 'Soporte 1', 0], ['301', 'Soporte 2', 0], ['302', 'Soporte 3', 0], ['303', 'Soporte 4', 0],
     ['304', 'Soporte 5', 0], ['305', 'Soporte 6', 0], ['400', 'Dirección', 1], ['401', 'Administración', 0],
     ['402', 'Contabilidad', 0], ['403', 'RR. HH.', 0], ['404', 'Almacén', 0],
@@ -83,10 +83,10 @@ return [
     'queue_show' => [
         "ventas has 1 calls (max unlimited) in 'rrmemory' strategy (18s holdtime, 154s talktime), W:0, C:37, A:2, SL:91.9%, SL2:94.6% within 30s",
         '   Members: ',
-        '      Ana Castro (Local/200@from-internal-pbx/n from hint:200@from-internal-pbx) (ringinuse disabled) (In use) has taken 9 calls (last was 95 secs ago)',
-        '      Javier Soto (Local/201@from-internal-pbx/n from hint:201@from-internal-pbx) (ringinuse disabled) (In use) has taken 7 calls (last was 431 secs ago)',
+        '      Ana Molina (Local/200@from-internal-pbx/n from hint:200@from-internal-pbx) (ringinuse disabled) (In use) has taken 9 calls (last was 95 secs ago)',
+        '      Raúl Soto (Local/201@from-internal-pbx/n from hint:201@from-internal-pbx) (ringinuse disabled) (In use) has taken 7 calls (last was 431 secs ago)',
         '      Marta Iglesias (Local/202@from-internal-pbx/n from hint:202@from-internal-pbx) (ringinuse disabled) (paused:Comida was 640 secs ago) (Not in use) has taken 6 calls (last was 1200 secs ago)',
-        '      Lucía Fernández (Local/204@from-internal-pbx/n from hint:204@from-internal-pbx) (ringinuse disabled) (dynamic) (Not in use) has taken 11 calls (last was 300 secs ago)',
+        '      Lucía Herrera (Local/204@from-internal-pbx/n from hint:204@from-internal-pbx) (ringinuse disabled) (dynamic) (Not in use) has taken 11 calls (last was 300 secs ago)',
         '   Callers: ',
         '      1. PJSIP/operador_principal-00000112 (wait:0:12, prio:0)',
         "soporte has 2 calls (max unlimited) in 'ringall' strategy (41s holdtime, 288s talktime), W:0, C:58, A:6, SL:79.3%, SL2:84.0% within 30s",

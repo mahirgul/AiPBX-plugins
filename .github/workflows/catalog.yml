@@ -120,6 +120,10 @@ jobs:
           php plugins/community/sms/tests/receive.php
           php plugins/community/sms/tests/concurrent_receive.php
           php plugins/community/auto-dialer/tests/database.php
+          node --check plugins/community/operator-panel/public/operator-panel.js
+          php plugins/community/operator-panel/tests/parsers.php
+          php plugins/community/operator-panel/tests/actions.php
+          AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/operator-panel/tests/actions_flow.php
           php plugins/community/unify-provisioning/tests/wpi.php
           php scripts/tests/crm-templates.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/crm-integrations.php

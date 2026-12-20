@@ -105,5 +105,21 @@ $check('cc_agent not allowed by default', OperatorPanel::userMayView(['role' => 
 $check('admin allowed', OperatorPanel::userMayView(['role' => 'admin'], []), true);
 $check('custom role list', OperatorPanel::userMayView(['role' => 'cc_agent'], ['visible_roles' => 'admin, cc_agent']), true);
 
+// words: every language has the same keys and the same %1/%2 placeholders as English
+$words = require dirname(__DIR__) . '/lib/i18n.php';
+$en = $words('en');
+$marks = static fn(array $w): array => array_map(static function (string $v): array {
+    preg_match_all('/%\d/', $v, $m);
+    sort($m[0]);
+    return $m[0];
+}, $w);
+foreach (['es', 'tr', 'de'] as $code) {
+    $w = $words($code . '_XX');
+    $check("words $code: same keys as English", array_keys($w), array_keys($en));
+    $check("words $code: same placeholders as English", $marks($w), $marks($en));
+    $check("words $code: not the English list", $w !== $en, true);
+}
+$check('other languages get English', $words('fr'), $en);
+
 echo $fail ? "\n$fail failed\n" : "\nall passed\n";
 exit($fail ? 1 : 0);

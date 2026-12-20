@@ -15,6 +15,8 @@ It is not the operator card on the call-center agent page (favourites to transfe
   - **Transfer** an answered call to an extension or a number. Dragging a tile onto another extension opens the same form with that extension filled in.
   - **Listen**, **whisper** (only the extension hears you) or **barge in** (both parties hear you). Your own phones ring first; when you answer, you hear the call. It ends when the call ends.
 
+The panel speaks English, Spanish, Turkish and German (the portal language); other languages get English.
+
 The page refreshes every 2 seconds by default. Durations tick in the browser between refreshes, and polling pauses while the browser tab is hidden or the admin page shows its Settings tab.
 
 Each refresh is a request of the signed-in user, so a panel left open and visible keeps that session active: the portal's idle sign-out does not happen while it polls. Lock the screen of an unattended reception desk. While the tab is hidden, the panel does not poll, so the session can time out as usual.
@@ -54,7 +56,7 @@ The panel is in the sidebar under **Call Center → Operator Panel**:
 
 ## Tested
 
-- `php tests/parsers.php`: 44 checks of the parsers and the builder against fixtures in Asterisk 22 format (`tests/fixtures.php`). They cover incoming, outgoing and internal calls, a queue call through a Local channel pair, voicemail, conference, DND, paused agents with a reason, waiting callers with hours, parking, trunks, groups, Asterisk down, a hostile caller ID, a queue member without a display name, trunk names that prefix each other and role checks.
+- `php tests/parsers.php`: 54 checks of the parsers and the builder against fixtures in Asterisk 22 format (`tests/fixtures.php`). They cover incoming, outgoing and internal calls, a queue call through a Local channel pair, voicemail, conference, DND, paused agents with a reason, waiting callers with hours, parking, trunks, groups, Asterisk down, a hostile caller ID, a queue member without a display name, trunk names that prefix each other and role checks. They also check that the Spanish, Turkish and German word lists have the same keys and `%1`/`%2` placeholders as English.
 - `php tests/actions.php`: 31 checks of the call actions without Asterisk. They cover the role matrix (`read_only_admin` never acts, an empty setting means nobody), input checks against AMI line injection, the AMI command strings, finding the shown call by its id, and refusals.
 - `AIPBX_CORE_DIR=<AiPBX checkout> php tests/actions_flow.php`: 15 checks that run hangup, transfer and listen end to end with the core's own call-control functions, against both AiPBX 1.84.0 and 1.85.0. Only Asterisk is simulated. They check that a transfer redirects the caller (the trunk leg, across the Local pair on a queue call) with the operator's permission group and outbound context, that a stale call id sends nothing, and that a PBX refusal is reported and not audited.
 - `admin/page.php` was rendered inside the core's own `plugins/detail.php` from 1.84.0 and 1.85.0: the Panel tab opens first, and the page says so when the plugin is disabled or the admin's role may not open the panel. A headless browser with the core's tab scripts checked that the panel stops polling on the Settings tab, polls at once on coming back, and that the call menu opens next to its tile.

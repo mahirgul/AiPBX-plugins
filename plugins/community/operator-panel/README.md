@@ -17,6 +17,8 @@ It is not the operator card on the call-center agent page (favourites to transfe
 
 The page refreshes every 2 seconds by default. Durations tick in the browser between refreshes, and polling pauses while the browser tab is hidden or the admin page shows its Settings tab.
 
+Each refresh is a request of the signed-in user, so a panel left open and visible keeps that session active: the portal's idle sign-out does not happen while it polls. Lock the screen of an unattended reception desk. While the tab is hidden, the panel does not poll, so the session can time out as usual.
+
 ## Settings
 
 | Setting | Default | |

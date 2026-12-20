@@ -1,0 +1,320 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * AiPBX live call events -> Zammad Generic CTI (newCall, answer, hangup).
+ *
+ * Zammad's CTI endpoint is https://<zammad>/api/v1/cti/<token>; the token in the path is the only
+ * authentication. Zammad keeps one caller log entry per callId: newCall creates it (a second
+ * newCall is an error), answer and hangup update it. Durations are taken from the time Zammad
+ * receives each event.
+ */
+final class ZammadCti
+{
+    public const SLUG = 'zammad';
+    public const EVENTS = ['call.ringing' => 'newCall', 'call.answered' => 'answer', 'call.completed' => 'hangup'];
+    private const MAX_BODY = 16384;
+
+    /** Validate the CTI endpoint copied from Zammad (Integrations → CTI (generic) → Endpoint). */
+    public static function endpoint(string $url, bool $allowHttp = false): string
+    {
+        $url = trim($url);
+        $parts = parse_url($url);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        if (!is_array($parts) || !in_array($scheme, $allowHttp ? ['https', 'http'] : ['https'], true)
+            || ($parts['host'] ?? '') === '' || isset($parts['user']) || isset($parts['pass'])
+            || isset($parts['query']) || isset($parts['fragment']) || preg_match('/[\x00-\x20\x7f]/', $url)
+            || !preg_match('#\A/api/v1/cti/[A-Za-z0-9_-]{16,128}\z#D', (string) ($parts['path'] ?? ''))) {
+            throw new InvalidArgumentException($allowHttp
+                ? 'Enter the Zammad CTI endpoint: http(s)://<zammad>/api/v1/cti/<token>.'
+                : 'Enter the Zammad CTI endpoint: https://<zammad>/api/v1/cti/<token>.');
+        }
+        return $url;
+    }
+
+    /**
+     * Optional "extension=login" lines: the Zammad login sent as `user` when that extension
+     * answers. Zammad first looks the agent up by `answeringNumber` (the extension, against the
+     * agent's phone), then by this login.
+     *
+     * @return array<string, string>
+     */
+    public static function agentMap(string $text): array
+    {
+        $map = [];
+        foreach (preg_split('/\R/', trim($text)) ?: [] as $no => $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#')) {
+                continue;
+            }
+            if (!preg_match('/\A([0-9A-Za-z_*#+-]{1,32})\s*=\s*([^\s=]{1,190})\z/D', $line, $m)) {
+                throw new InvalidArgumentException('Agent map line ' . ($no + 1) . ': use extension=zammad-login.');
+            }
+            if (isset($map[$m[1]])) {
+                throw new InvalidArgumentException("Agent map: extension {$m[1]} appears twice.");
+            }
+            $map[$m[1]] = $m[2];
+        }
+        if (count($map) > 1000) {
+            throw new InvalidArgumentException('Agent map: at most 1000 lines.');
+        }
+        return $map;
+    }
+
+    public static function countryCode(string $value): string
+    {
+        $value = trim($value);
+        if ($value !== '' && !preg_match('/\A[1-9][0-9]{0,2}\z/D', $value)) {
+            throw new InvalidArgumentException('Country code: 1 to 3 digits without + (for example 44).');
+        }
+        return $value;
+    }
+
+    /**
+     * A number as Zammad matches it: international digits without + or 00. With a country code,
+     * a national number (shorter than 11 digits, or with one trunk 0) gets it in front. Short
+     * numbers (extensions) and anything that is not a number stay as they are.
+     */
+    public static function number(string $raw, string $countryCode = ''): string
+    {
+        $raw = trim($raw);
+        if (!preg_match('/\A\+?[0-9 ().\/-]{1,40}\z/D', $raw)) {
+            return $raw;
+        }
+        $digits = (string) preg_replace('/\D/', '', $raw);
+        if (str_starts_with($raw, '+')) {
+            return $digits;
+        }
+        if (str_starts_with($digits, '00')) {
+            return substr($digits, 2);
+        }
+        if ($countryCode === '' || strlen($digits) < 6) {
+            return $digits;
+        }
+        if (str_starts_with($digits, '0')) {
+            return $countryCode . substr($digits, 1);
+        }
+        return strlen($digits) < 11 ? $countryCode . $digits : $digits;
+    }
+
+    /**
+     * The Zammad request for one AiPBX event, or null when Zammad has no use for it
+     * (internal calls, other events, malformed data).
+     *
+     * @param array<string, mixed> $data the event's `data`
+     * @param array{country_code?: string, agents?: array<string, string>} $opt
+     * @return array<string, string>|null
+     */
+    public static function build(string $eventName, array $data, array $opt = []): ?array
+    {
+        $event = self::EVENTS[$eventName] ?? null;
+        $direction = ['inbound' => 'in', 'outbound' => 'out'][$data['direction'] ?? ''] ?? null;
+        $callId = $data['linkedid'] ?? null;
+        if ($event === null || $direction === null || !is_string($callId) || !preg_match('/\A[A-Za-z0-9._:-]{1,128}\z/D', $callId)) {
+            return null;
+        }
+        $cc = (string) ($opt['country_code'] ?? '');
+        $agents = $opt['agents'] ?? [];
+        $caller = is_array($data['caller'] ?? null) ? $data['caller'] : [];
+        $callee = is_array($data['callee'] ?? null) ? $data['callee'] : [];
+        $str = static fn(mixed $v): string => is_scalar($v) ? trim((string) $v) : '';
+
+        if ($direction === 'in') {
+            $from = self::number($str($caller['number'] ?? ''), $cc);
+            $p = ['from' => $from !== '' && ctype_digit($from) ? $from : 'anonymous', 'to' => self::number($str($data['did'] ?? ''), $cc)];
+        } else {
+            $p = ['from' => self::number($str($caller['number'] ?? ''), $cc), 'to' => self::number($str($callee['number'] ?? ''), $cc)];
+        }
+        $p = ['event' => $event, 'direction' => $direction, 'callId' => $callId] + $p;
+
+        $agent = $str($data['agent_extension'] ?? '');
+        $fromExt = $str($data['from_extension'] ?? '');
+        switch ($event) {
+            case 'newCall':
+                $queue = $str($data['queue'] ?? '');
+                if ($queue !== '') {
+                    $p['queue'] = $queue;
+                }
+                if ($direction === 'out') {
+                    // Shown as the caller in Zammad's log (never looked up): the name, else the login.
+                    $user = $str($caller['name'] ?? '') ?: ($agents[$fromExt] ?? '');
+                    if ($user !== '') {
+                        $p['user'] = $user;
+                    }
+                }
+                break;
+            case 'answer':
+                if ($agent !== '') {
+                    $p['answeringNumber'] = $agent;
+                    // Zammad writes `user` over the called party's name; outbound that is the customer.
+                    if ($direction === 'in' && isset($agents[$agent])) {
+                        $p['user'] = $agents[$agent];
+                    }
+                }
+                break;
+            case 'hangup':
+                $outcome = $data['outcome'] ?? '';
+                $p['cause'] = $outcome === 'answered' ? 'normalClearing' : ($direction === 'in' ? 'cancel' : 'noAnswer');
+                if ($outcome === 'answered' && $agent !== '') {
+                    $p['answeringNumber'] = $agent;
+                }
+                break;
+        }
+        return $p;
+    }
+
+    /**
+     * Send one request if the call's state allows it. Zammad answers 422 to a repeated newCall
+     * and to answer/hangup for a call it does not know, so the state of each call is kept here:
+     * null (never sent) → ringing → answered → done, or failed when newCall did not get through.
+     * A transfer answers the call again in AiPBX; Zammad gets only the first answer, because a
+     * second one would restart its talk time.
+     *
+     * @param array<string, string> $params from build()
+     * @param callable(array<string, string>): array{complete: bool, status: int, body: string} $send
+     * @return array{state: ?string, result: string, status?: int, detail?: string}
+     */
+    public static function process(array $params, ?string $state, callable $send): array
+    {
+        $event = $params['event'];
+        $allowed = ['newCall' => [null], 'answer' => ['ringing'], 'hangup' => ['ringing', 'answered']][$event] ?? [];
+        if (!in_array($state, $allowed, true)) {
+            return ['state' => $state, 'result' => 'skipped'];
+        }
+        $http = $send($params);
+        $status = (int) ($http['status'] ?? 0);
+        $ok = !empty($http['complete']) && $status >= 200 && $status < 300;
+        $next = ['newCall' => 'ringing', 'answer' => 'answered', 'hangup' => 'done'][$event];
+        $out = ['state' => $ok ? $next : ($event === 'newCall' ? 'failed' : ($event === 'hangup' ? 'done' : $state)),
+            'result' => $ok ? 'sent' : 'error', 'status' => $status];
+        $body = json_decode((string) ($http['body'] ?? ''), true);
+        if (!$ok) {
+            $out['detail'] = is_array($body) && is_string($body['error'] ?? null)
+                ? mb_substr($body['error'], 0, 200)
+                : (empty($http['complete']) ? 'Zammad did not answer.' : "HTTP {$status}");
+        } elseif (is_array($body) && is_string($body['action'] ?? null)) {
+            // reject (blocked caller) and dial (outbound caller ID) need the PBX to wait for
+            // Zammad before routing the call; events are asynchronous, so they are only noted.
+            $out['detail'] = 'Zammad asked for action "' . mb_substr($body['action'], 0, 20) . '"; not applied.';
+        }
+        return $out;
+    }
+
+    /**
+     * POST the event to Zammad. Runs inside the plugin's sandbox when the PBX isolates it.
+     *
+     * @param array<string, mixed> $params
+     * @return array{complete: bool, status: int, body: string}
+     */
+    public static function executeHttp(string $url, bool $allowHttp, array $params): array
+    {
+        $url = self::endpoint($url, $allowHttp);
+        $body = '';
+        $curl = curl_init($url);
+        if ($curl === false) {
+            throw new RuntimeException('HTTP client could not be initialized.');
+        }
+        curl_setopt_array($curl, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode($params, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
+            CURLOPT_CONNECTTIMEOUT_MS => 2000,
+            CURLOPT_TIMEOUT_MS => 4000,
+            CURLOPT_NOSIGNAL => true,
+            CURLOPT_PROXY => '',
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => $allowHttp ? (CURLPROTO_HTTPS | CURLPROTO_HTTP) : CURLPROTO_HTTPS,
+            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
+                if (strlen($body) + strlen($chunk) > self::MAX_BODY) {
+                    return 0;
+                }
+                $body .= $chunk;
+                return strlen($chunk);
+            },
+        ]);
+        $complete = curl_exec($curl) !== false;
+        return ['complete' => $complete, 'status' => (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'body' => $body];
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array{complete: bool, status: int, body: string}
+     */
+    public static function send(string $url, bool $allowHttp, array $params): array
+    {
+        if (class_exists('PluginManager', false)
+            && method_exists('PluginManager', 'isServiceEnforced')
+            && PluginManager::isServiceEnforced(self::SLUG)) {
+            $res = PluginManager::callServiceHook(self::SLUG, 'httpRequest', ['url' => $url, 'allow_http' => $allowHttp, 'params' => $params], 6000);
+            return ['complete' => !empty($res['complete']), 'status' => (int) ($res['status'] ?? 0), 'body' => (string) ($res['body'] ?? '')];
+        }
+        return self::executeHttp($url, $allowHttp, $params);
+    }
+
+    /**
+     * Check the endpoint without adding a call to the caller log: an invalid direction passes
+     * Zammad's token and configuration checks and is then refused before anything is stored.
+     *
+     * @param callable(array<string, string>): array{complete: bool, status: int, body: string} $send
+     */
+    public static function testConnection(callable $send): string
+    {
+        $http = $send(['event' => 'newCall', 'direction' => 'aipbx-test', 'from' => '0', 'to' => '0', 'callId' => 'aipbx-connection-test']);
+        $status = (int) ($http['status'] ?? 0);
+        $error = json_decode((string) ($http['body'] ?? ''), true)['error'] ?? null;
+        if (empty($http['complete'])) {
+            throw new RuntimeException('Zammad did not answer. Check the address and that the PBX can reach it.');
+        }
+        if ($status === 401) {
+            throw new RuntimeException('Zammad refused the token. Copy the endpoint again from Zammad.');
+        }
+        if ($status === 422 && is_string($error) && str_contains($error, 'direction')) {
+            return 'Zammad accepted the endpoint and the CTI integration is on.';
+        }
+        throw new RuntimeException(is_string($error) ? 'Zammad: ' . mb_substr($error, 0, 200) : "Unexpected answer from Zammad (HTTP {$status}).");
+    }
+
+    /**
+     * The event hook: never throws, because the PBX turns a plugin off after five errors in a
+     * row and does not retry plugin events. Failures are written to the delivery log instead.
+     *
+     * @param array<string, mixed> $envelope
+     * @param array<string, mixed> $settings
+     * @param (callable(array<string, string>): array{complete: bool, status: int, body: string})|null $send
+     */
+    public static function handle(string $eventName, array $envelope, array $settings, ?callable $send = null): void
+    {
+        if (($settings['send_calls'] ?? '') !== '1' || !isset(self::EVENTS[$eventName])) {
+            return;
+        }
+        try {
+            $allowHttp = ($settings['allow_http'] ?? '') === '1';
+            $url = self::endpoint((string) ($settings['endpoint'] ?? ''), $allowHttp);
+            $params = self::build($eventName, is_array($envelope['data'] ?? null) ? $envelope['data'] : [], [
+                'country_code' => self::countryCode((string) ($settings['country_code'] ?? '')),
+                'agents' => self::agentMap((string) ($settings['agent_map'] ?? '')),
+            ]);
+            if ($params === null) {
+                return;
+            }
+            $send ??= static fn(array $p): array => self::send($url, $allowHttp, $p);
+            $state = PluginManager::kvGet(self::SLUG, 'calls', $params['callId'])['value']['state'] ?? null;
+            $res = self::process($params, is_string($state) ? $state : null, $send);
+            if ($res['result'] === 'skipped') {
+                return;
+            }
+            PluginManager::kvSet(self::SLUG, 'calls', $params['callId'], ['state' => $res['state']]);
+            $entry = ['at' => time(), 'event' => $params['event'], 'direction' => $params['direction'],
+                'from' => $params['from'], 'to' => $params['to']] + $res;
+        } catch (Throwable $e) {
+            $entry = ['at' => time(), 'event' => $eventName, 'result' => 'error', 'detail' => mb_substr($e->getMessage(), 0, 200)];
+        }
+        try {
+            PluginManager::kvSet(self::SLUG, 'log', bin2hex(random_bytes(8)), $entry);
+        } catch (Throwable) {
+        }
+    }
+}

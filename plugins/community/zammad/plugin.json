@@ -1,0 +1,79 @@
+{
+    "slug": "zammad",
+    "name": "Zammad CTI",
+    "version": "0.1.0",
+    "requires_aipbx": "1.85.0",
+    "type": "community",
+    "category": "integration",
+    "author": "soymgomez",
+    "icon": "fas fa-headset u-info",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/zammad",
+    "description": "Sends inbound and outbound calls to the Zammad caller log (Generic CTI): caller notification, and the caller's profile or a new ticket for the agent who answers.",
+    "description_i18n": {
+        "en": "Sends inbound and outbound calls to the Zammad caller log (Generic CTI): caller notification, and the caller's profile or a new ticket for the agent who answers.",
+        "es": "Envía las llamadas entrantes y salientes al registro de llamadas de Zammad (CTI genérico): aviso de llamada y, al agente que contesta, la ficha del cliente o un ticket nuevo."
+    },
+    "scopes": [],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "outbound",
+        "memory_max": "96M",
+        "cpu_quota": "25%",
+        "public_http": false,
+        "hooks": [
+            "httpRequest"
+        ]
+    },
+    "hooks": {
+        "events": [
+            "call.ringing",
+            "call.answered",
+            "call.completed"
+        ],
+        "admin_page": {
+            "group": "integrations"
+        },
+        "settings_validate": true
+    },
+    "settings_schema": [
+        {
+            "key": "send_calls",
+            "type": "boolean",
+            "default": "0",
+            "label": "Send calls to Zammad"
+        },
+        {
+            "key": "endpoint",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "placeholder": "https://zammad.example.com/api/v1/cti/…",
+            "label": "Zammad CTI endpoint",
+            "help": "Zammad: Settings → Integrations → CTI (generic) → Endpoint. The token in it is the password."
+        },
+        {
+            "key": "country_code",
+            "type": "text",
+            "default": "",
+            "placeholder": "44",
+            "label": "Country code for national numbers",
+            "help": "Optional. Zammad finds customers by international numbers without +. With 44, 07700 900123 is sent as 447700900123."
+        },
+        {
+            "key": "agent_map",
+            "type": "textarea",
+            "default": "",
+            "placeholder": "1000=jane@example.com",
+            "label": "Extension to Zammad login",
+            "help": "Optional, one extension=login per line. Without it Zammad finds the agent whose phone is the extension."
+        },
+        {
+            "key": "allow_http",
+            "type": "boolean",
+            "default": "0",
+            "label": "Allow plain HTTP (test systems only)",
+            "help": "The token travels in the address: use HTTPS in production."
+        }
+    ]
+}

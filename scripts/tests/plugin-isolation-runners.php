@@ -27,6 +27,7 @@ function failIsolationCheck(string $msg): never
 $isolatedSlugs = [
     'hubspot'      => 'outbound_public',
     'zendesk'      => 'outbound_public',
+    'zammad'       => 'outbound',
     'cnam'         => 'outbound',
     'ldap-sync'    => 'outbound',
     'outlook-sync' => 'outbound_public',
@@ -129,6 +130,29 @@ try {
                 $res = $client->callHook($slug, 'httpRequest', ['subdomain' => 'evil.zendesk.com/x', 'token' => 'valid-token-123456', 'path' => '/api/v2/users/me.json']);
                 if ($res['ok'] || $res['status'] !== 500) {
                     failIsolationCheck('zendesk runner accepted invalid subdomain');
+                }
+                break;
+
+            case 'zammad':
+                $bad = [
+                    ['url' => 'file:///etc/passwd', 'allow_http' => true],
+                    ['url' => 'https://zammad.example/api/v1/users/me', 'allow_http' => true],
+                    ['url' => 'http://zammad.example/api/v1/cti/Abcdefghijklmnop1234', 'allow_http' => false],
+                ];
+                foreach ($bad as $req) {
+                    $res = $client->callHook($slug, 'httpRequest', $req + ['params' => ['event' => 'newCall']]);
+                    if ($res['ok'] || $res['status'] !== 500) {
+                        failIsolationCheck('zammad runner accepted ' . $req['url']);
+                    }
+                }
+                // Optional, outside CI: a reachable Zammad (ZAMMAD_TEST_ENDPOINT=http(s)://…/api/v1/cti/<token>).
+                $live = getenv('ZAMMAD_TEST_ENDPOINT');
+                if (is_string($live) && $live !== '') {
+                    $res = $client->callHook($slug, 'httpRequest', ['url' => $live, 'allow_http' => str_starts_with($live, 'http:'),
+                        'params' => ['event' => 'newCall', 'direction' => 'aipbx-test', 'from' => '0', 'to' => '0', 'callId' => 'aipbx-isolation-test']]);
+                    if (!$res['ok'] || ($res['json']['status'] ?? 0) !== 422 || !str_contains((string) ($res['json']['body'] ?? ''), 'direction')) {
+                        failIsolationCheck('zammad runner did not reach the test Zammad: ' . json_encode($res));
+                    }
                 }
                 break;
 

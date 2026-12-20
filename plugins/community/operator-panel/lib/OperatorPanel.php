@@ -68,16 +68,21 @@ final class OperatorPanel
             if ($held && ($cached = self::readCache($file)) !== null) {
                 return $cached;
             }
+            $started = microtime(true);
             try {
-                $state = self::build(self::collect(), $settings);
+                $state = self::build(self::collect(), $settings, $started);
             } catch (\Throwable $e) {
                 error_log('operator-panel: ' . $e->getMessage());
-                $state = self::build(['asterisk' => false], $settings);
+                $state = self::build(['asterisk' => false], $settings, $started);
             }
             if ($held) {
-                $tmp = $file . '.' . getmypid() . '.tmp';
-                if (@file_put_contents($tmp, json_encode($state, JSON_INVALID_UTF8_SUBSTITUTE)) !== false) {
-                    @rename($tmp, $file);
+                $invalidated = (float) @file_get_contents(dirname($file) . '/invalidated');
+                if ($started > $invalidated) {
+                    $tmp = $file . '.' . getmypid() . '.tmp';
+                    if (@file_put_contents($tmp, json_encode($state, JSON_INVALID_UTF8_SUBSTITUTE)) !== false) {
+                        @chmod($tmp, 0640);
+                        @rename($tmp, $file);
+                    }
                 }
             }
             return $state;
@@ -118,7 +123,7 @@ final class OperatorPanel
         $raw['confbridge'] = self::cli('confbridge list') ?? [];
         $raw['confbridge_rooms'] = [];
         foreach (self::parseConfbridgeList($raw['confbridge']) as $room => $count) {
-            if ($count > 0 && preg_match('/^[0-9A-Za-z_-]{1,32}$/', (string) $room)) {
+            if ($count > 0 && preg_match('/^[0-9A-Za-z_-]{1,32}$/D', (string) $room)) {
                 $raw['confbridge_rooms'][$room] = self::cli('confbridge list ' . $room) ?? [];
             }
         }
@@ -126,7 +131,7 @@ final class OperatorPanel
     }
 
     /** Turns raw answers into the page's JSON. Pure. */
-    public static function build(array $raw, array $settings): array
+    public static function build(array $raw, array $settings, ?float $generatedAt = null): array
     {
         $endpoints = self::parseEndpoints($raw['endpoints'] ?? []);
         $channels = self::parseChannels($raw['channels'] ?? []);
@@ -250,7 +255,7 @@ final class OperatorPanel
         return [
             'ok' => true,
             'asterisk' => !empty($raw['asterisk']),
-            'generated_at' => microtime(true),
+            'generated_at' => $generatedAt ?? microtime(true),
             'extensions' => $extensions,
             'groups' => self::groups((string) ($settings['groups'] ?? ''), array_column($extensions, 'ext')),
             'queues' => $outQueues,

@@ -23,7 +23,7 @@ eval($src);
 $GLOBALS['ami'] = [];
 $GLOBALS['ami_answer'] = "Response: Success\r\nMessage: ok\r\n\r\n";
 function sendAMICommand($cmd, ?string $completionEvent = null) { $GLOBALS['ami'][] = $cmd; return $GLOBALS['ami_answer']; }
-function getDB(): PDO { return new PDO('sqlite::memory:'); }
+function getDB(): PDO { return new class extends PDO { public function __construct() {} }; }
 $GLOBALS['audit'] = [];
 function writeAuditLog($domain, $type, $id, $label, $action, $user = null) { $GLOBALS['audit'][] = [$domain, $type, $id, $label, $action, $user]; }
 
@@ -72,6 +72,7 @@ $check('conference leg cannot be transferred', $go('transfer', ['ext' => '401', 
 $check('listen to 300', [$go('spy', ['ext' => '300', 'call_id' => $id('300')]), $GLOBALS['ami']], [['ok' => true], [
     "Action: Originate\r\nChannel: Local/150@from-internal-pbx-ortak/n\r\nApplication: ChanSpy\r\nData: PJSIP/300-webrtc-0000000b,qE\r\nCallerID: SPY: 300 <*90>\r\nAsync: true\r\n\r\n"]]);
 $check('cannot listen to a ringing phone', $go('barge', ['ext' => '101', 'call_id' => $id('101')]), ['ok' => false, 'error' => 'not_talking']);
+$check('cannot listen to a voicemail session', $go('spy', ['ext' => '302', 'call_id' => $id('302')]), ['ok' => false, 'error' => 'not_talking']);
 
 // PBX says no
 $GLOBALS['ami_answer'] = "Response: Error\r\nMessage: No such channel\r\n\r\n";

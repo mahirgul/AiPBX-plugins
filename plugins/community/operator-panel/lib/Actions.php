@@ -196,7 +196,7 @@ final class OperatorPanelActions
             $ok = redirectAgentCaller($far, $target, $user, getDB());
             $label = "Operator Panel: transferred the call of {$ext} to {$target}";
         } else {
-            if ($call['state'] !== 'talking') {
+            if ($call['state'] !== 'talking' || in_array((string) ($call['where'] ?? ''), ['voicemail', 'spy'], true)) {
                 return ['ok' => false, 'error' => 'not_talking'];
             }
             $ok = self::ami(self::spyCommand($operator, $leg, $action));

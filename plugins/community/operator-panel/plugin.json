@@ -4,7 +4,8 @@
     "name_i18n": {
         "en": "Operator Panel",
         "es": "Panel de operador",
-        "tr": "Operatör Paneli"
+        "tr": "Operatör Paneli",
+        "de": "Operator-Panel"
     },
     "version": "0.3.0",
     "requires_aipbx": "1.84.0",
@@ -16,7 +17,9 @@
     "description": "Operator overview on one screen: every extension as a live tile (free, ringing, in a call, DND, offline) with the other party and call time, plus queues with waiting callers and agents, parked calls, conference rooms and trunks. From a tile: hang up, transfer (also by dragging onto another extension) and listen, whisper or barge in.",
     "description_i18n": {
         "en": "Operator overview on one screen: every extension as a live tile (free, ringing, in a call, DND, offline) with the other party and call time, plus queues with waiting callers and agents, parked calls, conference rooms and trunks. From a tile: hang up, transfer (also by dragging onto another extension) and listen, whisper or barge in.",
-        "es": "Vista de conjunto para el operador en una sola pantalla: cada extensión como un botón en vivo (libre, sonando, en llamada, no molestar, desconectada) con el interlocutor y el tiempo de llamada, además de colas con llamadas en espera y agentes, llamadas aparcadas, salas de conferencia y troncales. Desde cada botón: colgar, transferir (también arrastrando a otra extensión) y escuchar, susurrar o intervenir."
+        "es": "Vista de conjunto para el operador en una sola pantalla: cada extensión como un botón en vivo (libre, sonando, en llamada, no molestar, desconectada) con el interlocutor y el tiempo de llamada, además de colas con llamadas en espera y agentes, llamadas aparcadas, salas de conferencia y troncales. Desde cada botón: colgar, transferir (también arrastrando a otra extensión) y escuchar, susurrar o intervenir.",
+        "tr": "Operatör için tek ekranda genel görünüm: her dahili canlı bir düğme olarak (boş, çalıyor, görüşmede, rahatsız etmeyin, çevrimdışı) karşı taraf ve görüşme süresiyle; ayrıca bekleyen arayanlar ve temsilcilerle kuyruklar, park edilen çağrılar, konferans odaları ve hatlar. Her düğmeden: kapat, aktar (başka bir dahilinin üzerine sürükleyerek de) ve dinle, fısılda veya araya gir.",
+        "de": "Überblick für die Vermittlung auf einem Bildschirm: jede Nebenstelle als Live-Kachel (frei, klingelt, im Gespräch, nicht stören, offline) mit Gesprächspartner und Gesprächsdauer, dazu Warteschlangen mit wartenden Anrufern und Agenten, geparkte Anrufe, Konferenzräume und Amtsleitungen. Von jeder Kachel aus: auflegen, weiterleiten (auch per Ziehen auf eine andere Nebenstelle) und mithören, flüstern oder aufschalten."
     },
     "scopes": [],
     "hooks": {
@@ -29,7 +32,8 @@
             "label_i18n": {
                 "en": "Operator Panel",
                 "es": "Panel de operador",
-                "tr": "Operatör Paneli"
+                "tr": "Operatör Paneli",
+                "de": "Operator-Panel"
             },
             "icon": "fas fa-table-cells",
             "group": "call_center"
@@ -43,7 +47,9 @@
             "placeholder": "admin,cc_manager,read_only_admin",
             "label": "Roles that may open the panel (comma separated). The panel shows every call and caller number.",
             "label_i18n": {
-                "es": "Roles que pueden abrir el panel (separados por comas). El panel muestra todas las llamadas y números."
+                "es": "Roles que pueden abrir el panel (separados por comas). El panel muestra todas las llamadas y números.",
+                "tr": "Paneli açabilecek roller (virgülle ayrılmış). Panel tüm çağrıları ve arayan numaralarını gösterir.",
+                "de": "Rollen, die das Panel öffnen dürfen (durch Kommas getrennt). Das Panel zeigt alle Anrufe und Rufnummern."
             }
         },
         {
@@ -53,7 +59,9 @@
             "placeholder": "admin,cc_manager",
             "label": "Roles that may hang up and transfer calls from the panel (comma separated; empty: nobody). read_only_admin never can. A transfer dials with the operator's own outbound routes and permission group.",
             "label_i18n": {
-                "es": "Roles que pueden colgar y transferir llamadas desde el panel (separados por comas; vacío: nadie). read_only_admin nunca puede. La transferencia marca con las rutas salientes y el grupo de permisos del operador."
+                "es": "Roles que pueden colgar y transferir llamadas desde el panel (separados por comas; vacío: nadie). read_only_admin nunca puede. La transferencia marca con las rutas salientes y el grupo de permisos del operador.",
+                "tr": "Panelden çağrı kapatabilecek ve aktarabilecek roller (virgülle ayrılmış; boş: hiç kimse). read_only_admin asla yapamaz. Aktarma, operatörün kendi giden rotaları ve izin grubuyla arar.",
+                "de": "Rollen, die im Panel Anrufe beenden und weiterleiten dürfen (durch Kommas getrennt; leer: niemand). read_only_admin darf das nie. Eine Weiterleitung wählt mit den eigenen ausgehenden Routen und der Berechtigungsgruppe des Vermittlers."
             }
         },
         {
@@ -63,7 +71,9 @@
             "placeholder": "admin,cc_manager",
             "label": "Roles that may listen to, whisper to or barge into calls (comma separated; empty: nobody). The user needs an extension: their phone rings first. read_only_admin never can.",
             "label_i18n": {
-                "es": "Roles que pueden escuchar, susurrar o intervenir en llamadas (separados por comas; vacío: nadie). El usuario necesita una extensión: primero suena su teléfono. read_only_admin nunca puede."
+                "es": "Roles que pueden escuchar, susurrar o intervenir en llamadas (separados por comas; vacío: nadie). El usuario necesita una extensión: primero suena su teléfono. read_only_admin nunca puede.",
+                "tr": "Çağrıları dinleyebilecek, fısıldayabilecek veya araya girebilecek roller (virgülle ayrılmış; boş: hiç kimse). Kullanıcının bir dahilisi olmalı: önce kendi telefonu çalar. read_only_admin asla yapamaz.",
+                "de": "Rollen, die Anrufe mithören, flüstern oder sich aufschalten dürfen (durch Kommas getrennt; leer: niemand). Der Benutzer braucht eine eigene Nebenstelle: Zuerst klingelt sein Telefon. read_only_admin darf das nie."
             }
         },
         {
@@ -72,7 +82,9 @@
             "default": "2",
             "label": "Refresh interval in seconds (1-30)",
             "label_i18n": {
-                "es": "Intervalo de refresco en segundos (1-30)"
+                "es": "Intervalo de refresco en segundos (1-30)",
+                "tr": "Yenileme aralığı (saniye, 1-30)",
+                "de": "Aktualisierungsintervall in Sekunden (1-30)"
             }
         },
         {
@@ -82,7 +94,9 @@
             "placeholder": "Reception: 100-109\nSales: 200-219, 250\nSupport: 300-399",
             "label": "Extension groups, one per line as \"Name: ranges and numbers\". Extensions in no group are shown last. Empty: one block with all.",
             "label_i18n": {
-                "es": "Grupos de extensiones, uno por línea como \"Nombre: rangos y números\". Las que no estén en ningún grupo salen al final. Vacío: un único bloque con todas."
+                "es": "Grupos de extensiones, uno por línea como \"Nombre: rangos y números\". Las que no estén en ningún grupo salen al final. Vacío: un único bloque con todas.",
+                "tr": "Dahili grupları, her satırda bir tane \"Ad: aralıklar ve numaralar\" biçiminde. Hiçbir gruba girmeyen dahililer en sonda gösterilir. Boş: hepsi tek blokta.",
+                "de": "Nebenstellengruppen, eine pro Zeile als \"Name: Bereiche und Nummern\". Nebenstellen ohne Gruppe erscheinen zuletzt. Leer: ein Block mit allen."
             }
         },
         {
@@ -91,7 +105,9 @@
             "default": "1",
             "label": "Show queues",
             "label_i18n": {
-                "es": "Mostrar colas"
+                "es": "Mostrar colas",
+                "tr": "Kuyrukları göster",
+                "de": "Warteschlangen anzeigen"
             }
         },
         {
@@ -100,7 +116,9 @@
             "default": "1",
             "label": "Show parked calls",
             "label_i18n": {
-                "es": "Mostrar llamadas aparcadas"
+                "es": "Mostrar llamadas aparcadas",
+                "tr": "Park edilen çağrıları göster",
+                "de": "Geparkte Anrufe anzeigen"
             }
         },
         {
@@ -109,7 +127,9 @@
             "default": "1",
             "label": "Show conference rooms",
             "label_i18n": {
-                "es": "Mostrar salas de conferencia"
+                "es": "Mostrar salas de conferencia",
+                "tr": "Konferans odalarını göster",
+                "de": "Konferenzräume anzeigen"
             }
         },
         {
@@ -118,7 +138,9 @@
             "default": "1",
             "label": "Show trunks",
             "label_i18n": {
-                "es": "Mostrar troncales"
+                "es": "Mostrar troncales",
+                "tr": "Hatları göster",
+                "de": "Amtsleitungen anzeigen"
             }
         }
     ]

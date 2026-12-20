@@ -52,6 +52,7 @@ Enable them on **Integrations → Plugins** in the portal.
 | **WhatsApp Business** | [`whatsapp`](plugins/community/whatsapp/) | `integration` | AiPBX Official Team | Shared Meta WhatsApp Cloud API inbox with agent queues, claim/transfer/resolve, attachments and approved templates. AiPBX 1.71+. |
 | **Facebook Messenger** | [`messenger`](plugins/community/messenger/) | `integration` | AiPBX Official Team | Shared Meta Facebook Messenger Page inbox with agent queues, claim/transfer/resolve, attachments, receipts and 24-hour window tracking. AiPBX 1.82.39+. |
 | **WSS Voice Bridge** | [`wss-voice-bridge`](plugins/community/wss-voice-bridge/) | `integration` | AiPBX Official Team | Universal thin-client WebSocket-over-TLS (`wss://` on port 443) to local Asterisk SIP/RTP voice gateway for ESP32, Raspberry Pi, IoT intercoms, PA speakers, and custom bots (`public_ws: true`, `network: loopback`). AiPBX 1.85.0+. |
+| **Operator Panel** | [`operator-panel`](plugins/community/operator-panel/) | `integration` | soymgomez | Operator overview in the tradition of FOP2: every extension as a live tile, with queues, parked calls, conferences and trunks. Hang up, transfer (also by drag and drop) and listen, whisper or barge in. Under Call Center. AiPBX 1.84.0+. |
 
 **Packaged CRM n8n workflows:** Ready-to-import workflows for **Zoho CRM**, **Pipedrive**, **Bitrix24**, and **Salesforce** with `X-AiPBX-Signature-256` HMAC verification, click-to-call (`/api/v1/calls/originate`), and contact sync (`/api/v1/contacts`) live under [`templates/crm/`](templates/crm/).
 

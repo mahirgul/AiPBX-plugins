@@ -11,6 +11,8 @@
     "description": "Sends inbound and outbound calls to the Zammad caller log (Generic CTI): caller notification, and the caller's profile or a new ticket for the agent who answers.",
     "description_i18n": {
         "en": "Sends inbound and outbound calls to the Zammad caller log (Generic CTI): caller notification, and the caller's profile or a new ticket for the agent who answers.",
+        "tr": "Gelen ve giden çağrıları Zammad çağrı kaydına (Generic CTI) gönderir: arayan bildirimi ve yanıtlayan temsilci için müşteri profili veya yeni talep ekranı.",
+        "de": "Sendet eingehende und ausgehende Anrufe an das Zammad-Anrufprotokoll (Generic CTI): Anruferbenachrichtigung sowie Kundenprofil oder neues Ticket für den annehmenden Agenten.",
         "es": "Envía las llamadas entrantes y salientes al registro de llamadas de Zammad (CTI genérico): aviso de llamada y, al agente que contesta, la ficha del cliente o un ticket nuevo."
     },
     "scopes": [],

@@ -57,7 +57,8 @@ queue. In Zammad's caller log filter, map agents to your DIDs, not to AiPBX queu
   plugin never throws, so AiPBX's Safe Mode does not turn it off while Zammad is down.
 - **Plain HTTP** is refused unless **Allow plain HTTP** is on. Use it only on test systems.
 - **Network.** The service runs with `network: outbound`, so it can reach a Zammad on a private
-  network.
+  RFC 1918 LAN. Loopback, link-local, multicast, and cloud metadata (IMDS) addresses are blocked,
+  and resolved hostnames are pinned via `CURLOPT_RESOLVE`.
 
 ## Testing
 

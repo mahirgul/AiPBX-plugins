@@ -1,0 +1,13 @@
+{
+  "name": "Zammad CTI",
+  "description": "Sendet eingehende und ausgehende Anrufe an das Zammad-Anrufprotokoll (Generic CTI): Anruferbenachrichtigung sowie Kundenprofil oder neues Ticket für den annehmenden Agenten.",
+  "settings.send_calls.label": "Anrufe an Zammad senden",
+  "settings.endpoint.label": "Zammad-CTI-Endpunkt",
+  "settings.endpoint.help": "Zammad: Einstellungen → Integrationen → CTI (generisch) → Endpunkt. Das darin enthaltene Token dient als Passwort.",
+  "settings.country_code.label": "Ländervorwahl für nationale Nummern",
+  "settings.country_code.help": "Optional. Zammad ordnet Kunden anhand internationaler Nummern ohne + zu. Mit 44 wird 07700 900123 als 447700900123 gesendet.",
+  "settings.agent_map.label": "Nebenstelle → Zammad-Login",
+  "settings.agent_map.help": "Optional, eine Zeile Nebenstelle=Login. Ohne Zuordnung sucht Zammad den Agenten, dessen Telefonnummer der Nebenstelle entspricht.",
+  "settings.allow_http.label": "Unverschlüsseltes HTTP erlauben (nur Testsysteme)",
+  "settings.allow_http.help": "Das Token wird in der Adresse übertragen: im Produktivbetrieb HTTPS verwenden."
+}

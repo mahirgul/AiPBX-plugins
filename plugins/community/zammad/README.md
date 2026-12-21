@@ -8,7 +8,7 @@ answers gets the caller's profile or a new ticket form, as Zammad decides.
 | AiPBX event | Zammad event | Sent fields |
 | :--- | :--- | :--- |
 | `call.ringing` | `newCall` | `from`, `to`, `direction` (`in`/`out`), `callId` (the AiPBX `linkedid`), `queue` if known, `user` (outbound: the calling agent's name, or its login from the agent map) |
-| `call.answered` | `answer` | `answeringNumber` (the extension that answered), `user` (inbound, if the extension is in the agent map) |
+| `call.answered` | `answer` | `answeringNumber` (the extension that answered), `user` (inbound: the login from the agent map, else the name of the extension's user in AiPBX, which Zammad shows as who answered) |
 | `call.completed` | `hangup` | `cause`: `normalClearing` if answered, `cancel` for an unanswered inbound call (Zammad lists it as missed), `noAnswer` for an unanswered outbound call |
 
 Internal calls are not sent: Zammad accepts only `in` and `out`.
@@ -43,6 +43,14 @@ queue. In Zammad's caller log filter, map agents to your DIDs, not to AiPBX queu
 
 ## Limits
 
+- **The number called (`to`) needs a recent AiPBX.** Up to AiPBX 1.85, the call events carry the
+  numbers as the carrier sent them, before the trunk's rules. A registration trunk then gives `s`
+  instead of the DID, and DID trim, inbound normalization, `To`/`P-Called-Party-ID`/`Diversion`
+  lookups and the outbound route's prefix are not applied. The AiPBX release after 1.85 reports the
+  routed numbers ([mahirgul/AiPBX#244](https://github.com/mahirgul/AiPBX/pull/244)); the plugin needs no change for it. The name of who
+  answered also needs that release ([mahirgul/AiPBX#246](https://github.com/mahirgul/AiPBX/pull/246)); with an older one only mapped
+  extensions are named.
+
 - **Asynchronous events.** AiPBX delivers events a few seconds after they happen. Zammad times
   waiting and talk duration from when each event arrives, so they can be off by a few seconds.
 - **Blocking and outbound caller ID.** Zammad's blocked caller IDs (`reject`) and its outbound
@@ -51,8 +59,12 @@ queue. In Zammad's caller log filter, map agents to your DIDs, not to AiPBX queu
   the call continues as AiPBX routes it.
 - **Transfers.** Zammad gets only the first `answer` of a call, because a second one would restart
   its talk time. The `hangup` names the extension that had the call last.
-- **No retries.** AiPBX does not retry plugin events. If Zammad cannot be reached, the error is
-  written to the plugin's delivery log. If the `newCall` of a call was not delivered, its later
+- **After updating the plugin**, AiPBX's event worker keeps running the previous version's code
+  until it restarts. Up to AiPBX 1.85, run `sudo systemctl restart aipbx-webhook-worker` after an
+  update; later releases restart it by themselves ([mahirgul/AiPBX#248](https://github.com/mahirgul/AiPBX/pull/248)).
+- **No retries.** AiPBX does not retry plugin events. If Zammad cannot be reached, the reason
+  (no DNS answer, connection refused, TLS certificate, timeout, a blocked address) is written to the
+  plugin's delivery log and shown by **Test saved endpoint**. If the `newCall` of a call was not delivered, its later
   events are not sent either. The
   plugin never throws, so AiPBX's Safe Mode does not turn it off while Zammad is down.
 - **Plain HTTP** is refused unless **Allow plain HTTP** is on. Use it only on test systems.
@@ -82,5 +94,14 @@ queue. In Zammad's caller log filter, map agents to your DIDs, not to AiPBX queu
   `ZAMMAD_TEST_ENDPOINT` set, it also calls a real Zammad through the socket; this was done
   against the Docker Zammad.
 - **The plugin page** was rendered with real deliveries.
-- **Not tested:** the runner under its systemd unit, the settings form in a browser, and calls on
-  a live PBX. Asterisk and systemd were not running in the test environment.
+- **End to end (0.1.1).** A fresh Zammad 7.3.1 (official Docker Compose) and AiPBX 1.85.0 installed
+  with `install.sh` in a systemd container, the plugin from the signed catalog, its isolated service
+  running, and real SIP calls from a simulated carrier and phones:
+  - inbound direct, queue, missed, anonymous, transferred; outbound answered and unanswered;
+    internal (not sent); the answering agent gets Zammad's customer or new ticket screen;
+  - HTTPS with the resolved address pinned; Zammad unresolvable, hanging and answering 502: the
+    plugin stays on and the log names the reason;
+  - every way of delivering the DID (request line, `s` with `To`, `P-Called-Party-ID` or
+    `Diversion`, the trunk's number for calls without one, DID trim, inbound normalization,
+    registration trunks) with and without the AiPBX change above.
+- **Not tested:** the settings form in a browser.

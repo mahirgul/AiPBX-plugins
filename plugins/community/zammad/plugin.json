@@ -1,7 +1,7 @@
 {
     "slug": "zammad",
     "name": "Zammad CTI",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "requires_aipbx": "1.85.0",
     "type": "community",
     "category": "integration",
@@ -34,7 +34,8 @@
             "call.completed"
         ],
         "admin_page": {
-            "group": "integrations"
+            "group": "integrations",
+            "label": "Zammad"
         },
         "settings_validate": true
     },

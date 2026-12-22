@@ -1,7 +1,7 @@
 {
     "slug": "unify-provisioning",
     "name": "Unify SIP Provisioning",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "requires_aipbx": "1.82.12",
     "author": "AiPBX Official Team",
     "type": "community",
@@ -13,7 +13,10 @@
     "hooks": {
         "public_endpoints": true,
         "settings_validate": true,
-        "admin_page": {"group": "integrations"}
+        "admin_page": {
+            "group": "integrations",
+            "label": "Unify"
+        }
     },
     "settings_schema": [
         {
@@ -49,7 +52,11 @@
             "type": "select",
             "label": "SIP transport",
             "default": "udp",
-            "options": {"udp": "UDP", "tcp": "TCP", "tls": "TLS"}
+            "options": {
+                "udp": "UDP",
+                "tcp": "TCP",
+                "tls": "TLS"
+            }
         },
         {
             "key": "devices",

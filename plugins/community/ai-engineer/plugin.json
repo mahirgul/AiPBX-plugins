@@ -5,7 +5,7 @@
         "en": "AI VoIP Engineer",
         "tr": "AI VoIP Mühendisi"
     },
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "Gregory Merriweather (shido6)",
     "author_url": "https://github.com/shido6",
     "type": "community",
@@ -88,7 +88,7 @@
             "label_i18n": {
                 "tr": "Nöbetteki model"
             },
-            "help": "Use \"system\" for the PBX Assistant model, or a Cloud AI account id such as \"cloud:openai\"."
+            "help": "Use \"system\" for the first configured Cloud AI LLM account, or a specific account id such as \"cloud:openai\"."
         },
         {
             "key": "relief_model_source",
@@ -98,7 +98,7 @@
             "label_i18n": {
                 "tr": "Yedek model"
             },
-            "help": "Use \"system\" for the PBX Assistant model, or a Cloud AI account id such as \"cloud:openai\"."
+            "help": "Use \"system\" for the first configured Cloud AI LLM account, or a specific account id such as \"cloud:openai\"."
         },
         {
             "key": "relief_hours",

@@ -23,8 +23,8 @@ deduplicated notices, and answer questions on `/apps/ai-engineer`.
 
 ## Model sources
 
-- `system` — the PBX Assistant model binding (`AiBindingService::resolve('assistant','chat')`).
-- `cloud:<account-id>` — a Cloud AI account configured under AI → Cloud AI.
+- `system` — uses a configured legacy `assistant/chat` binding when present, otherwise automatically falls back to the first configured Cloud AI LLM account (`CloudAiService::withCap('llm')`).
+- `cloud:<account-id>` — a specific Cloud AI account configured under AI → Cloud AI.
 
 ## Admin actions from chat
 

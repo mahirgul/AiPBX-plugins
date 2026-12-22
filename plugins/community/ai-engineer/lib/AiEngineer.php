@@ -9,8 +9,9 @@ declare(strict_types=1);
  * review the draft before a person sees it.
  *
  * The plugin owns its settings (sys_plugin_settings), its tables
- * (plg_ai_engineer_*), and its state. The model comes from the PBX Assistant
- * binding ("system") or from a Cloud AI account ("cloud:<account-id>").
+ * (plg_ai_engineer_*), and its state. The model comes from the default
+ * configured Cloud AI LLM account ("system") or from a specific Cloud AI
+ * account ("cloud:<account-id>").
  */
 
 require_once __DIR__ . '/AiEngineerTurn.php';
@@ -187,34 +188,61 @@ final class AiEngineer
 
     // --------------------------------------------------------------- the model
 
+    /**
+     * Resolve a configured model source ("system" or "cloud:<account-id>") to an
+     * AiGateway selection string, falling back from legacy assistant bindings to
+     * the first configured Cloud AI LLM account.
+     */
+    public static function resolveModelSelection(string $source): string
+    {
+        $source = trim($source);
+        if ($source !== '' && str_starts_with($source, 'cloud:')) {
+            return $source;
+        }
+
+        if (!class_exists('AiBindingService', false)) {
+            $bindingPath = self::coreSrc('services/ai/AiBindingService.php');
+            if (is_file($bindingPath)) {
+                require_once $bindingPath;
+            }
+        }
+        if (class_exists('AiBindingService', false)) {
+            $bound = (string) (\AiBindingService::resolve('assistant', 'chat') ?? '');
+            if ($bound !== '') {
+                return $bound;
+            }
+        }
+
+        if (!class_exists('CloudAiService', false)) {
+            $cloudPath = self::coreSrc('services/ai/CloudAiService.php');
+            if (is_file($cloudPath)) {
+                require_once $cloudPath;
+            }
+        }
+        if (class_exists('CloudAiService', false)) {
+            $llmAccounts = \CloudAiService::withCap('llm');
+            if ($llmAccounts !== []) {
+                return 'cloud:' . (string) $llmAccounts[0];
+            }
+        }
+
+        throw new \RuntimeException(
+            'No AI model is configured. Enable a Cloud AI LLM account under AI -> Cloud AI, or set a cloud:<account-id> model source in the plugin settings.'
+        );
+    }
+
     /** Ask one named model source without changing who is on duty. */
     public static function askSource(string $source, string $prompt): string
     {
         require_once self::coreSrc('services/ai/CloudAiService.php');
         require_once self::coreSrc('services/ai/AiGateway.php');
 
-        $source = trim($source);
-        if ($source !== '' && str_starts_with($source, 'cloud:')) {
-            try {
-                $answer = \AiGateway::chat($source, $prompt, 'assistant', 900);
-            } catch (\Throwable $e) {
-                throw new \RuntimeException(self::modelError((string) $e->getMessage()));
-            }
-            if (trim($answer) === '') {
-                throw new \RuntimeException('The AI model returned an empty answer.');
-            }
-            return trim($answer);
-        }
-
-        require_once self::coreSrc('services/ai/AiBindingService.php');
-        $selection = (string) (\AiBindingService::resolve('assistant', 'chat') ?? '');
-        if ($selection === '') {
-            throw new \RuntimeException('No AI model is configured. Enable the PBX Assistant plugin and choose a model, or set a cloud:<account-id> model source in the plugin settings.');
-        }
+        $selection = self::resolveModelSelection($source);
         try {
-            $answer = \AiGateway::chat($selection, $prompt, 'assistant', 900);
+            $answer = \AiGateway::chat($selection, $prompt, 'panel', 900);
         } catch (\Throwable $e) {
-            throw new \RuntimeException(self::modelError((string) $e->getMessage()));
+            $code = ($e instanceof \AiGatewayException) ? $e->errorCode : (string) $e->getMessage();
+            throw new \RuntimeException(self::modelError($code));
         }
         if (trim($answer) === '') {
             throw new \RuntimeException('The AI model returned an empty answer.');
@@ -224,11 +252,14 @@ final class AiEngineer
 
     private static function modelError(string $code): string
     {
+        if (str_starts_with($code, 'AI: ')) {
+            $code = substr($code, 4);
+        }
         $code = preg_match('/^[a-z_]{1,40}$/', $code) ? $code : 'provider_unavailable';
         return match ($code) {
-            'permission_denied' => 'Your role is not allowed to ask the AI assistant.',
-            'feature_disabled' => 'The PBX Assistant plugin, or the Cloud AI plugin, is not enabled.',
-            'binding_unresolved' => 'No AI model is configured. Enable the PBX Assistant plugin and choose a model, or set a cloud:<account-id> model source.',
+            'permission_denied' => 'Your role is not allowed to use the AI gateway.',
+            'feature_disabled' => 'The Cloud AI or Local AI plugin is not enabled under Integrations -> Plugins.',
+            'binding_unresolved' => 'No AI model is configured. Enable a Cloud AI LLM account under AI -> Cloud AI, or set a cloud:<account-id> model source.',
             'connection_unavailable' => 'The configured AI model is not available. Check the Cloud AI account in AI -> Cloud AI.',
             'budget_exceeded' => 'The AI usage limit for this account is reached.',
             'policy_blocked' => 'Cloud AI is blocked by the privacy policy on this server.',

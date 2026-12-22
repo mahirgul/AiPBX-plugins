@@ -256,4 +256,27 @@ $reconcile = AiEngineerCouncil::deliberate(
 );
 assertTrue($reconcile['reviewed'] && $reconcile['agreed'] && $reconcile['reconciled'] && str_contains($reconcile['text'], '10000-12999'), 'Council reconcile path works.');
 
+// 7. Model source resolution: explicit cloud id passes through; "system" falls back cleanly to configured Cloud AI LLM accounts.
+assertTrue(AiEngineer::resolveModelSelection('cloud:openai') === 'cloud:openai', 'Explicit cloud:<account> resolves directly.');
+if (!class_exists('AiBindingService', false)) {
+    eval('class AiBindingService { public static ?string $bound = null; public static function resolve(string $f, string $t, string $s = "global"): ?string { return self::$bound; } }');
+}
+if (!class_exists('CloudAiService', false)) {
+    eval('class CloudAiService { public static array $llm = []; public static function withCap(string $cap): array { return $cap === "llm" ? self::$llm : []; } }');
+}
+AiBindingService::$bound = null;
+CloudAiService::$llm = ['gemini', 'openai'];
+assertTrue(AiEngineer::resolveModelSelection('system') === 'cloud:gemini', '"system" falls back to first configured Cloud AI LLM account.');
+AiBindingService::$bound = 'cloud:openai';
+assertTrue(AiEngineer::resolveModelSelection('system') === 'cloud:openai', '"system" honors legacy assistant/chat binding when configured.');
+AiBindingService::$bound = null;
+CloudAiService::$llm = [];
+$noModelThrew = false;
+try {
+    AiEngineer::resolveModelSelection('system');
+} catch (RuntimeException $e) {
+    $noModelThrew = str_contains($e->getMessage(), 'Cloud AI');
+}
+assertTrue($noModelThrew, '"system" throws clear error when neither binding nor Cloud AI LLM account is configured.');
+
 echo "ai-engineer: all checks passed\n";

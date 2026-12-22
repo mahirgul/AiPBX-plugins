@@ -5,7 +5,7 @@
         "en": "WSS Voice Bridge",
         "tr": "WSS Ses Köprüsü"
     },
-    "version": "0.1.0",
+    "version": "0.1.1",
     "requires_aipbx": "1.85.0",
     "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/wss-voice-bridge",
@@ -31,7 +31,12 @@
     },
     "hooks": {
         "admin_page": {
-            "group": "integrations"
+            "group": "integrations",
+            "label": "WSS Bridge",
+            "label_i18n": {
+                "en": "WSS Bridge",
+                "tr": "WSS Köprü"
+            }
         }
     },
     "settings_schema": []

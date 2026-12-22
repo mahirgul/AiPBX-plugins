@@ -5,7 +5,7 @@
         "en": "AI VoIP Engineer",
         "tr": "AI VoIP Mühendisi"
     },
-    "version": "1.0.1",
+    "version": "1.0.2",
     "author": "Gregory Merriweather (shido6)",
     "author_url": "https://github.com/shido6",
     "type": "community",
@@ -26,7 +26,12 @@
     "hooks": {
         "admin_page": {
             "route": "/plugins/ai-engineer",
-            "group": "ai"
+            "group": "ai",
+            "label": "AI Engineer",
+            "label_i18n": {
+                "en": "AI Engineer",
+                "tr": "AI Mühendisi"
+            }
         },
         "user_page": {
             "label": "AI Engineer",

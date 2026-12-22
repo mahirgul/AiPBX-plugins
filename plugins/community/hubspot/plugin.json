@@ -1,7 +1,7 @@
 {
     "slug": "hubspot",
     "name": "HubSpot Call Log",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "requires_aipbx": "1.82.39",
     "type": "community",
     "category": "integration",
@@ -34,7 +34,8 @@
             "call.completed"
         ],
         "admin_page": {
-            "group": "integrations"
+            "group": "integrations",
+            "label": "HubSpot"
         },
         "settings_validate": true,
         "worker": true

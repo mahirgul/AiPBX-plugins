@@ -254,6 +254,40 @@ $reject = ZammadCti::process(ZammadCti::build('call.ringing', ['linkedid' => '17
     static fn(): array => ['complete' => true, 'status' => 200, 'body' => '{"action":"reject","reason":"busy"}']);
 check($reject['state'] === 'ringing' && str_contains($reject['detail'], 'not applied'), 'A reject from Zammad is noted, the call stays logged.');
 
+// 9b. 0.1.1: who answered, and why a request failed.
+$answered = ['linkedid' => '1706.1', 'direction' => 'inbound', 'did' => '02079460100', 'caller' => ['number' => '7700900123'],
+    'agent_extension' => '1000', 'agent_name' => 'Jane Doe'];
+check(ZammadCti::build('call.answered', $answered)['user'] === 'Jane Doe', 'Inbound answer: the agent\'s name from AiPBX when the extension is not mapped.');
+check(ZammadCti::build('call.answered', ['agent_extension' => '1001'] + $answered, ['agents' => ['1001' => 'agent2@example.com']])['user'] === 'agent2@example.com', 'A mapped login wins (Zammad also finds the agent by it).');
+check(!isset(ZammadCti::build('call.answered', ['direction' => 'outbound', 'callee' => ['number' => '1']] + $answered)['user']), 'Outbound answer: still no user.');
+check(!isset(ZammadCti::build('call.answered', ['agent_name' => ''] + $answered)['user']), 'An AiPBX without agent_name: as before.');
+
+$why = ZammadCti::process(ZammadCti::build('call.ringing', ['linkedid' => '1707.1'] + $data), null,
+    static fn(): array => ['complete' => false, 'status' => 0, 'body' => '', 'error' => 'Zammad host could not be resolved.']);
+check($why['state'] === 'failed' && $why['detail'] === 'Zammad host could not be resolved.', 'The delivery log says why Zammad was not reached.');
+$bad = ZammadCti::process(ZammadCti::build('call.ringing', ['linkedid' => '1708.1'] + $data), null,
+    static fn(): array => ['complete' => true, 'status' => 502, 'body' => '<html>Bad Gateway</html>']);
+check($bad['status'] === 502 && !isset($bad['detail']), 'An HTTP error is shown by its status, not twice.');
+
+$blocked = ZammadCti::executeHttp('https://127.0.0.1/api/v1/cti/Abcdefghijklmnop1234', false, []);
+check($blocked['complete'] === false && $blocked['error'] === 'Blocked Zammad server address.', 'A refused address comes back as an error, not an exception (the sandbox would hide it).');
+$http = ZammadCti::executeHttp('http://zammad.example.com/api/v1/cti/Abcdefghijklmnop1234', false, []);
+check($http['complete'] === false && str_contains($http['error'], 'https://'), 'Plain HTTP without the setting: an error too.');
+check(ZammadCti::transferError(60) === 'TLS with Zammad failed: check its certificate (name and issuer).'
+    && ZammadCti::transferError(CURLE_OPERATION_TIMEDOUT) === 'Zammad did not answer in time.'
+    && ZammadCti::transferError(9999) === 'Zammad did not answer (cURL error 9999).', 'cURL failures in plain words, never with the URL.');
+try {
+    ZammadCti::testConnection(static fn(): array => ['complete' => false, 'status' => 0, 'body' => '', 'error' => 'Could not connect to Zammad.']);
+    throw new LogicException('An unreachable Zammad must fail the test.');
+} catch (RuntimeException $e) {
+    check(str_starts_with($e->getMessage(), 'Could not connect to Zammad.'), 'The connection test names the reason: ' . $e->getMessage());
+}
+ZammadCti::handle('call.ringing', ['data' => ['linkedid' => '1709.1'] + $data], $settings,
+    static fn(): never => throw new RuntimeException('Isolated plugin service down.'));
+$last = PluginManager::log()[array_key_last(PluginManager::log())];
+check($last['event'] === 'newCall' && $last['from'] === '447700900123' && $last['to'] === '442079460100' && $last['detail'] === 'Isolated plugin service down.',
+    'An exception is logged with the Zammad event and the numbers: ' . json_encode($last));
+
 // 10. SSRF guard and DNS pinning (RFC 1918 LAN / IPv6 ULA allowed; loopback/link-local/IMDS/multicast blocked).
 foreach ([
     'https://10.0.0.5/api/v1/cti/Abcdefghijklmnop1234',

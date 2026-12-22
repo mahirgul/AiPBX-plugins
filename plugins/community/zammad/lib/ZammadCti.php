@@ -275,8 +275,13 @@ final class ZammadCti
                 if ($agent !== '') {
                     $p['answeringNumber'] = $agent;
                     // Zammad writes `user` over the called party's name; outbound that is the customer.
+                    // Inbound it is who answered in the caller log: the mapped login (Zammad also finds
+                    // the agent by it), else the user's name from AiPBX (agent_name, AiPBX with it only).
+                    $name = $str($data['agent_name'] ?? '');
                     if ($direction === 'in' && isset($agents[$agent])) {
                         $p['user'] = $agents[$agent];
+                    } elseif ($direction === 'in' && $name !== '') {
+                        $p['user'] = mb_substr($name, 0, 120);
                     }
                 }
                 break;
@@ -299,7 +304,7 @@ final class ZammadCti
      * second one would restart its talk time.
      *
      * @param array<string, string> $params from build()
-     * @param callable(array<string, string>): array{complete: bool, status: int, body: string} $send
+     * @param callable(array<string, string>): array{complete: bool, status: int, body: string, error?: string} $send
      * @return array{state: ?string, result: string, status?: int, detail?: string}
      */
     public static function process(array $params, ?string $state, callable $send): array
@@ -317,9 +322,12 @@ final class ZammadCti
             'result' => $ok ? 'sent' : 'error', 'status' => $status];
         $body = json_decode((string) ($http['body'] ?? ''), true);
         if (!$ok) {
-            $out['detail'] = is_array($body) && is_string($body['error'] ?? null)
-                ? mb_substr($body['error'], 0, 200)
-                : (empty($http['complete']) ? 'Zammad did not answer.' : "HTTP {$status}");
+            // An HTTP status without Zammad's own error text is shown by its status alone.
+            if (is_array($body) && is_string($body['error'] ?? null)) {
+                $out['detail'] = mb_substr($body['error'], 0, 200);
+            } elseif (empty($http['complete'])) {
+                $out['detail'] = is_string($http['error'] ?? null) && $http['error'] !== '' ? mb_substr($http['error'], 0, 200) : 'Zammad did not answer.';
+            }
         } elseif (is_array($body) && is_string($body['action'] ?? null)) {
             // reject (blocked caller) and dial (outbound caller ID) need the PBX to wait for
             // Zammad before routing the call; events are asynchronous, so they are only noted.
@@ -329,18 +337,24 @@ final class ZammadCti
     }
 
     /**
-     * POST the event to Zammad. Runs inside the plugin's sandbox when the PBX isolates it.
+     * POST the event to Zammad. Runs inside the plugin's sandbox when the PBX isolates it, where an
+     * exception only reaches the PBX as "Internal plugin error": a refused address or a failed
+     * transfer comes back as `error` (never the URL, which holds the token).
      *
      * @param array<string, mixed> $params
-     * @return array{complete: bool, status: int, body: string}
+     * @return array{complete: bool, status: int, body: string, error?: string}
      */
     public static function executeHttp(string $url, bool $allowHttp, array $params): array
     {
-        $target = self::resolveSafeTarget($url, $allowHttp);
+        try {
+            $target = self::resolveSafeTarget($url, $allowHttp);
+        } catch (InvalidArgumentException | RuntimeException $e) {
+            return ['complete' => false, 'status' => 0, 'body' => '', 'error' => $e->getMessage()];
+        }
         $body = '';
         $curl = curl_init($target['url']);
         if ($curl === false) {
-            throw new RuntimeException('HTTP client could not be initialized.');
+            return ['complete' => false, 'status' => 0, 'body' => '', 'error' => 'HTTP client could not be initialized.'];
         }
         $curlOpts = [
             CURLOPT_POST => true,
@@ -368,12 +382,30 @@ final class ZammadCti
         }
         curl_setopt_array($curl, $curlOpts);
         $complete = curl_exec($curl) !== false;
-        return ['complete' => $complete, 'status' => (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'body' => $body];
+        $out = ['complete' => $complete, 'status' => (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'body' => $body];
+        if (!$complete) {
+            $out['error'] = self::transferError(curl_errno($curl));
+        }
+        return $out;
+    }
+
+    /** Why a request did not get an answer, without cURL's own text (it can name the URL). */
+    public static function transferError(int $errno): string
+    {
+        return match ($errno) {
+            CURLE_OPERATION_TIMEDOUT => 'Zammad did not answer in time.',
+            CURLE_COULDNT_RESOLVE_HOST => 'Zammad host could not be resolved.',
+            CURLE_COULDNT_CONNECT => 'Could not connect to Zammad.',
+            // 35 handshake, 51/60 certificate not trusted or wrong name, 77 CA file (PHP lacks some names)
+            35, 51, 60, 77 => 'TLS with Zammad failed: check its certificate (name and issuer).',
+            CURLE_WRITE_ERROR => 'Zammad answered with more than expected.',
+            default => "Zammad did not answer (cURL error {$errno}).",
+        };
     }
 
     /**
      * @param array<string, mixed> $params
-     * @return array{complete: bool, status: int, body: string}
+     * @return array{complete: bool, status: int, body: string, error?: string}
      */
     public static function send(string $url, bool $allowHttp, array $params): array
     {
@@ -382,7 +414,11 @@ final class ZammadCti
             && method_exists('PluginManager', 'callServiceHook')
             && PluginManager::isServiceEnforced(self::SLUG)) {
             $res = PluginManager::callServiceHook(self::SLUG, 'httpRequest', ['url' => $url, 'allow_http' => $allowHttp, 'params' => $params], 6000);
-            return ['complete' => !empty($res['complete']), 'status' => (int) ($res['status'] ?? 0), 'body' => (string) ($res['body'] ?? '')];
+            $out = ['complete' => !empty($res['complete']), 'status' => (int) ($res['status'] ?? 0), 'body' => (string) ($res['body'] ?? '')];
+            if (is_string($res['error'] ?? null) && $res['error'] !== '') {
+                $out['error'] = mb_substr($res['error'], 0, 200);
+            }
+            return $out;
         }
         return self::executeHttp($url, $allowHttp, $params);
     }
@@ -399,7 +435,8 @@ final class ZammadCti
         $status = (int) ($http['status'] ?? 0);
         $error = json_decode((string) ($http['body'] ?? ''), true)['error'] ?? null;
         if (empty($http['complete'])) {
-            throw new RuntimeException('Zammad did not answer. Check the address and that the PBX can reach it.');
+            $why = is_string($http['error'] ?? null) && $http['error'] !== '' ? mb_substr($http['error'], 0, 200) . ' ' : 'Zammad did not answer. ';
+            throw new RuntimeException($why . 'Check the address and that the PBX can reach it.');
         }
         if ($status === 401) {
             throw new RuntimeException('Zammad refused the token. Copy the endpoint again from Zammad.');
@@ -423,6 +460,7 @@ final class ZammadCti
         if (($settings['send_calls'] ?? '') !== '1' || !isset(self::EVENTS[$eventName])) {
             return;
         }
+        $params = null;
         try {
             $allowHttp = ($settings['allow_http'] ?? '') === '1';
             $url = self::endpoint((string) ($settings['endpoint'] ?? ''), $allowHttp);
@@ -443,7 +481,10 @@ final class ZammadCti
             $entry = ['at' => time(), 'event' => $params['event'], 'direction' => $params['direction'],
                 'from' => $params['from'], 'to' => $params['to']] + $res;
         } catch (Throwable $e) {
-            $entry = ['at' => time(), 'event' => $eventName, 'result' => 'error', 'detail' => mb_substr($e->getMessage(), 0, 200)];
+            $entry = ['at' => time(), 'event' => self::EVENTS[$eventName], 'result' => 'error', 'detail' => mb_substr($e->getMessage(), 0, 200)];
+            if (is_array($params)) {
+                $entry += ['direction' => $params['direction'], 'from' => $params['from'], 'to' => $params['to']];
+            }
         }
         try {
             PluginManager::kvSet(self::SLUG, 'log', bin2hex(random_bytes(8)), $entry);

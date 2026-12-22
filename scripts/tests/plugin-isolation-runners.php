@@ -145,8 +145,14 @@ try {
                 ];
                 foreach ($bad as $req) {
                     $res = $client->callHook($slug, 'httpRequest', $req + ['params' => ['event' => 'newCall']]);
-                    if ($res['ok'] || $res['status'] !== 500) {
-                        failIsolationCheck('zammad runner accepted ' . $req['url']);
+                    // Refused either way: the hook failed, or (0.1.1) it answered "not sent" with the
+                    // reason, which the PBX shows to the admin instead of "Internal plugin error".
+                    $refused = $res['ok']
+                        ? (($res['json']['complete'] ?? null) === false && ($res['json']['status'] ?? null) === 0
+                            && is_string($res['json']['error'] ?? null) && $res['json']['error'] !== '')
+                        : $res['status'] === 500;
+                    if (!$refused) {
+                        failIsolationCheck('zammad runner accepted ' . $req['url'] . ': ' . json_encode($res));
                     }
                 }
                 // Optional, outside CI: a reachable Zammad (ZAMMAD_TEST_ENDPOINT=http(s)://…/api/v1/cti/<token>).

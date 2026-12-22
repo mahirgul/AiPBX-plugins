@@ -1,0 +1,144 @@
+{
+    "slug": "ai-engineer",
+    "name": "AI VoIP Engineer",
+    "name_i18n": {
+        "en": "AI VoIP Engineer",
+        "tr": "AI VoIP Mühendisi"
+    },
+    "version": "1.0.0",
+    "author": "Gregory Merriweather (shido6)",
+    "author_url": "https://github.com/shido6",
+    "type": "community",
+    "category": "ai",
+    "icon": "fas fa-user-gear u-primary",
+    "icon_style": "color: #a855f7;",
+    "description": "Two AI engineers watch the PBX: Aster on duty and Sage on relief. They read health results, record deduplicated notices, and answer questions about the phone system.",
+    "description_i18n": {
+        "en": "Two AI engineers watch the PBX: Aster on duty and Sage on relief. They read health results, record deduplicated notices, and answer questions about the phone system.",
+        "tr": "İki AI mühendis santrali izler: nöbetteki Aster ve yedekteki Sage. Sağlık sonuçlarını okur, tekrarlanmayan bildirimler kaydeder ve telefon sistemi hakkındaki soruları yanıtlar."
+    },
+    "requires_aipbx": "1.84.0",
+    "tables": [
+        "plg_ai_engineer_notices",
+        "plg_ai_engineer_turns"
+    ],
+    "scopes": [],
+    "hooks": {
+        "admin_page": {
+            "route": "/plugins/ai-engineer",
+            "group": "ai"
+        },
+        "user_page": {
+            "label": "AI Engineer",
+            "label_i18n": {
+                "en": "AI Engineer",
+                "tr": "AI Mühendisi"
+            },
+            "icon": "fas fa-user-gear"
+        },
+        "worker": true,
+        "settings_validate": true
+    },
+    "settings_schema": [
+        {
+            "key": "enabled",
+            "type": "boolean",
+            "default": "0",
+            "label": "Enable AI engineers",
+            "label_i18n": {
+                "tr": "AI mühendisleri etkinleştir"
+            },
+            "help": "When this is off, the engineers do not chat, watch health results, or record notices."
+        },
+        {
+            "key": "name",
+            "type": "text",
+            "default": "Aster",
+            "label": "On-duty name",
+            "label_i18n": {
+                "tr": "Nöbetteki ad"
+            },
+            "help": "Shown on the pages and used in the model prompt. 1 to 30 letters or numbers."
+        },
+        {
+            "key": "relief_name",
+            "type": "text",
+            "default": "Sage",
+            "label": "Relief name",
+            "label_i18n": {
+                "tr": "Yedek ad"
+            },
+            "help": "Covers the relief window and reviews answers when the council is on."
+        },
+        {
+            "key": "relief_enabled",
+            "type": "boolean",
+            "default": "1",
+            "label": "Enable relief engineer",
+            "label_i18n": {
+                "tr": "Yedek mühendisi etkinleştir"
+            },
+            "help": "When this is on, the relief engineer takes the shift inside the relief hours."
+        },
+        {
+            "key": "model_source",
+            "type": "text",
+            "default": "system",
+            "label": "On-duty model",
+            "label_i18n": {
+                "tr": "Nöbetteki model"
+            },
+            "help": "Use \"system\" for the PBX Assistant model, or a Cloud AI account id such as \"cloud:openai\"."
+        },
+        {
+            "key": "relief_model_source",
+            "type": "text",
+            "default": "system",
+            "label": "Relief model",
+            "label_i18n": {
+                "tr": "Yedek model"
+            },
+            "help": "Use \"system\" for the PBX Assistant model, or a Cloud AI account id such as \"cloud:openai\"."
+        },
+        {
+            "key": "relief_hours",
+            "type": "text",
+            "default": "22:00-07:00",
+            "label": "Relief hours",
+            "label_i18n": {
+                "tr": "Yedek saatleri"
+            },
+            "help": "HH:MM-HH:MM. The window may cross midnight."
+        },
+        {
+            "key": "quiet_hours",
+            "type": "text",
+            "default": "22:00-07:00",
+            "label": "Quiet hours",
+            "label_i18n": {
+                "tr": "Sessiz saatler"
+            },
+            "help": "Warn and critical notice e-mails are only sent outside this window. This is separate from the relief hours."
+        },
+        {
+            "key": "notice_email",
+            "type": "boolean",
+            "default": "1",
+            "label": "E-mail notices",
+            "label_i18n": {
+                "tr": "E-posta bildirimleri"
+            },
+            "help": "E-mail warn and critical notices to active admins outside quiet hours. Info notices stay on the portal page only."
+        },
+        {
+            "key": "council",
+            "type": "boolean",
+            "default": "1",
+            "label": "Council review",
+            "label_i18n": {
+                "tr": "Konsey incelemesi"
+            },
+            "help": "Let the other engineer review each answer first. Off means the on-duty engineer answers directly."
+        }
+    ]
+}

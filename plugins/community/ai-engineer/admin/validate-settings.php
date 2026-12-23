@@ -26,4 +26,14 @@ return static function (array $settings): void {
             throw new \RuntimeException($label . ' must be HH:MM-HH:MM (the window may cross midnight).');
         }
     }
+    $mode = trim((string) ($settings['opencode_mode'] ?? 'disabled'));
+    if ($mode !== '' && !in_array($mode, ['disabled', 'approval', 'automatic'], true)) {
+        throw new \RuntimeException('Opencode mode must be disabled, approval or automatic.');
+    }
+    foreach (['opencode_model' => 'On-duty opencode model', 'relief_opencode_model' => 'Relief opencode model'] as $key => $label) {
+        $value = trim((string) ($settings[$key] ?? ''));
+        if ($value !== '' && !preg_match('/^[a-z0-9][a-z0-9._-]{0,31}\/[A-Za-z0-9][A-Za-z0-9._\/:-]{0,120}(#[A-Za-z0-9._-]{1,24})?$/', $value)) {
+            throw new \RuntimeException($label . ' must be provider/model, for example openai/gpt-5.4-mini, xai/grok-4.5 or opencode/big-pickle.');
+        }
+    }
 };

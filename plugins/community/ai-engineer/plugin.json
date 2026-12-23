@@ -5,17 +5,17 @@
         "en": "AI VoIP Engineer",
         "tr": "AI VoIP Mühendisi"
     },
-    "version": "1.0.2",
+    "version": "1.2.0",
     "author": "Gregory Merriweather (shido6)",
     "author_url": "https://github.com/shido6",
     "type": "community",
     "category": "ai",
     "icon": "fas fa-user-gear u-primary",
     "icon_style": "color: #a855f7;",
-    "description": "Two AI engineers watch the PBX: Aster on duty and Sage on relief. They read health results, record deduplicated notices, and answer questions about the phone system.",
+    "description": "Two AI engineers for your phone system: Aster on duty and Sage on relief. They learn your business through six plain onboarding questions, read health results, call quality data and the official Asterisk docs, record deduplicated notices, and make supported changes when an administrator asks in plain language. An optional opencode layer runs real diagnostic work behind the engineers, with an explicit toggle, an audit trail, active-call protection and undo.",
     "description_i18n": {
-        "en": "Two AI engineers watch the PBX: Aster on duty and Sage on relief. They read health results, record deduplicated notices, and answer questions about the phone system.",
-        "tr": "İki AI mühendis santrali izler: nöbetteki Aster ve yedekteki Sage. Sağlık sonuçlarını okur, tekrarlanmayan bildirimler kaydeder ve telefon sistemi hakkındaki soruları yanıtlar."
+        "en": "Two AI engineers for your phone system: Aster on duty and Sage on relief. They learn your business through six plain onboarding questions, read health results, call quality data and the official Asterisk docs, record deduplicated notices, and make supported changes when an administrator asks in plain language. An optional opencode layer runs real diagnostic work behind the engineers, with an explicit toggle, an audit trail, active-call protection and undo.",
+        "tr": "Telefon sisteminiz için iki AI mühendis: nöbetteki Aster ve yedekteki Sage. İşinizi altı sade soruyla öğrenir, sağlık sonuçlarını, çağrı kalitesi verilerini ve resmi Asterisk belgelerini okur, tekrarlanmayan bildirimler kaydeder ve yönetici sade dille sorduğunda desteklenen değişiklikleri yapar. İsteğe bağlı bir opencode katmanı mühendislerin arkasında gerçek tanılama işi yapar; açık bir anahtar, denetim kaydı, aktif çağrı koruması ve geri alma ile."
     },
     "requires_aipbx": "1.84.0",
     "tables": [
@@ -144,6 +144,41 @@
                 "tr": "Konsey incelemesi"
             },
             "help": "Let the other engineer review each answer first. Off means the on-duty engineer answers directly."
+        },
+        {
+            "key": "opencode_mode",
+            "type": "select",
+            "default": "disabled",
+            "label": "Opencode work mode",
+            "label_i18n": {
+                "tr": "Opencode çalışma modu"
+            },
+            "options": {
+                "disabled": "Off (default) - the engineers answer through the Cloud AI account",
+                "approval": "Approval - opencode works, each change waits for Apply",
+                "automatic": "Automatic - opencode applies safe changes through the guard"
+            },
+            "help": "Opencode runs on the server. Off by default. The default model is the free opencode model and works without an API key, but it is limited until you add a real paid key and set a paid model. Even in automatic mode, a change waits while calls are active."
+        },
+        {
+            "key": "opencode_model",
+            "type": "text",
+            "default": "opencode/big-pickle",
+            "label": "On-duty opencode model",
+            "label_i18n": {
+                "tr": "Nöbetteki opencode modeli"
+            },
+            "help": "provider/model for the on-duty engineer. The default opencode/big-pickle is free and needs no API key, but it is limited. Use a paid model such as openai/gpt-5.4-mini or xai/grok-4.5 after you add a real API key. A paid model without a key falls back to the free model."
+        },
+        {
+            "key": "relief_opencode_model",
+            "type": "text",
+            "default": "opencode/big-pickle",
+            "label": "Relief opencode model",
+            "label_i18n": {
+                "tr": "Yedek opencode modeli"
+            },
+            "help": "provider/model for the relief engineer. It can use a different provider or the same one as the on-duty engineer. The free default is limited until a real paid API key and paid model are set."
         }
     ]
 }

@@ -33,6 +33,11 @@ class ExtensionService
         self::$saved[] = $data;
         return ['success' => true, 'message' => 'Extension ' . ($data['extension'] ?? '') . ' saved.'];
     }
+
+    public static function removeExtension(int $userId, string $csrf): array
+    {
+        return ['success' => true, 'message' => 'Extension removed.'];
+    }
 }
 
 final class FakeTurnStmt
@@ -76,6 +81,12 @@ final class FakeTurnStmt
             $this->lastResult = $this->rows[$turnId] ?? false;
             return true;
         }
+        if (str_contains($this->sql, 'FROM sys_users WHERE extension = ?')) {
+            global $fakeExtensionRows;
+            $ext = (string) ($params[0] ?? '');
+            $this->lastResult = $fakeExtensionRows[$ext] ?? false;
+            return true;
+        }
         if (str_starts_with(trim($this->sql), 'UPDATE')) {
             $turnId = (string) $params[count($params) - 1];
             if (isset($this->rows[$turnId])) {
@@ -100,6 +111,8 @@ final class FakeTurnStmt
     }
 }
 
+$fakeExtensionRows = [];
+$fakeExecQueries = [];
 $fakeTurnRows = [];
 $fakeDb = new class ($fakeTurnRows) {
     /** @var array<string, array<string, mixed>> */
@@ -115,6 +128,13 @@ $fakeDb = new class ($fakeTurnRows) {
     {
         return new FakeTurnStmt($query, $this->rows);
     }
+
+    public function exec(string $query): int|false
+    {
+        global $fakeExecQueries;
+        $fakeExecQueries[] = $query;
+        return 0;
+    }
 };
 
 function getDB(): object
@@ -128,10 +148,83 @@ class PluginManager
     /** @var array<string, mixed> */
     public static array $settings = ['enabled' => '1', 'name' => 'Aster', 'relief_name' => 'Sage'];
 
+    /** @var array<string, array<string, array<string, mixed>>> */
+    public static array $kv = [];
+
     /** @return array<string, mixed> */
     public static function getAllSettings(string $slug, bool $decrypt = false): array
     {
         return self::$settings;
+    }
+
+    /** @return array<string, mixed>|null */
+    public static function kvGet(string $slug, string $collection, string $itemKey): ?array
+    {
+        $value = self::$kv[$slug][$collection][$itemKey] ?? null;
+        return is_array($value) ? ['value' => $value] : null;
+    }
+
+    public static function kvSet(string $slug, string $collection, string $itemKey, mixed $value): void
+    {
+        self::$kv[$slug][$collection][$itemKey] = $value;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public static function kvList(string $slug, string $collection, int $limit = 100): array
+    {
+        $out = [];
+        foreach (self::$kv[$slug][$collection] ?? [] as $key => $value) {
+            $out[] = ['key' => $key, 'value' => $value];
+        }
+        return $out;
+    }
+
+    public static function kvDelete(string $slug, string $collection, string $itemKey): bool
+    {
+        unset(self::$kv[$slug][$collection][$itemKey]);
+        return true;
+    }
+}
+
+class HealthService
+{
+    /** @var array<string, array<string, mixed>> */
+    public static array $checks = [];
+
+    /** @return array<string, array<string, mixed>> */
+    public static function checks(): array
+    {
+        return self::$checks;
+    }
+}
+
+class CallQualityService
+{
+    /** @var array<string, mixed> */
+    public static array $status = ['capture' => false, 'last_rtcp' => null];
+    /** @var list<array<string, mixed>> */
+    public static array $summary = [];
+
+    /** @return array<string, mixed> */
+    public static function status(): array
+    {
+        return self::$status;
+    }
+
+    /** @return list<array<string, mixed>> */
+    public static function summary(int $hours = 24): array
+    {
+        return self::$summary;
+    }
+}
+
+class AsteriskHelper
+{
+    public static ?int $active = null;
+
+    public static function activeCallCount(): ?int
+    {
+        return self::$active;
     }
 }
 
@@ -211,10 +304,15 @@ assertTrue(str_contains((string) ($exec['safe_message'] ?? ''), '[shown once]'),
 $lastAudit = $auditEntries[array_key_last($auditEntries)];
 assertTrue(!str_contains((string) $lastAudit['label'], $generatedPass), 'Audit log must NEVER contain plaintext SIP password.');
 
-// 5. Turn ledger blocks cross-user replay (IDOR protection) and stores reviewer_source.
+// 5. Turn ledger blocks cross-user replay (IDOR protection), upgrades an old table, and stores reviewer_source.
 $_SESSION['user_id'] = 1;
 $turnId = 'turn-12345678';
 assertTrue(AiEngineerTurn::begin($turnId, '', 'hello', $duty) === null, 'First owner claims turn.');
+$schemaProp = new ReflectionProperty(AiEngineerTurn::class, 'schemaChecked');
+$schemaProp->setValue(null, false);
+$fakeExecQueries = [];
+AiEngineerTurn::ensureSchema();
+assertTrue(count($fakeExecQueries) === 1 && str_contains($fakeExecQueries[0], 'ADD COLUMN user_id'), 'Old turns table without user_id gets the column added once.');
 AiEngineerTurn::finish($turnId, ['success' => true, 'message' => 'safe answer', 'council' => ['with' => 'Sage', 'reviewed' => true, 'agreed' => true, 'reconciled' => false]], $duty, 'system', 'cloud:openai');
 assertTrue(($fakeTurnRows[$turnId]['reviewer_source'] ?? '') === 'cloud:openai', 'reviewer_source is persisted in turn ledger.');
 $sameUserReplay = AiEngineerTurn::begin($turnId, '', 'hello', $duty);
@@ -278,5 +376,289 @@ try {
     $noModelThrew = str_contains($e->getMessage(), 'Cloud AI');
 }
 assertTrue($noModelThrew, '"system" throws clear error when neither binding nor Cloud AI LLM account is configured.');
+
+// 8. Handover documents: brief, systems map and notes save to KV, feed the prompt, and score readiness.
+$_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'admin-csrf-1', 'username' => 'admin'];
+$emptyReadiness = AiEngineerReadiness::report();
+assertTrue($emptyReadiness['score'] === 0 && in_array('business brief', $emptyReadiness['missing'], true), 'Empty install has readiness 0 with missing handover.');
+
+AiEngineerKnowledge::save('brief', "# Brief\n\n" . str_repeat('We answer calls for dental clinics. ', 20));
+AiEngineerKnowledge::save('systems', "# Systems\n\n## 1. What this PBX is for\nMain line.\n\n## 2. Carriers and trunks\nCarrier A.\n\n## 3. Connected systems\nCRM.\n");
+AiEngineerKnowledge::save('agents', "# Notes\n\nCarrier drops OPTIONS at 30 s; normal.\n");
+assertTrue(AiEngineerKnowledge::status('brief')['exists'], 'Brief exists after save.');
+assertTrue(AiEngineerKnowledge::status('systems')['sections'] === 3, 'Systems map counts three template sections.');
+$fullReadiness = AiEngineerReadiness::report();
+assertTrue($fullReadiness['score'] === 100 && $fullReadiness['missing'] === [], 'Brief + systems + notes gives readiness 100.');
+
+$dutyForPrompt = ['key' => 'greg', 'name' => 'Aster', 'source' => 'system', 'relief' => false];
+$prompt = AiEngineer::promptFor('Why do calls drop?', [], $dutyForPrompt);
+assertTrue(str_contains($prompt, 'ONBOARDING BRIEF:') && str_contains($prompt, 'SYSTEMS DOCUMENTATION:'), 'Prompt includes the handover documents.');
+assertTrue(str_contains($prompt, 'Carrier drops OPTIONS'), 'Prompt includes engineer notes (AGENTS.md).');
+assertTrue(str_contains($prompt, 'Observability coverage'), 'Prompt includes the observability block.');
+
+AiEngineerKnowledge::remove('systems');
+assertTrue(!AiEngineerKnowledge::exists('systems'), 'Document can be removed.');
+
+// 9. Onboarding: six plain questions write answers into the brief and skip them next time.
+AiEngineerKnowledge::save('brief', '# Existing brief\n\nKept text.\n');
+$_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'admin-csrf-1', 'username' => 'admin'];
+$start = AiEngineerOnboarding::handle('onboard me');
+assertTrue(is_string($start) && str_contains($start, 'Question 1 of 6'), 'onboard me starts the six-question interview.');
+$reply = AiEngineerOnboarding::handle('We run a dental clinic and patients call us.');
+assertTrue(is_string($reply) && str_contains($reply, 'Question 2 of 6'), 'Answer advances to the next question.');
+assertTrue(str_contains(AiEngineerKnowledge::text('brief'), 'Kept text.'), 'Onboarding keeps the existing brief text.');
+assertTrue(str_contains(AiEngineerKnowledge::text('brief'), 'dental clinic'), 'Onboarding writes the answer into the brief.');
+$question = AiEngineerOnboarding::handle('Why is the trunk down?');
+assertTrue($question === null, 'A real question is not swallowed as an onboarding answer.');
+$paused = AiEngineerOnboarding::handle('later');
+assertTrue(is_string($paused) && str_contains($paused, 'Paused') && !AiEngineerOnboarding::active(), 'later pauses onboarding and keeps answers.');
+$resume = AiEngineerOnboarding::handle('onboard me');
+assertTrue(is_string($resume) && str_contains($resume, 'Question 2 of 6'), 'Resume skips the answered question.');
+AiEngineerOnboarding::cancel();
+
+// 10. Asterisk reference docs: clean, sections, sync with a fake fetcher, search and prompt context.
+$md = "---\ntitle: PJSIP through NAT\n---\n\n# PJSIP through NAT\n\nOne-way audio is usually a NAT problem. Check external_media_address and the RTP port range 10000-12999.\n\n## Configuration\n\nSet external_address on the transport so the SDP answers carry the public address.\n";
+$cleaned = AiEngineerAsteriskDocs::clean($md);
+assertTrue(!str_contains($cleaned, 'title: PJSIP') && str_contains($cleaned, 'One-way audio'), 'Docs clean strips frontmatter and keeps prose.');
+$parsed = AiEngineerAsteriskDocs::sections($cleaned, 'PJSIP through NAT');
+assertTrue(count($parsed) >= 2, 'Docs sections split at headings.');
+$pageBody = $cleaned . '\n\n' . str_repeat('Additional detail about RTP media and NAT traversal for SIP calls. ', 6);
+$synced = AiEngineerAsteriskDocs::sync(static fn(string $url): array => ['ok' => true, 'body' => $pageBody, 'error' => '']);
+assertTrue($synced['saved'] === count(AiEngineerAsteriskDocs::PAGES), 'Fake fetch fills every curated page.');
+$docStatus = AiEngineerAsteriskDocs::status();
+assertTrue($docStatus['ready'] && $docStatus['pages'] === $docStatus['catalog'], 'Docs status is ready after sync.');
+$hits = AiEngineerAsteriskDocs::search('why is there one-way audio?');
+assertTrue($hits !== [] && str_contains($hits[0]['url'], 'docs.asterisk.org'), 'One-way audio question finds a cited Asterisk doc excerpt.');
+assertTrue(AiEngineerAsteriskDocs::search('good morning') === [], 'Small talk does not drag docs into the prompt.');
+assertTrue(str_contains(AiEngineerAsteriskDocs::contextFor('one-way audio'), 'CC BY-SA 3.0 US'), 'Docs context carries its licence.');
+$obs = AiEngineerObservability::report();
+assertTrue($obs['score'] > 0 && count($obs['parts']) === 6, 'Observability scores the readable sources.');
+AiEngineerAsteriskDocs::remove();
+assertTrue(!AiEngineerAsteriskDocs::status()['ready'], 'Docs cache can be removed.');
+
+// 11. Observability reads core health results into the prompt when HealthService exists.
+HealthService::$checks = [
+    'asterisk' => ['status' => 'ok', 'message' => 'running', 'checked_at' => '2026-12-22 10:00:00'],
+    'trunks' => ['status' => 'warn', 'message' => 'Trunk 1 not registered', 'checked_at' => '2026-12-22 10:00:00'],
+];
+$live = AiEngineerObservability::liveContext();
+assertTrue(str_contains($live, 'Trunk 1 not registered'), 'Live health snapshot is injected into the engineer prompt.');
+$healthPrompt = AiEngineerObservability::promptContext();
+assertTrue(str_contains($healthPrompt, 'warning'), 'Observability prompt notes a warning health state.');
+
+// 12. Admin actions: save_doc and add_note work through the action handler.
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'tok-123', 'username' => 'admin'];
+$_POST = ['ai_action' => 'save_doc', 'csrf_token' => 'tok-123', 'doc' => 'brief', 'doc_text' => "# Brief\n\n" . str_repeat('Warehouse line forwards to 105. ', 20)];
+$adminAction = require dirname(__DIR__) . '/admin/action.php';
+$saveRes = $adminAction('ai-engineer', ['enabled' => '1']);
+assertTrue(isset($saveRes['message']) && str_contains(AiEngineerKnowledge::text('brief'), 'Warehouse line forwards'), 'Admin save_doc saves the brief.');
+$_POST = ['ai_action' => 'add_note', 'csrf_token' => 'tok-123', 'note_title' => 'Test note', 'note_body' => 'Warehouse line forwards to 105.'];
+$noteRes = $adminAction('ai-engineer', ['enabled' => '1']);
+assertTrue(isset($noteRes['message']) && str_contains(AiEngineerKnowledge::recentLog(), 'Warehouse line forwards to 105.'), 'Admin add_note writes a captain\'s log entry.');
+assertTrue(method_exists('AiEngineerAsteriskDocs', 'sync'), 'Docs sync action exists.');
+
+// 13. Opencode settings, models and workspace.
+$validate([
+    'name' => 'Aster', 'relief_name' => 'Sage',
+    'model_source' => 'system', 'relief_model_source' => 'system',
+    'relief_hours' => '22:00-07:00', 'quiet_hours' => '22:00-07:00',
+    'opencode_mode' => 'automatic',
+    'opencode_model' => 'openai/gpt-5.4-mini',
+    'relief_opencode_model' => 'opencode/big-pickle',
+]);
+$badModeThrew = false;
+try {
+    $validate(['name' => 'Aster', 'relief_name' => 'Sage', 'opencode_mode' => 'wild']);
+} catch (RuntimeException $e) {
+    $badModeThrew = true;
+}
+assertTrue($badModeThrew, 'Invalid opencode mode is rejected.');
+$badModelThrew = false;
+try {
+    $validate(['name' => 'Aster', 'relief_name' => 'Sage', 'opencode_model' => 'not a model']);
+} catch (RuntimeException $e) {
+    $badModelThrew = true;
+}
+assertTrue($badModelThrew, 'Invalid opencode model is rejected.');
+PluginManager::$settings['opencode_mode'] = 'approval';
+PluginManager::$settings['opencode_model'] = 'openai/gpt-5.4-mini';
+PluginManager::$settings['relief_opencode_model'] = 'xai/grok-4.5';
+$ocSettings = AiEngineer::settings();
+assertTrue($ocSettings['opencode_mode'] === 'approval', 'Opencode mode is read from settings.');
+assertTrue(AiEngineerOpencode::enabled($ocSettings), 'Opencode is enabled in approval mode.');
+assertTrue(AiEngineerOpencode::mode(['opencode_mode' => 'disabled']) === 'disabled', 'Disabled mode stays off.');
+$reliefDuty = ['key' => 'relief', 'name' => 'Sage', 'source' => 'system', 'relief' => true];
+assertTrue(AiEngineerOpencode::DEFAULT_MODEL === AiEngineerOpencode::FREE_MODEL && AiEngineerOpencode::isFreeModel(AiEngineerOpencode::FREE_MODEL), 'The default opencode model is the free model.');
+assertTrue(AiEngineerOpencode::isFreeModel('openrouter/nvidia/nemotron-3.5-lightning:free') && !AiEngineerOpencode::isFreeModel('openai/gpt-5.4-mini'), 'Free model detection covers opencode free and OpenRouter :free ids.');
+assertTrue(str_contains(AiEngineerOpencode::freeNote(), 'limited') && str_contains(AiEngineerOpencode::freeNote(), 'paid API key'), 'The free-model note says it is limited until a paid key is added.');
+$savedOpenAiKey = $_SERVER['OPENAI_API_KEY'] ?? null;
+$savedXaiKey = $_SERVER['XAI_API_KEY'] ?? null;
+$savedHome = getenv('HOME');
+putenv('HOME=/tmp/ai-engineer-no-auth-' . getmypid());
+unset($_SERVER['OPENAI_API_KEY'], $_SERVER['XAI_API_KEY']);
+putenv('OPENAI_API_KEY');
+putenv('XAI_API_KEY');
+assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === AiEngineerOpencode::FREE_MODEL, 'A paid model without its key falls back to the free opencode model.');
+assertTrue(AiEngineerOpencode::modelFor($reliefDuty, $ocSettings) === AiEngineerOpencode::FREE_MODEL, 'Relief also falls back to the free model without its key.');
+$_SERVER['OPENAI_API_KEY'] = 'test-openai-key';
+assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === 'openai/gpt-5.4-mini', 'On-duty engineer uses its paid model when the key is set.');
+$_SERVER['XAI_API_KEY'] = 'test-xai-key';
+assertTrue(AiEngineerOpencode::modelFor($reliefDuty, $ocSettings) === 'xai/grok-4.5', 'Relief engineer can use a different provider when its key is set.');
+putenv($savedHome === false ? 'HOME' : 'HOME=' . $savedHome);
+if ($savedOpenAiKey === null) { unset($_SERVER['OPENAI_API_KEY']); } else { $_SERVER['OPENAI_API_KEY'] = $savedOpenAiKey; }
+if ($savedXaiKey === null) { unset($_SERVER['XAI_API_KEY']); } else { $_SERVER['XAI_API_KEY'] = $savedXaiKey; }
+assertTrue(AiEngineerOpencode::validModel('openrouter/x-ai/grok-4.5'), 'Provider names with slashes are valid.');
+assertTrue(AiEngineerOpencode::validModel('openrouter/nvidia/nemotron-3.5-lightning:free'), 'OpenRouter free model ids with a colon are valid.');
+assertTrue(!AiEngineerOpencode::validModel('bad model'), 'Spaces in a model name are refused.');
+
+$ws = AiEngineerOpencode::makeWorkspace($duty, 'Why do calls drop?', []);
+$wsAgents = (string) @file_get_contents($ws . '/AGENTS.md');
+$wsCtx = (string) @file_get_contents($ws . '/context/context.md');
+$wsConfig = json_decode((string) @file_get_contents($ws . '/opencode.json'), true);
+assertTrue(str_contains($wsAgents, 'Never start, stop or restart Asterisk') && str_contains($wsAgents, 'You are Aster'), 'Workspace AGENTS.md holds the rules and persona.');
+assertTrue(str_contains($wsCtx, 'ONBOARDING BRIEF:'), 'Workspace context carries the handover.');
+assertTrue(str_contains(AiEngineerOpencode::promptFor($duty, 'Why do calls drop?'), 'ONBOARDING BRIEF:'), 'The opencode prompt carries the handover even when the model reads no files.');
+assertTrue(($wsConfig['permission']['bash'] ?? '') === 'deny' && ($wsConfig['permission']['edit'] ?? '') === 'deny', 'Workspace config denies shell and file edits.');
+$childEnv = AiEngineerOpencode::childEnv($ws);
+assertTrue(isset($childEnv['HOME']) && $childEnv['HOME'] !== '', 'Opencode child environment always has a HOME.');
+$oldHome = getenv('HOME');
+if ($oldHome !== false && (!is_dir($oldHome) || !is_writable($oldHome))) {
+    assertTrue(str_starts_with($childEnv['HOME'], $ws), 'An unwritable HOME falls back inside the job workspace.');
+}
+$_SERVER['OPENROUTER_API_KEY'] = 'server-env-test';
+putenv('AIPBX_INTERNAL_TEST_VAR=fixture-value');
+$childEnv = AiEngineerOpencode::childEnv($ws);
+assertTrue(($childEnv['OPENROUTER_API_KEY'] ?? '') === 'server-env-test', 'Apache SetEnv provider keys are passed to opencode.');
+assertTrue(!array_key_exists('AIPBX_INTERNAL_TEST_VAR', $childEnv), 'Non-allowlisted server environment variables are excluded from opencode child env.');
+unset($_SERVER['OPENROUTER_API_KEY']);
+putenv('AIPBX_INTERNAL_TEST_VAR');
+
+// 14. Opencode runner: parses the JSON event stream and a change block.
+$seenCwd = '';
+AiEngineerOpencode::$binary = PHP_BINARY;
+AiEngineerOpencode::$executor = static function (array $cmd, string $cwd, int $timeout) use (&$seenCwd): array {
+    $seenCwd = $cwd;
+    return [0, json_encode(['type' => 'text', 'part' => ['type' => 'text', 'text' => 'The trunk 1 is not registered.']]) . "\n"
+        . json_encode(['type' => 'tool', 'part' => ['type' => 'tool', 'tool' => 'read']]) . "\n", ''];
+};
+$ocRun = AiEngineerOpencode::run($duty, 'Why is the trunk down?', []);
+assertTrue($ocRun['ok'] && str_contains($ocRun['answer'], 'trunk 1 is not registered') && $ocRun['tools'] === ['read'], 'Opencode JSON output is parsed with tool names.');
+assertTrue($ocRun['plan'] === null, 'A plain diagnosis has no change plan.');
+assertTrue($seenCwd !== '' && !is_dir($seenCwd), 'The job workspace is removed after the run.');
+
+AiEngineerOpencode::$executor = static function (): array {
+    $text = "I will add that extension.\n\n```json\n{\"action\":\"extension.create\",\"arguments\":{\"extension\":\"105\",\"name\":\"Jane Doe\"}}\n```";
+    return [0, json_encode(['type' => 'text', 'part' => ['type' => 'text', 'text' => $text]]), ''];
+};
+$ocPlanRun = AiEngineerOpencode::run($duty, 'Add extension 105 for Jane Doe', []);
+assertTrue($ocPlanRun['ok'] && is_array($ocPlanRun['plan']) && $ocPlanRun['plan']['action'] === 'extension.create', 'Opencode change block becomes a validated plan.');
+assertTrue(str_contains($ocPlanRun['reply'], 'I will add that extension') && !str_contains($ocPlanRun['reply'], '```'), 'The change block is stripped from the reply.');
+AiEngineerOpencode::$executor = static fn(): array => [1, '', 'model not found'];
+$ocFail = AiEngineerOpencode::run($duty, 'hello', []);
+assertTrue(!$ocFail['ok'] && str_contains($ocFail['error'], 'model not found'), 'A failed job reports the error.');
+assertTrue(AiEngineerOpencode::parseOutput('plain text answer')['text'] === 'plain text answer', 'Plain text output still works.');
+$extracted = AiEngineerOpencode::extractPlan("Here is my advice.\n\n```json\n{\"action\":\"not.real\",\"arguments\":{}}\n```");
+assertTrue($extracted['plan'] === null && str_contains($extracted['text'], 'Here is my advice'), 'An unsupported action is not turned into a change.');
+
+// 15. Active-call guard and consent words.
+assertTrue(AiEngineerChanges::activeCalls(static fn(): int => 3) === 3, 'Active call count is read from the provider.');
+assertTrue(AiEngineerChanges::countChannelLines(['PJSIP/101-0001!ctx!101!1!Up!app!101!101!3!0!0!12!101!abc', '2 active calls']) === 1, 'Only channel lines count as active calls.');
+$held = AiEngineerChanges::guard('add extension 109', static fn(): int => 2);
+assertTrue(!$held['ok'] && $held['active'] === 2 && str_contains($held['note'], 'waits'), 'A change waits while calls are active.');
+$free = AiEngineerChanges::guard('add extension 109', static fn(): int => 0);
+assertTrue($free['ok'] && $free['active'] === 0, 'A change can apply when no call is active.');
+$unknown = AiEngineerChanges::guard('add extension 109', static fn() => null);
+assertTrue(!$unknown['ok'] && $unknown['active'] === null, 'Unknown call state also holds the change.');
+assertTrue(AiEngineerChanges::explicitDropConsent('drop the calls now'), 'Clear drop consent is accepted.');
+assertTrue(AiEngineerChanges::explicitDropConsent('hang up call 3'), 'A named call hangup is accepted.');
+assertTrue(!AiEngineerChanges::explicitDropConsent('Do not drop the calls'), 'Negated drop words are not consent.');
+assertTrue(!AiEngineerChanges::explicitDropConsent('add extension 109'), 'A normal request is not drop consent.');
+$consent = AiEngineerChanges::guard('drop the calls now and add extension 109', static fn(): int => 2);
+assertTrue($consent['ok'] && $consent['explicit'], 'Explicit consent lets the change through and is recorded.');
+$cmdLast = AiEngineerChanges::parseCommand('apply the last change');
+assertTrue($cmdLast === ['op' => 'apply', 'id' => ''], 'Plain-language chat can apply the last change.');
+$cmdId = AiEngineerChanges::parseCommand('discard change #a3cb0838726d');
+assertTrue($cmdId === ['op' => 'discard', 'id' => 'a3cb0838726d'], 'Plain-language chat can discard a named change.');
+$cmdUndo = AiEngineerChanges::parseCommand('undo the last change');
+assertTrue($cmdUndo === ['op' => 'undo', 'id' => ''], 'Plain-language chat can undo the last change.');
+$cmdConsent = AiEngineerChanges::parseCommand('drop the calls now and apply change #a3cb0838726d');
+assertTrue($cmdConsent === ['op' => 'apply', 'id' => 'a3cb0838726d'], 'Drop consent can sit in the same message as an apply command.');
+assertTrue(AiEngineerChanges::parseCommand('Do not apply change #a3cb0838726d') === null, 'Negated apply words are not a command.');
+assertTrue(AiEngineerChanges::parseCommand('apply extension 109') === null, 'A normal change request is not a change command.');
+assertTrue(AiEngineerChanges::parseCommand('Should I undo the last change?') === null, 'A question is not a change command.');
+
+// 16. Propose, apply, discard, undo and audit trail.
+$_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'admin-csrf-1', 'username' => 'admin'];
+$fakeExtensionRows = [];
+$plan105 = AiEngineerActions::build('extension.create', ['extension' => '105', 'name' => 'Jane Doe'], 'opencode');
+$rec105 = AiEngineerChanges::propose($plan105, ['question' => 'Add extension 105 for Jane Doe', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'openai/gpt-5.4-mini', 'mode' => 'approval', 'job_id' => 'job-1']);
+assertTrue($rec105['status'] === 'pending' && $rec105['before']['extension'] === '105', 'Proposed change is stored pending with its before value.');
+$pendingIds = array_column(AiEngineerChanges::pending(), 'id');
+assertTrue(in_array($rec105['id'], $pendingIds, true), 'Pending change is listed.');
+$heldApply = AiEngineerChanges::apply($rec105['id'], static fn(): int => 1);
+assertTrue(empty($heldApply['success']) && !empty($heldApply['pending']), 'Apply is held while a call is active.');
+$applied105 = AiEngineerChanges::apply($rec105['id'], static fn(): int => 0);
+assertTrue(!empty($applied105['success']) && ($applied105['change']['status'] ?? '') === 'applied', 'Apply runs through AiEngineerActions when calls are clear.');
+assertTrue(($applied105['change']['after']['active_calls'] ?? null) === 0 && ($applied105['change']['after']['summary'] ?? '') !== '', 'Applied change records its after value.');
+$latestSavedPass = (string) (ExtensionService::$saved[array_key_last(ExtensionService::$saved)]['sip_password'] ?? '');
+assertTrue($latestSavedPass !== '' && str_contains((string) ($applied105['message'] ?? ''), $latestSavedPass), 'Live apply reply shows one-time SIP password.');
+$stored105 = AiEngineerChanges::get($rec105['id']);
+assertTrue(is_array($stored105) && !str_contains((string) ($stored105['result'] ?? ''), $latestSavedPass) && str_contains((string) ($stored105['result'] ?? ''), '[shown once]'), 'Persisted change record never stores plaintext SIP password in sys_plugin_kv.');
+$fakeExtensionRows['105'] = ['id' => 55, 'full_name' => 'Jane Doe'];
+$undone105 = AiEngineerChanges::undo($rec105['id'], static fn(): int => 0);
+assertTrue(!empty($undone105['success']) && ($undone105['change']['status'] ?? '') === 'undone', 'Applied change can be undone through the core service.');
+assertTrue(empty(AiEngineerChanges::apply($rec105['id'], static fn(): int => 0)['success']), 'An undone change cannot be applied again.');
+
+$plan106 = AiEngineerActions::build('extension.create', ['extension' => '106', 'name' => 'Sam'], 'opencode');
+$rec106 = AiEngineerChanges::propose($plan106, ['question' => 'Add extension 106 for Sam', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'openai/gpt-5.4-mini', 'mode' => 'approval']);
+$discarded = AiEngineerChanges::discard($rec106['id']);
+assertTrue(!empty($discarded['success']) && (AiEngineerChanges::get($rec106['id'])['status'] ?? '') === 'discarded', 'A pending change can be discarded.');
+$rec107 = AiEngineerChanges::propose($plan106, ['question' => 'drop the calls now and add extension 106', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'openai/gpt-5.4-mini', 'mode' => 'automatic']);
+$consentApply = AiEngineerChanges::apply($rec107['id'], static fn(): int => 2);
+assertTrue(!empty($consentApply['success']) && !empty($consentApply['change']['explicit_calls_ok']), 'Explicit drop consent is recorded on the change row.');
+$plan109 = AiEngineerActions::build('extension.create', ['extension' => '109', 'name' => 'Pat'], 'opencode');
+$rec109 = AiEngineerChanges::propose($plan109, ['question' => 'Add extension 109 for Pat', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'opencode/big-pickle', 'mode' => 'approval']);
+$requestConsent = AiEngineerChanges::apply($rec109['id'], static fn(): int => 2, 'drop the calls now and apply change #' . $rec109['id']);
+assertTrue(!empty($requestConsent['success']) && !empty($requestConsent['change']['explicit_calls_ok']), 'Consent in the apply message lets a held change through and is recorded.');
+$rec110 = AiEngineerChanges::propose(AiEngineerActions::build('extension.create', ['extension' => '110', 'name' => 'Lee'], 'opencode'), ['question' => 'Add extension 110 for Lee', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'opencode/big-pickle', 'mode' => 'approval']);
+assertTrue((AiEngineerChanges::latest('pending')['id'] ?? '') === $rec110['id'], 'Latest pending change is found for chat commands.');
+$requestHeld = AiEngineerChanges::apply($rec110['id'], static fn(): int => 1, 'apply the last change');
+assertTrue(empty($requestHeld['success']) && !empty($requestHeld['pending']), 'A chat apply without consent still waits while calls are active.');
+$changeAudit = array_values(array_filter($auditEntries, static fn(array $a): bool => $a['entity'] === 'opencode.change'));
+assertTrue(count($changeAudit) >= 5, 'Every change step writes to the audit log.');
+assertTrue(!empty(AiEngineerChanges::recent(20)) && AiEngineerChanges::describe($rec105) === 'Add extension 105 for Jane Doe', 'Recent changes are listed with plain descriptions.');
+
+// 17. Job audit rows and admin change actions.
+AiEngineerOpencode::logJob(['id' => 'abcdef123456', 'engineer' => 'Aster', 'model' => 'opencode/big-pickle', 'mode' => 'approval', 'question' => 'Why is trunk 1 down?', 'status' => 'answered', 'tools' => ['read']]);
+$jobs = AiEngineerOpencode::recentJobs(5);
+assertTrue($jobs !== [] && $jobs[0]['id'] === 'abcdef123456' && $jobs[0]['tools'] === ['read'], 'Opencode job row is stored with tools and model.');
+$jobAudit = array_values(array_filter($auditEntries, static fn(array $a): bool => $a['entity'] === 'opencode'));
+assertTrue($jobAudit !== [], 'Opencode job writes to the core audit log.');
+$plan108 = AiEngineerActions::build('extension.create', ['extension' => '108', 'name' => 'Pat'], 'opencode');
+$rec108 = AiEngineerChanges::propose($plan108, ['question' => 'Add extension 108', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'openai/gpt-5.4-mini', 'mode' => 'approval']);
+$_POST = ['ai_action' => 'discard_change', 'csrf_token' => 'tok-123', 'change_id' => $rec108['id']];
+$_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'tok-123', 'username' => 'admin'];
+$discardRes = $adminAction('ai-engineer', ['enabled' => '1']);
+assertTrue(isset($discardRes['message']) && (AiEngineerChanges::get($rec108['id'])['status'] ?? '') === 'discarded', 'Admin discard_change action discards the change.');
+assertTrue(method_exists('AiEngineerChanges', 'apply') && method_exists('AiEngineerChanges', 'undo'), 'Admin Apply and Undo actions exist.');
+AiEngineerOpencode::$executor = null;
+AiEngineerOpencode::$binary = null;
+
+// 18. Security & runtime regressions: AsteriskHelper activeCalls, non-admin guard, and missing change command id.
+AsteriskHelper::$active = null;
+assertTrue(AiEngineerChanges::activeCalls() === null, 'activeCalls returns null when AsteriskHelper reports unknown.');
+AsteriskHelper::$active = 2;
+assertTrue(AiEngineerChanges::activeCalls() === 2, 'activeCalls delegates to core AsteriskHelper.');
+AsteriskHelper::$active = null;
+
+$_SESSION = ['user_id' => 2, 'user_role' => 'user', 'csrf_token' => 'tok-user'];
+$nonAdminApply = AiEngineerChanges::apply($rec108['id'], static fn(): int => 0);
+assertTrue(empty($nonAdminApply['success']) && str_contains((string) ($nonAdminApply['error'] ?? ''), 'Administrator'), 'Non-admin cannot invoke AiEngineerChanges::apply.');
+
+$_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'tok-123', 'username' => 'admin'];
+PluginManager::$settings['opencode_mode'] = 'disabled';
+$missingCmd = AiEngineer::chatSend('apply change #deadbeef', 'turn-missing-cmd-1');
+assertTrue(!empty($missingCmd['success']) && ($missingCmd['change']['id'] ?? null) === 'deadbeef' && ($missingCmd['change']['status'] ?? '') === 'missing', 'Missing change id command preserves the requested id cleanly.');
 
 echo "ai-engineer: all checks passed\n";

@@ -158,17 +158,17 @@
                 "approval": "Approval - opencode works, each change waits for Apply",
                 "automatic": "Automatic - opencode applies safe changes through the guard"
             },
-            "help": "Opencode runs on the server with its own provider sign-in. Off by default. Even in automatic mode, a change waits while calls are active."
+            "help": "Opencode runs on the server. Off by default. The default model is the free opencode model and works without an API key, but it is limited until you add a real paid key and set a paid model. Even in automatic mode, a change waits while calls are active."
         },
         {
             "key": "opencode_model",
             "type": "text",
-            "default": "openai/gpt-5.4-mini",
+            "default": "opencode/big-pickle",
             "label": "On-duty opencode model",
             "label_i18n": {
                 "tr": "Nöbetteki opencode modeli"
             },
-            "help": "provider/model for the on-duty engineer, for example openai/gpt-5.4-mini, xai/grok-4.5 or opencode/big-pickle."
+            "help": "provider/model for the on-duty engineer. The default opencode/big-pickle is free and needs no API key, but it is limited. Use a paid model such as openai/gpt-5.4-mini or xai/grok-4.5 after you add a real API key. A paid model without a key falls back to the free model."
         },
         {
             "key": "relief_opencode_model",
@@ -178,7 +178,7 @@
             "label_i18n": {
                 "tr": "Yedek opencode modeli"
             },
-            "help": "provider/model for the relief engineer. It can use a different provider or the same one as the on-duty engineer."
+            "help": "provider/model for the relief engineer. It can use a different provider or the same one as the on-duty engineer. The free default is limited until a real paid API key and paid model are set."
         }
     ]
 }

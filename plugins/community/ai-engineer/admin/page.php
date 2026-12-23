@@ -43,6 +43,8 @@ $recentLog = AiEngineerKnowledge::recentLog();
 $docs = AiEngineerAsteriskDocs::status();
 $opencodeMode = AiEngineerOpencode::mode($s);
 $opencodeAvailable = AiEngineerOpencode::available();
+$opencodeFree = AiEngineerOpencode::isFreeModel(AiEngineerOpencode::modelFor($duty, $s))
+    || (($s['relief_enabled'] ?? false) && AiEngineerOpencode::isFreeModel(AiEngineerOpencode::modelFor($other, $s)));
 $pendingChanges = AiEngineerChanges::pending();
 $recentChanges = AiEngineerChanges::recent(8);
 $recentJobs = AiEngineerOpencode::recentJobs(8);
@@ -202,6 +204,17 @@ $stateBadge = [
             On duty: <code><?php echo $h(AiEngineerOpencode::modelFor($duty, $s)); ?></code>
             &middot; Reviewer model is set in the settings above as <em>Relief opencode model</em>.
         </div>
+        <?php if ($opencodeFree): ?>
+            <div class="alert alert-warning u-mb-8">
+                <i class="fas fa-triangle-exclamation"></i>
+                <strong>Free opencode is limited.</strong>
+                The free model (<code><?php echo $h(AiEngineerOpencode::FREE_MODEL); ?></code>) needs no API key, so you can try opencode now.
+                It is limited: answers can be slower, shorter or less accurate, and free capacity can be busy.
+                To get full opencode results, add a real paid API key on the server (for example <code>OPENAI_API_KEY</code> or <code>XAI_API_KEY</code>)
+                and set a paid model above (for example <code>openai/gpt-5.4-mini</code> or <code>xai/grok-4.5</code>).
+                Until then, opencode uses the free model and says so in chat.
+            </div>
+        <?php endif; ?>
         <?php if (!$opencodeAvailable && $opencodeMode !== 'disabled'): ?>
             <div class="alert alert-warning u-mb-8">Opencode is switched on, but the <code>opencode</code> program was not found on this server. Chat falls back to the normal model until it is installed.</div>
         <?php endif; ?>

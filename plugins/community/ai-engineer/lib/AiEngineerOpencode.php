@@ -26,8 +26,10 @@ final class AiEngineerOpencode
     public const MAX_JOBS = 40;
     public const MAX_PROMPT_CHARS = 24000;
     public const MAX_CONTEXT_CHARS = 14000;
-    public const DEFAULT_MODEL = 'openai/gpt-5.4-mini';
-    public const DEFAULT_RELIEF_MODEL = 'opencode/big-pickle';
+    /** Free opencode model that needs no API key. */
+    public const FREE_MODEL = 'opencode/big-pickle';
+    public const DEFAULT_MODEL = self::FREE_MODEL;
+    public const DEFAULT_RELIEF_MODEL = self::FREE_MODEL;
 
     private const COLLECTION = 'jobs';
 
@@ -50,14 +52,86 @@ final class AiEngineerOpencode
         return self::mode($settings) !== 'disabled';
     }
 
-    /** The opencode model for this engineer, e.g. openai/gpt-5.4-mini. */
+    /**
+     * The model opencode runs for this engineer. A paid model whose provider
+     * key is not configured falls back to the free opencode model, so users
+     * can try opencode before they add a real API key.
+     */
     public static function modelFor(array $duty, ?array $settings = null): string
     {
         $s = $settings ?? AiEngineer::settings();
         $model = trim((string) (($duty['key'] ?? '') === 'relief'
             ? ($s['relief_opencode_model'] ?? self::DEFAULT_RELIEF_MODEL)
             : ($s['opencode_model'] ?? self::DEFAULT_MODEL)));
-        return self::validModel($model) ? $model : self::DEFAULT_MODEL;
+        if (!self::validModel($model)) {
+            return self::DEFAULT_MODEL;
+        }
+        if (self::isFreeModel($model) || self::hasRealKey($model)) {
+            return $model;
+        }
+        return self::FREE_MODEL;
+    }
+
+    /** True for a free model: the opencode free model or an OpenRouter :free id. */
+    public static function isFreeModel(string $model): bool
+    {
+        return $model === self::FREE_MODEL || (bool) preg_match('/:free(?:$|#)/i', $model);
+    }
+
+    /**
+     * True when the provider can be used with a real key: an environment key
+     * (Apache SetEnv or FPM) or an opencode sign-in for that provider.
+     */
+    public static function hasRealKey(string $model): bool
+    {
+        $provider = strtolower(explode('/', $model)[0] ?? '');
+        $map = [
+            'openai' => 'OPENAI_API_KEY',
+            'xai' => 'XAI_API_KEY',
+            'openrouter' => 'OPENROUTER_API_KEY',
+            'anthropic' => 'ANTHROPIC_API_KEY',
+        ];
+        if (isset($map[$provider])) {
+            $key = $map[$provider];
+            $value = $_SERVER[$key] ?? getenv($key);
+            if (is_string($value) && trim($value) !== '') {
+                return true;
+            }
+        }
+        if ($provider === 'opencode') {
+            return self::hasOpencodeSignIn('opencode');
+        }
+        return self::hasOpencodeSignIn($provider) || !isset($map[$provider]);
+    }
+
+    private static function hasOpencodeSignIn(string $provider): bool
+    {
+        $home = (string) (getenv('HOME') ?: ($_SERVER['HOME'] ?? ''));
+        $xdg = (string) (getenv('XDG_DATA_HOME') ?: '');
+        $files = [];
+        if ($home !== '') {
+            $files[] = rtrim($home, '/\\') . '/.local/share/opencode/auth.json';
+            $files[] = rtrim($home, '/\\') . '/.config/opencode/auth.json';
+        }
+        if ($xdg !== '') {
+            $files[] = rtrim($xdg, '/\\') . '/opencode/auth.json';
+        }
+        foreach ($files as $file) {
+            if (!is_file($file) || !is_readable($file)) {
+                continue;
+            }
+            $data = json_decode((string) @file_get_contents($file), true);
+            if (is_array($data) && array_key_exists($provider, $data)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** One clear sentence for the admin about the free model. */
+    public static function freeNote(): string
+    {
+        return 'Free opencode is in use (limited, and needs no API key). Add a real paid API key on the server and set a paid model in the AI Engineer settings for full results.';
     }
 
     public static function validModel(string $model): bool
@@ -121,36 +195,52 @@ final class AiEngineerOpencode
         $workspace = self::makeWorkspace($duty, $question, $history);
         try {
             $prompt = self::promptFor($duty, $question, $history);
-            $cmd = [
-                $bin, 'run', '--standalone', '--format', 'json',
-                '--model', $model, '--title', 'AI Engineer job', $prompt,
-            ];
             $exec = is_callable(self::$executor) ? self::$executor : [self::class, 'exec'];
-            $res = $exec($cmd, $workspace, self::TIMEOUT, self::childEnv($workspace));
-            $exit = (int) ($res[0] ?? -1);
-            $stdout = (string) ($res[1] ?? '');
-            $stderr = (string) ($res[2] ?? '');
-            if ($exit !== 0) {
-                $why = trim($stderr) !== '' ? self::shortError($stderr) : 'exit code ' . $exit;
-                return $fail('Opencode could not answer: ' . $why, $exit);
+            // If a paid model fails (no valid key yet), try the free opencode
+            // model once so the admin can still use opencode.
+            $tryModels = self::isFreeModel($model) ? [$model] : [$model, self::FREE_MODEL];
+            $lastFail = ['error' => 'Opencode could not answer.', 'exit' => -1, 'model' => $model];
+            foreach ($tryModels as $index => $tryModel) {
+                $cmd = [
+                    $bin, 'run', '--standalone', '--format', 'json',
+                    '--model', $tryModel, '--title', 'AI Engineer job', $prompt,
+                ];
+                $res = $exec($cmd, $workspace, self::TIMEOUT, self::childEnv($workspace));
+                $exit = (int) ($res[0] ?? -1);
+                $stdout = (string) ($res[1] ?? '');
+                $stderr = (string) ($res[2] ?? '');
+                if ($exit !== 0) {
+                    $why = trim($stderr) !== '' ? self::shortError($stderr) : 'exit code ' . $exit;
+                    $lastFail = ['error' => 'Opencode could not answer: ' . $why, 'exit' => $exit, 'model' => $tryModel];
+                } else {
+                    $parsed = self::parseOutput($stdout);
+                    $answer = trim($parsed['text']);
+                    if ($answer === '') {
+                        $lastFail = ['error' => 'Opencode returned an empty answer.', 'exit' => $exit, 'model' => $tryModel];
+                    } else {
+                        $extracted = self::extractPlan($answer);
+                        return [
+                            'ok' => true,
+                            'answer' => $answer,
+                            'plan' => $extracted['plan'],
+                            'reply' => $extracted['text'],
+                            'tools' => $parsed['tools'],
+                            'model' => $tryModel,
+                            'error' => '',
+                            'exit' => $exit,
+                            'duration_ms' => (int) round((microtime(true) - $started) * 1000),
+                        ];
+                    }
+                }
+                if ($index === count($tryModels) - 1) {
+                    return [
+                        'ok' => false, 'answer' => '', 'plan' => null, 'reply' => '', 'tools' => [],
+                        'model' => $tryModel, 'error' => $lastFail['error'], 'exit' => $lastFail['exit'],
+                        'duration_ms' => (int) round((microtime(true) - $started) * 1000),
+                    ];
+                }
             }
-            $parsed = self::parseOutput($stdout);
-            $answer = trim($parsed['text']);
-            if ($answer === '') {
-                return $fail('Opencode returned an empty answer.', $exit);
-            }
-            $extracted = self::extractPlan($answer);
-            return [
-                'ok' => true,
-                'answer' => $answer,
-                'plan' => $extracted['plan'],
-                'reply' => $extracted['text'],
-                'tools' => $parsed['tools'],
-                'model' => $model,
-                'error' => '',
-                'exit' => $exit,
-                'duration_ms' => (int) round((microtime(true) - $started) * 1000),
-            ];
+            return $fail((string) $lastFail['error'], (int) $lastFail['exit']);
         } finally {
             self::removeDir($workspace);
         }

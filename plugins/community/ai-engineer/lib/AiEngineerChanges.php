@@ -97,6 +97,59 @@ final class AiEngineerChanges
     }
 
     /**
+     * Parse a plain-language change command: apply, discard or undo a named
+     * change, or the last change. The caller passes the whole message to the
+     * guard, so "drop the calls now" can be in the same message.
+     *
+     * @return array{op: string, id: string}|null
+     */
+    public static function parseCommand(string $request): ?array
+    {
+        $q = trim($request);
+        if ($q === '' || str_contains($q, '?') || self::hasRefusal($q)) {
+            return null;
+        }
+        $core = preg_replace(
+            '/\b(?:drop|hang\s*up|disconnect|end)\s+(?:the\s+|all\s+|these\s+|those\s+|active\s+|current\s+|live\s+)*calls?\s+now\b/i',
+            ' ',
+            $q
+        ) ?? $q;
+        $core = (string) preg_replace('/\s+/', ' ', $core);
+        $core = trim((string) preg_replace('/^(?:,|and|then|please)\b\s*/i', '', trim($core)));
+        $core = trim((string) preg_replace('/[\s,]+(?:and|then)?\s*$/i', '', $core));
+        $verbs = [
+            'apply' => 'apply|approve',
+            'discard' => 'discard|cancel|reject',
+            'undo' => 'undo|revert|roll\s*back',
+        ];
+        foreach ($verbs as $op => $words) {
+            if (preg_match('/^(?:please\s+)?(?:' . $words . ')\s+(?:the\s+)?(?:last|latest|recent)\s+change$/i', $core)) {
+                return ['op' => $op, 'id' => ''];
+            }
+            if (preg_match('/^(?:please\s+)?(?:' . $words . ')\s+(?:the\s+)?change(?:\s+(?:number|no\.?))?\s*#?\s*([a-f0-9]{6,24})$/i', $core, $m)) {
+                return ['op' => $op, 'id' => strtolower($m[1])];
+            }
+        }
+        return null;
+    }
+
+    private static function hasRefusal(string $q): bool
+    {
+        return (bool) preg_match('/\b(?:don\'?t|do\s+not|never|should\s+i|would\s+you|could\s+you)\b/i', $q);
+    }
+
+    /** Newest change with a status, or null. */
+    public static function latest(string $status): ?array
+    {
+        foreach (self::recent(self::RECENT_LIMIT) as $rec) {
+            if (($rec['status'] ?? '') === $status) {
+                return $rec;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Decide whether a change may be applied now.
      *
      * @return array{ok: bool, active: ?int, explicit: bool, note: string}
@@ -230,7 +283,7 @@ final class AiEngineerChanges
      *
      * @return array{success: bool, message?: string, error?: string, change?: array<string, mixed>}
      */
-    public static function apply(string $id, ?callable $provider = null): array
+    public static function apply(string $id, ?callable $provider = null, ?string $request = null): array
     {
         $rec = self::get($id);
         if ($rec === null) {
@@ -239,7 +292,7 @@ final class AiEngineerChanges
         if (($rec['status'] ?? '') !== 'pending') {
             return ['success' => false, 'error' => 'This change is not waiting for Apply (status: ' . (string) ($rec['status'] ?? 'unknown') . ').'];
         }
-        $g = self::guard((string) ($rec['question'] ?? ''), $provider);
+        $g = self::guard($request ?? (string) ($rec['question'] ?? ''), $provider);
         $rec['active_calls'] = $g['active'];
         $rec['explicit_calls_ok'] = $g['explicit'];
         if (!$g['ok']) {
@@ -295,7 +348,7 @@ final class AiEngineerChanges
      * active-call guard. Undo is best effort: a removed extension comes back
      * with a new SIP password because the old hash cannot be shown.
      */
-    public static function undo(string $id, ?callable $provider = null): array
+    public static function undo(string $id, ?callable $provider = null, ?string $request = null): array
     {
         $rec = self::get($id);
         if ($rec === null) {
@@ -304,8 +357,9 @@ final class AiEngineerChanges
         if (($rec['status'] ?? '') !== 'applied') {
             return ['success' => false, 'error' => 'Only an applied change can be undone.'];
         }
-        $g = self::guard((string) ($rec['question'] ?? ''), $provider);
+        $g = self::guard($request ?? (string) ($rec['question'] ?? ''), $provider);
         $rec['active_calls'] = $g['active'];
+        $rec['explicit_calls_ok'] = $g['explicit'];
         if (!$g['ok']) {
             $rec['note'] = $g['note'];
             self::put($rec);

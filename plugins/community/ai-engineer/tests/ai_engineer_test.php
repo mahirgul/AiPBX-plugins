@@ -448,9 +448,26 @@ $ocSettings = AiEngineer::settings();
 assertTrue($ocSettings['opencode_mode'] === 'approval', 'Opencode mode is read from settings.');
 assertTrue(AiEngineerOpencode::enabled($ocSettings), 'Opencode is enabled in approval mode.');
 assertTrue(AiEngineerOpencode::mode(['opencode_mode' => 'disabled']) === 'disabled', 'Disabled mode stays off.');
-assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === 'openai/gpt-5.4-mini', 'On-duty engineer gets its opencode model.');
 $reliefDuty = ['key' => 'relief', 'name' => 'Sage', 'source' => 'system', 'relief' => true];
-assertTrue(AiEngineerOpencode::modelFor($reliefDuty, $ocSettings) === 'xai/grok-4.5', 'Relief engineer can use a different provider.');
+assertTrue(AiEngineerOpencode::DEFAULT_MODEL === AiEngineerOpencode::FREE_MODEL && AiEngineerOpencode::isFreeModel(AiEngineerOpencode::FREE_MODEL), 'The default opencode model is the free model.');
+assertTrue(AiEngineerOpencode::isFreeModel('openrouter/nvidia/nemotron-3.5-lightning:free') && !AiEngineerOpencode::isFreeModel('openai/gpt-5.4-mini'), 'Free model detection covers opencode free and OpenRouter :free ids.');
+assertTrue(str_contains(AiEngineerOpencode::freeNote(), 'limited') && str_contains(AiEngineerOpencode::freeNote(), 'paid API key'), 'The free-model note says it is limited until a paid key is added.');
+$savedOpenAiKey = $_SERVER['OPENAI_API_KEY'] ?? null;
+$savedXaiKey = $_SERVER['XAI_API_KEY'] ?? null;
+$savedHome = getenv('HOME');
+putenv('HOME=/tmp/ai-engineer-no-auth-' . getmypid());
+unset($_SERVER['OPENAI_API_KEY'], $_SERVER['XAI_API_KEY']);
+putenv('OPENAI_API_KEY');
+putenv('XAI_API_KEY');
+assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === AiEngineerOpencode::FREE_MODEL, 'A paid model without its key falls back to the free opencode model.');
+assertTrue(AiEngineerOpencode::modelFor($reliefDuty, $ocSettings) === AiEngineerOpencode::FREE_MODEL, 'Relief also falls back to the free model without its key.');
+$_SERVER['OPENAI_API_KEY'] = 'test-openai-key';
+assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === 'openai/gpt-5.4-mini', 'On-duty engineer uses its paid model when the key is set.');
+$_SERVER['XAI_API_KEY'] = 'test-xai-key';
+assertTrue(AiEngineerOpencode::modelFor($reliefDuty, $ocSettings) === 'xai/grok-4.5', 'Relief engineer can use a different provider when its key is set.');
+putenv($savedHome === false ? 'HOME' : 'HOME=' . $savedHome);
+if ($savedOpenAiKey === null) { unset($_SERVER['OPENAI_API_KEY']); } else { $_SERVER['OPENAI_API_KEY'] = $savedOpenAiKey; }
+if ($savedXaiKey === null) { unset($_SERVER['XAI_API_KEY']); } else { $_SERVER['XAI_API_KEY'] = $savedXaiKey; }
 assertTrue(AiEngineerOpencode::validModel('openrouter/x-ai/grok-4.5'), 'Provider names with slashes are valid.');
 assertTrue(AiEngineerOpencode::validModel('openrouter/nvidia/nemotron-3.5-lightning:free'), 'OpenRouter free model ids with a colon are valid.');
 assertTrue(!AiEngineerOpencode::validModel('bad model'), 'Spaces in a model name are refused.');
@@ -516,6 +533,17 @@ assertTrue(!AiEngineerChanges::explicitDropConsent('Do not drop the calls'), 'Ne
 assertTrue(!AiEngineerChanges::explicitDropConsent('add extension 109'), 'A normal request is not drop consent.');
 $consent = AiEngineerChanges::guard('drop the calls now and add extension 109', static fn(): int => 2);
 assertTrue($consent['ok'] && $consent['explicit'], 'Explicit consent lets the change through and is recorded.');
+$cmdLast = AiEngineerChanges::parseCommand('apply the last change');
+assertTrue($cmdLast === ['op' => 'apply', 'id' => ''], 'Plain-language chat can apply the last change.');
+$cmdId = AiEngineerChanges::parseCommand('discard change #a3cb0838726d');
+assertTrue($cmdId === ['op' => 'discard', 'id' => 'a3cb0838726d'], 'Plain-language chat can discard a named change.');
+$cmdUndo = AiEngineerChanges::parseCommand('undo the last change');
+assertTrue($cmdUndo === ['op' => 'undo', 'id' => ''], 'Plain-language chat can undo the last change.');
+$cmdConsent = AiEngineerChanges::parseCommand('drop the calls now and apply change #a3cb0838726d');
+assertTrue($cmdConsent === ['op' => 'apply', 'id' => 'a3cb0838726d'], 'Drop consent can sit in the same message as an apply command.');
+assertTrue(AiEngineerChanges::parseCommand('Do not apply change #a3cb0838726d') === null, 'Negated apply words are not a command.');
+assertTrue(AiEngineerChanges::parseCommand('apply extension 109') === null, 'A normal change request is not a change command.');
+assertTrue(AiEngineerChanges::parseCommand('Should I undo the last change?') === null, 'A question is not a change command.');
 
 // 16. Propose, apply, discard, undo and audit trail.
 $_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'admin-csrf-1', 'username' => 'admin'];
@@ -542,6 +570,14 @@ assertTrue(!empty($discarded['success']) && (AiEngineerChanges::get($rec106['id'
 $rec107 = AiEngineerChanges::propose($plan106, ['question' => 'drop the calls now and add extension 106', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'openai/gpt-5.4-mini', 'mode' => 'automatic']);
 $consentApply = AiEngineerChanges::apply($rec107['id'], static fn(): int => 2);
 assertTrue(!empty($consentApply['success']) && !empty($consentApply['change']['explicit_calls_ok']), 'Explicit drop consent is recorded on the change row.');
+$plan109 = AiEngineerActions::build('extension.create', ['extension' => '109', 'name' => 'Pat'], 'opencode');
+$rec109 = AiEngineerChanges::propose($plan109, ['question' => 'Add extension 109 for Pat', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'opencode/big-pickle', 'mode' => 'approval']);
+$requestConsent = AiEngineerChanges::apply($rec109['id'], static fn(): int => 2, 'drop the calls now and apply change #' . $rec109['id']);
+assertTrue(!empty($requestConsent['success']) && !empty($requestConsent['change']['explicit_calls_ok']), 'Consent in the apply message lets a held change through and is recorded.');
+$rec110 = AiEngineerChanges::propose(AiEngineerActions::build('extension.create', ['extension' => '110', 'name' => 'Lee'], 'opencode'), ['question' => 'Add extension 110 for Lee', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'opencode/big-pickle', 'mode' => 'approval']);
+assertTrue((AiEngineerChanges::latest('pending')['id'] ?? '') === $rec110['id'], 'Latest pending change is found for chat commands.');
+$requestHeld = AiEngineerChanges::apply($rec110['id'], static fn(): int => 1, 'apply the last change');
+assertTrue(empty($requestHeld['success']) && !empty($requestHeld['pending']), 'A chat apply without consent still waits while calls are active.');
 $changeAudit = array_values(array_filter($auditEntries, static fn(array $a): bool => $a['entity'] === 'opencode.change'));
 assertTrue(count($changeAudit) >= 5, 'Every change step writes to the audit log.');
 assertTrue(!empty(AiEngineerChanges::recent(20)) && AiEngineerChanges::describe($rec105) === 'Add extension 105 for Jane Doe', 'Recent changes are listed with plain descriptions.');

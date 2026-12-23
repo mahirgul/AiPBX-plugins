@@ -87,7 +87,7 @@ drives opencode. `opencode_mode` has three values:
 
 Each engineer has its own model setting (`opencode_model` for the on-duty
 engineer, `relief_opencode_model` for the relief engineer), for example
-`openai/gpt-5.4-mini`, `xai/grok-4.5` or `opencode/big-pickle`. They may use
+`opencode/big-pickle`, `openai/gpt-5.4-mini` or `xai/grok-4.5`. They may use
 different providers or the same one. Opencode uses the server's own opencode
 sign-in or `OPENAI_API_KEY` / `XAI_API_KEY` / `OPENROUTER_API_KEY` in the web
 service environment. Keys set by Apache `SetEnv` or FPM are read from
@@ -95,6 +95,16 @@ service environment. Keys set by Apache `SetEnv` or FPM are read from
 writable home inside the job workspace. The plugin finds `opencode` on `PATH`
 or at `AIPBX_OPENCODE_BIN`. If opencode is missing or a job fails, chat falls
 back to the normal model and the job is logged.
+
+**Free opencode until a real API key is added.** The default model is
+`opencode/big-pickle`, a free opencode model that needs no API key. You can
+turn opencode on and try it at once. It is limited: answers can be slower,
+shorter or less accurate, and free capacity can be busy. The admin page shows
+a warning while a free model is in use, and chat answers and proposals add one
+line that says the free model is limited and that a real paid key and paid
+model give full results. A paid model set in the settings without a key (or
+with an opencode sign-in for that provider) falls back to the free model; a
+failed paid job is also tried once with the free model.
 
 What one chat turn does:
 
@@ -132,6 +142,13 @@ Guard rails for changes (`lib/AiEngineerChanges.php`):
   opposite step: remove an added extension, recreate a removed extension
   (with a new SIP password, because the old hash cannot be shown), delete a
   created IVR, or delete a created on-call condition and time group.
+- **Plain-language change commands in chat.** An administrator can say
+  `apply the last change`, `apply change #<id>`, `discard the last change`,
+  `discard change #<id>`, `undo the last change` or `undo change #<id>`. The
+  command runs before opencode, so the plugin does it, not the model. To apply
+  or undo while calls are active, put the consent in the same message: `drop
+  the calls now and apply the last change`. The whole message goes to the
+  active-call guard and the consent is recorded on the change row.
 - Pending changes, recent changes and recent jobs are listed on the admin page
   under Console -> Opencode work.
 

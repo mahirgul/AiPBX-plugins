@@ -10,6 +10,58 @@ call quality data and the official Asterisk reference. It can also make
 supported changes (add/remove extension, create IVR, create on-call schedule),
 all of which wait in the normal Apply queue.
 
+## What a non-telecom admin can do now
+
+An administrator with no telecom background can do these things in plain
+language, in the chat page, or on the plugin page at AI → AI Engineer.
+
+**Ask and understand**
+
+- Ask any question about the phones and get an answer from the system's own
+  notes: the business brief, the systems map, engineer notes, latest health
+  results and call quality data.
+- Type `onboard me` to teach the system about the business through six simple
+  questions. Say "later" to pause and resume again.
+- Paste or upload a short business brief and a systems map.
+- See two scores: a readiness score (how much the system knows) and an
+  observability score (how much an answer can be backed by facts).
+- Get automatic notices when a health check fails, with e-mail outside quiet
+  hours.
+- Fetch and quote the official Asterisk phone-system docs (one click on the
+  admin page).
+
+**Ask for real changes**
+
+- Add a phone extension (a new internal number with a name).
+- Remove an extension.
+- Create a phone menu (IVR): a greeting with keypad options that go to
+  extensions.
+- Create an on-call schedule: days, open and closed hours, a work number and an
+  after-hours number.
+
+**Stay in control of changes**
+
+- Each change is proposed first. Say `apply the last change` or `discard the
+  last change`. You can also use the change number: `apply change #12`,
+  `undo change #12`.
+- Changes wait while calls are active. If you truly want to drop the calls,
+  say `drop the calls now and apply the last change`. This consent is recorded.
+- The page lists pending changes, recent changes and past AI jobs, with before
+  and after values and a full audit log.
+- Undo works for all four change types. A removed extension comes back with a
+  new password.
+
+**Two engineers, one or two AI accounts**
+
+- Aster works by day and Sage covers the relief hours. Each can use its own AI
+  account (for example OpenAI and Grok) or the same one.
+- You can turn on an optional opencode assistant behind them: off, approval (you
+  press Apply), or automatic (safe changes run at once, still guarded by active
+  calls).
+- The default opencode model is free and needs no API key. It works at once,
+  but it is limited. The page and answers warn you until you add a real paid
+  key and a paid model.
+
 ## Hooks used
 
 - `admin_page` — `/plugins/ai-engineer` under the AI menu (settings, duty

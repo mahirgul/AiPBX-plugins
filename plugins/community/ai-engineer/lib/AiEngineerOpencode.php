@@ -24,7 +24,8 @@ final class AiEngineerOpencode
 {
     public const TIMEOUT = 90;
     public const MAX_JOBS = 40;
-    public const MAX_PROMPT_CHARS = 20000;
+    public const MAX_PROMPT_CHARS = 24000;
+    public const MAX_CONTEXT_CHARS = 14000;
     public const DEFAULT_MODEL = 'openai/gpt-5.4-mini';
     public const DEFAULT_RELIEF_MODEL = 'opencode/big-pickle';
 
@@ -61,7 +62,7 @@ final class AiEngineerOpencode
 
     public static function validModel(string $model): bool
     {
-        return (bool) preg_match('/^[a-z0-9][a-z0-9._-]{0,31}\/[A-Za-z0-9][A-Za-z0-9._\/-]{0,120}(#[A-Za-z0-9._-]{1,24})?$/', $model);
+        return (bool) preg_match('/^[a-z0-9][a-z0-9._-]{0,31}\/[A-Za-z0-9][A-Za-z0-9._\/:-]{0,120}(#[A-Za-z0-9._-]{1,24})?$/', $model);
     }
 
     /** The opencode executable, or null when it is not installed. */
@@ -125,7 +126,7 @@ final class AiEngineerOpencode
                 '--model', $model, '--title', 'AI Engineer job', $prompt,
             ];
             $exec = is_callable(self::$executor) ? self::$executor : [self::class, 'exec'];
-            $res = $exec($cmd, $workspace, self::TIMEOUT);
+            $res = $exec($cmd, $workspace, self::TIMEOUT, self::childEnv($workspace));
             $exit = (int) ($res[0] ?? -1);
             $stdout = (string) ($res[1] ?? '');
             $stderr = (string) ($res[2] ?? '');
@@ -198,6 +199,7 @@ final class AiEngineerOpencode
             . "- Never start, stop or restart Asterisk. Never drop a call. Changes take effect on new calls only and wait for Apply.\n"
             . "- You do not edit PBX files or the database. You answer, and when asked you propose at most one supported change as a JSON block. The plugin validates it, records the old value, checks active calls, and applies it through the core services.\n"
             . "- A change block is only a proposal. Nothing changes until the plugin applies it.\n"
+            . "- In your reply, never say a change was created, applied, saved or done. Say that you propose it and the administrator must click Apply. Never invent a SIP password.\n"
             . "- The administrator may run the office but may not know telecom words. Explain any term you must use in one plain sentence.\n"
             . "- Answer in the language the administrator wrote in. Use short, concrete sentences.\n"
             . "- Never invent numbers about calls or extensions. If the evidence is missing, say so.\n"
@@ -228,13 +230,60 @@ final class AiEngineerOpencode
             . "- extension.delete: {\"extension\":\"105\"}\n"
             . "- ivr.create: {\"title\":\"Main Menu\",\"number\":\"700\",\"options\":[{\"digit\":\"1\",\"extension\":\"101\"}]}\n"
             . "- oncall.schedule: {\"title\":\"On-call schedule\",\"days\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"],\"open\":\"09:00\",\"close\":\"17:00\",\"business\":\"extension:101\",\"oncall\":\"extension:105\",\"number\":\"\"}\n"
-            . "Rules for a change block: extension numbers and IVR numbers are 3 to 6 digits; open/close are 24-hour HH:MM; destinations are \"extension:<digits>\" or \"hangup\"; if the request is a question, a greeting or not one of these changes, write no change block and answer normally. Never propose more than one change in a turn.\n\n";
+            . "Rules for a change block: extension numbers and IVR numbers are 3 to 6 digits; open/close are 24-hour HH:MM; destinations are \"extension:<digits>\" or \"hangup\"; if the request is a question, a greeting or not one of these changes, write no change block and answer normally. Never propose more than one change in a turn.\n"
+            . "Your reply is only a proposal: never say a change was created, applied, saved or done, and never invent a password. Say you propose it and the administrator must click Apply.\n\n";
+        $context = trim(AiEngineer::contextFor($question, $history === []));
+        if ($context !== '') {
+            $out .= "Context for this question (also in context/context.md):\n"
+                . mb_substr($context, 0, self::MAX_CONTEXT_CHARS)
+                . "\n\n";
+        }
         foreach ($history as $m) {
             $role = ($m['role'] ?? '') === 'user' ? 'Administrator' : $name;
             $out .= $role . ': ' . (string) ($m['content'] ?? '') . "\n";
         }
         $out .= 'Administrator: ' . trim($question) . "\n" . $name . ':';
         return mb_substr($out, 0, self::MAX_PROMPT_CHARS);
+    }
+
+    /**
+     * Environment for the opencode child process. Provider keys set by Apache
+     * SetEnv or FPM are merged in, and HOME falls back to a writable folder
+     * inside the job workspace when the web user's home is not writable.
+     *
+     * @return array<string, string>
+     */
+    public static function childEnv(string $workspace): array
+    {
+        $env = [];
+        foreach (getenv() as $key => $value) {
+            if (is_string($key) && is_string($value)) {
+                $env[$key] = $value;
+            }
+        }
+        foreach (['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG'] as $key) {
+            if (($env[$key] ?? '') !== '') {
+                continue;
+            }
+            $value = $_SERVER[$key] ?? getenv($key);
+            if (is_string($value) && $value !== '') {
+                $env[$key] = $value;
+            }
+        }
+        $home = (string) ($env['HOME'] ?? '');
+        if ($home === '' || !is_dir($home) || !is_writable($home)) {
+            $tmpHome = rtrim($workspace, '/\\') . '/home';
+            if (!is_dir($tmpHome)) {
+                @mkdir($tmpHome . '/.local/share', 0700, true);
+                @mkdir($tmpHome . '/.config', 0700, true);
+                @mkdir($tmpHome . '/.cache', 0700, true);
+            }
+            $env['HOME'] = $tmpHome;
+            $env['XDG_DATA_HOME'] = $tmpHome . '/.local/share';
+            $env['XDG_CONFIG_HOME'] = $tmpHome . '/.config';
+            $env['XDG_CACHE_HOME'] = $tmpHome . '/.cache';
+        }
+        return $env;
     }
 
     /**
@@ -342,10 +391,10 @@ final class AiEngineerOpencode
      * @param list<string> $cmd
      * @return array{0: int, 1: string, 2: string}
      */
-    public static function exec(array $cmd, string $cwd, int $timeout): array
+    public static function exec(array $cmd, string $cwd, int $timeout, ?array $env = null): array
     {
         $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-        $proc = @proc_open($cmd, $descriptors, $pipes, $cwd, null, ['bypass_shell' => true]);
+        $proc = @proc_open($cmd, $descriptors, $pipes, $cwd, $env, ['bypass_shell' => true]);
         if (!is_resource($proc)) {
             return [-1, '', 'Could not start opencode.'];
         }

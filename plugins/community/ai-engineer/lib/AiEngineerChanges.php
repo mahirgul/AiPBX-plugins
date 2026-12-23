@@ -44,10 +44,9 @@ final class AiEngineerChanges
             return is_int($value) ? max(0, $value) : null;
         }
         try {
-            if (class_exists('CcAsteriskSnapshot', false)) {
-                $lines = \CcAsteriskSnapshot::lines('core show channels concise');
-                return self::countChannelLines($lines);
-            }
+            // Call Asterisk directly instead of CcAsteriskSnapshot: the snapshot
+            // cache hides a failed command as an empty list, which would look
+            // like zero active calls. An unreachable Asterisk must be unknown.
             $out = [];
             $code = 1;
             if (function_exists('exec')) {

@@ -260,16 +260,21 @@ final class AiEngineer
         require_once self::coreSrc('services/ai/AiGateway.php');
 
         $selection = self::resolveModelSelection($source);
-        try {
-            $answer = \AiGateway::chat($selection, $prompt, 'panel', 900);
-        } catch (\Throwable $e) {
-            $code = ($e instanceof \AiGatewayException) ? $e->errorCode : (string) $e->getMessage();
-            throw new \RuntimeException(self::modelError($code));
+        $answer = '';
+        // A provider can return an empty completion now and then; one retry
+        // keeps a plain-language question from failing on a single blank reply.
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                $answer = \AiGateway::chat($selection, $prompt, 'panel', 900);
+            } catch (\Throwable $e) {
+                $code = ($e instanceof \AiGatewayException) ? $e->errorCode : (string) $e->getMessage();
+                throw new \RuntimeException(self::modelError($code));
+            }
+            if (trim($answer) !== '') {
+                return trim($answer);
+            }
         }
-        if (trim($answer) === '') {
-            throw new \RuntimeException('The AI model returned an empty answer.');
-        }
-        return trim($answer);
+        throw new \RuntimeException(self::modelError('empty_response'));
     }
 
     private static function modelError(string $code): string
@@ -286,6 +291,7 @@ final class AiEngineer
             'budget_exceeded' => 'The AI usage limit for this account is reached.',
             'policy_blocked' => 'Cloud AI is blocked by the privacy policy on this server.',
             'capability_unsupported' => 'The selected model does not support chat.',
+            'empty_response' => 'The AI model returned an empty answer. Try again.',
             'worker_unavailable' => 'The local AI worker is not running.',
             'protocol_mismatch', 'invalid_request' => 'The AI gateway rejected the request.',
             default => 'The AI model failed (' . str_replace('_', ' ', $code) . ').',
@@ -603,9 +609,6 @@ TXT;
         $plan = $res['plan'] ?? null;
         $replyText = trim((string) ($res['reply'] ?? ''));
         if ($plan !== null) {
-            if ($replyText === '') {
-                $replyText = 'I can do that.';
-            }
             $rec = AiEngineerChanges::propose($plan, [
                 'question' => $q,
                 'engineer' => $duty['name'],
@@ -616,21 +619,24 @@ TXT;
             ]);
             $desc = AiEngineerChanges::describe($rec);
             $changeStatus = 'proposed';
-            $liveMessage = $replyText . "\n\nChange proposed: " . $desc . '. Nothing has changed yet. Open Integrations -> AI Engineer -> Changes and click Apply to make it.'
+            // The plugin writes the change message itself. Opencode's own prose
+            // is not used here, so a model cannot claim a change was made
+            // before Apply or invent a password.
+            $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. Open Integrations -> AI Engineer -> Changes and click Apply to make it.'
                 . "\nChange #" . $rec['id'] . '.';
             $safeMessage = $liveMessage;
             if ($mode === 'automatic') {
                 $apply = AiEngineerChanges::apply($rec['id']);
                 if (!empty($apply['success'])) {
                     $changeStatus = 'applied';
-                    $liveMessage = $replyText . "\n\nApplied: " . $desc . '. ' . (string) ($apply['message'] ?? '')
+                    $liveMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['message'] ?? '')
                         . "\nChange #" . $rec['id'] . ' is recorded on the plugin page and can be undone there.';
-                    $safeMessage = $replyText . "\n\nApplied: " . $desc . '. ' . (string) ($apply['safe_message'] ?? '')
+                    $safeMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['safe_message'] ?? '')
                         . "\nChange #" . $rec['id'] . ' is recorded on the plugin page and can be undone there.';
                 } else {
                     $changeStatus = 'held';
                     $why = (string) ($apply['error'] ?? 'It is waiting for Apply.');
-                    $liveMessage = $replyText . "\n\nChange proposed: " . $desc . '. Nothing has changed yet. ' . $why
+                    $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. ' . $why
                         . "\nChange #" . $rec['id'] . ' is waiting on the plugin page: Integrations -> AI Engineer -> Changes.';
                     $safeMessage = $liveMessage;
                 }

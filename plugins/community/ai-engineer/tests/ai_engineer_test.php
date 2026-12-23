@@ -112,6 +112,7 @@ final class FakeTurnStmt
 }
 
 $fakeExtensionRows = [];
+$fakeExecQueries = [];
 $fakeTurnRows = [];
 $fakeDb = new class ($fakeTurnRows) {
     /** @var array<string, array<string, mixed>> */
@@ -126,6 +127,13 @@ $fakeDb = new class ($fakeTurnRows) {
     public function prepare(string $query): FakeTurnStmt
     {
         return new FakeTurnStmt($query, $this->rows);
+    }
+
+    public function exec(string $query): int|false
+    {
+        global $fakeExecQueries;
+        $fakeExecQueries[] = $query;
+        return 0;
     }
 };
 
@@ -254,10 +262,15 @@ assertTrue(str_contains((string) ($exec['safe_message'] ?? ''), '[shown once]'),
 $lastAudit = $auditEntries[array_key_last($auditEntries)];
 assertTrue(!str_contains((string) $lastAudit['label'], $generatedPass), 'Audit log must NEVER contain plaintext SIP password.');
 
-// 5. Turn ledger blocks cross-user replay (IDOR protection) and stores reviewer_source.
+// 5. Turn ledger blocks cross-user replay (IDOR protection), upgrades an old table, and stores reviewer_source.
 $_SESSION['user_id'] = 1;
 $turnId = 'turn-12345678';
 assertTrue(AiEngineerTurn::begin($turnId, '', 'hello', $duty) === null, 'First owner claims turn.');
+$schemaProp = new ReflectionProperty(AiEngineerTurn::class, 'schemaChecked');
+$schemaProp->setValue(null, false);
+$fakeExecQueries = [];
+AiEngineerTurn::ensureSchema();
+assertTrue(count($fakeExecQueries) === 1 && str_contains($fakeExecQueries[0], 'ADD COLUMN user_id'), 'Old turns table without user_id gets the column added once.');
 AiEngineerTurn::finish($turnId, ['success' => true, 'message' => 'safe answer', 'council' => ['with' => 'Sage', 'reviewed' => true, 'agreed' => true, 'reconciled' => false]], $duty, 'system', 'cloud:openai');
 assertTrue(($fakeTurnRows[$turnId]['reviewer_source'] ?? '') === 'cloud:openai', 'reviewer_source is persisted in turn ledger.');
 $sameUserReplay = AiEngineerTurn::begin($turnId, '', 'hello', $duty);
@@ -439,6 +452,7 @@ assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === 'openai/gpt-5.4-
 $reliefDuty = ['key' => 'relief', 'name' => 'Sage', 'source' => 'system', 'relief' => true];
 assertTrue(AiEngineerOpencode::modelFor($reliefDuty, $ocSettings) === 'xai/grok-4.5', 'Relief engineer can use a different provider.');
 assertTrue(AiEngineerOpencode::validModel('openrouter/x-ai/grok-4.5'), 'Provider names with slashes are valid.');
+assertTrue(AiEngineerOpencode::validModel('openrouter/nvidia/nemotron-3.5-lightning:free'), 'OpenRouter free model ids with a colon are valid.');
 assertTrue(!AiEngineerOpencode::validModel('bad model'), 'Spaces in a model name are refused.');
 
 $ws = AiEngineerOpencode::makeWorkspace($duty, 'Why do calls drop?', []);
@@ -447,7 +461,18 @@ $wsCtx = (string) @file_get_contents($ws . '/context/context.md');
 $wsConfig = json_decode((string) @file_get_contents($ws . '/opencode.json'), true);
 assertTrue(str_contains($wsAgents, 'Never start, stop or restart Asterisk') && str_contains($wsAgents, 'You are Aster'), 'Workspace AGENTS.md holds the rules and persona.');
 assertTrue(str_contains($wsCtx, 'ONBOARDING BRIEF:'), 'Workspace context carries the handover.');
+assertTrue(str_contains(AiEngineerOpencode::promptFor($duty, 'Why do calls drop?'), 'ONBOARDING BRIEF:'), 'The opencode prompt carries the handover even when the model reads no files.');
 assertTrue(($wsConfig['permission']['bash'] ?? '') === 'deny' && ($wsConfig['permission']['edit'] ?? '') === 'deny', 'Workspace config denies shell and file edits.');
+$childEnv = AiEngineerOpencode::childEnv($ws);
+assertTrue(isset($childEnv['HOME']) && $childEnv['HOME'] !== '', 'Opencode child environment always has a HOME.');
+$oldHome = getenv('HOME');
+if ($oldHome !== false && (!is_dir($oldHome) || !is_writable($oldHome))) {
+    assertTrue(str_starts_with($childEnv['HOME'], $ws), 'An unwritable HOME falls back inside the job workspace.');
+}
+$_SERVER['OPENROUTER_API_KEY'] = 'server-env-test';
+$childEnv = AiEngineerOpencode::childEnv($ws);
+assertTrue(($childEnv['OPENROUTER_API_KEY'] ?? '') === 'server-env-test', 'Apache SetEnv provider keys are passed to opencode.');
+unset($_SERVER['OPENROUTER_API_KEY']);
 
 // 14. Opencode runner: parses the JSON event stream and a change block.
 $seenCwd = '';

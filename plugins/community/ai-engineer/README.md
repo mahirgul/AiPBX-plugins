@@ -63,7 +63,8 @@ a large file never floods the model window.
 - `plg_ai_engineer_notices` — notices shown on the pages and e-mailed for
   warn/critical outside quiet hours.
 - `plg_ai_engineer_turns` — one row per chat turn, claimed before the model
-  runs and completed after it answers.
+  runs and completed after it answers. An install that started on plugin 1.0.0
+  gets the missing `user_id` column added once on the first chat turn.
 
 ## Model sources
 
@@ -89,9 +90,11 @@ engineer, `relief_opencode_model` for the relief engineer), for example
 `openai/gpt-5.4-mini`, `xai/grok-4.5` or `opencode/big-pickle`. They may use
 different providers or the same one. Opencode uses the server's own opencode
 sign-in or `OPENAI_API_KEY` / `XAI_API_KEY` / `OPENROUTER_API_KEY` in the web
-service environment. The plugin finds `opencode` on `PATH` or at
-`AIPBX_OPENCODE_BIN`. If opencode is missing or a job fails, chat falls back to
-the normal model and the job is logged.
+service environment. Keys set by Apache `SetEnv` or FPM are read from
+`$_SERVER`. If the web user's home is not writable, opencode gets a temporary
+writable home inside the job workspace. The plugin finds `opencode` on `PATH`
+or at `AIPBX_OPENCODE_BIN`. If opencode is missing or a job fails, chat falls
+back to the normal model and the job is logged.
 
 What one chat turn does:
 
@@ -104,7 +107,9 @@ What one chat turn does:
   removed after the job.
 - Opencode answers in plain words. If the administrator clearly asked for a
   supported change, it adds one JSON block naming the action and arguments.
-  The plugin validates it with `AiEngineerActions`, never trusts it raw.
+  The plugin validates it with `AiEngineerActions`, never trusts it raw. The
+  plugin writes the change message in chat itself, so a proposal cannot claim
+  a change was made before Apply or invent a password.
 - Every job writes a core audit-log row and a row in the plugin store: who
   asked, engineer, model, question, tools, status, duration, error.
 

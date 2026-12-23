@@ -1,0 +1,96 @@
+{
+    "slug": "gigapipe",
+    "name": "Gigapipe Logs",
+    "name_i18n": {
+        "en": "Gigapipe Logs",
+        "tr": "Gigapipe Kayıtları"
+    },
+    "version": "0.1.0",
+    "author": "shido6",
+    "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/gigapipe",
+    "type": "community",
+    "category": "integration",
+    "icon": "fas fa-chart-column",
+    "icon_style": "color: #f59e0b;",
+    "description": "Ships a ready-to-run Gigapipe log store (Gigapipe + ClickHouse + phone log collector) with one download. The AI engineers read it for you and answer in plain words, so the administrator never opens Gigapipe, writes a LogQL query or learns a log tool.",
+    "description_i18n": {
+        "en": "Ships a ready-to-run Gigapipe log store (Gigapipe + ClickHouse + phone log collector) with one download. The AI engineers read it for you and answer in plain words, so the administrator never opens Gigapipe, writes a LogQL query or learns a log tool.",
+        "tr": "Tek indirmeyle çalışmaya hazır bir Gigapipe kayıt deposu (Gigapipe + ClickHouse + telefon kayıt toplayıcı) getirir. AI mühendisler sizin için okur ve sade dille yanıtlar; yönetici Gigapipe'i açmaz, LogQL sorgusu yazmaz, kayıt aracı öğrenmez."
+    },
+    "requires_aipbx": "1.84.0",
+    "tables": [],
+    "scopes": [],
+    "hooks": {
+        "admin_page": {
+            "group": "integrations",
+            "label": "Gigapipe Logs"
+        },
+        "worker": true
+    },
+    "settings_schema": [
+        {
+            "key": "logs_on",
+            "type": "boolean",
+            "default": "1",
+            "label": "Let the AI engineers read logs",
+            "label_i18n": {
+                "tr": "AI mühendisler kayıtları okuyabilsin"
+            },
+            "help": "When this is on and the connection works, the AI engineers add a short log summary and the newest warning lines to their context on every answer."
+        },
+        {
+            "key": "url",
+            "type": "text",
+            "default": "http://127.0.0.1:3100",
+            "placeholder": "http://127.0.0.1:3100",
+            "label": "Gigapipe address",
+            "label_i18n": {
+                "tr": "Gigapipe adresi"
+            },
+            "help": "Address of the Gigapipe log store as seen from the PBX. The downloaded setup binds it to 127.0.0.1:3100 on the PBX host. If the PBX runs in a container, use an address that container can reach."
+        },
+        {
+            "key": "login",
+            "type": "text",
+            "default": "gigapipe",
+            "placeholder": "gigapipe",
+            "label": "Gigapipe login",
+            "label_i18n": {
+                "tr": "Gigapipe girişi"
+            },
+            "help": "Basic-auth login of the log store. The downloaded .env sets the same login."
+        },
+        {
+            "key": "password",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Gigapipe password",
+            "label_i18n": {
+                "tr": "Gigapipe parolası"
+            },
+            "help": "Basic-auth password of the log store. Leave it empty and download the setup files: a random password is made and saved here for you."
+        },
+        {
+            "key": "job",
+            "type": "text",
+            "default": "phone-debug",
+            "placeholder": "phone-debug",
+            "label": "Log label (job)",
+            "label_i18n": {
+                "tr": "Kayıt etiketi (job)"
+            },
+            "help": "The label the collector writes and the engineers read. Letters, digits, - and _ only."
+        },
+        {
+            "key": "port",
+            "type": "number",
+            "default": "3100",
+            "label": "Gigapipe port",
+            "label_i18n": {
+                "tr": "Gigapipe portu"
+            },
+            "help": "Host port for the log store in the downloaded setup. Keep 3100 unless it is taken."
+        }
+    ]
+}

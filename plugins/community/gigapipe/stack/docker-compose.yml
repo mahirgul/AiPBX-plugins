@@ -1,0 +1,27 @@
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    volumes:
+      - gigapipe-clickhouse:/var/lib/clickhouse
+
+  gigapipe:
+    image: ghcr.io/metrico/gigapipe:latest
+    restart: unless-stopped
+    depends_on:
+      - clickhouse
+    environment:
+      CLICKHOUSE_SERVER: clickhouse
+      CLICKHOUSE_AUTH: ${CLICKHOUSE_USER:-default}:${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DB: cloki
+      GIGAPIPE_LOGIN: ${GIGAPIPE_LOGIN}
+      GIGAPIPE_PASSWORD: ${GIGAPIPE_PASSWORD}
+      PORT: "3100"
+    ports:
+      - "127.0.0.1:${GIGAPIPE_PORT}:3100"
+
+volumes:
+  gigapipe-clickhouse:

@@ -17,6 +17,34 @@ final class AiEngineerTurn
 {
     public const TABLE = 'plg_ai_engineer_turns';
 
+    /** @var bool whether the install check has run in this request */
+    private static bool $schemaChecked = false;
+
+    /**
+     * Installs that started on plugin 1.0.0 have a `plg_ai_engineer_turns`
+     * table without `user_id`; CREATE TABLE IF NOT EXISTS does not add a
+     * column on upgrade. Add it once when it is missing, so an update never
+     * locks chat.
+     */
+    public static function ensureSchema(): void
+    {
+        if (self::$schemaChecked) {
+            return;
+        }
+        self::$schemaChecked = true;
+        try {
+            $db = getDB();
+            $st = $db->prepare('SHOW COLUMNS FROM ' . self::TABLE . " LIKE 'user_id'");
+            $st->execute();
+            if ($st->fetch(\PDO::FETCH_ASSOC) === false) {
+                $db->exec('ALTER TABLE ' . self::TABLE . ' ADD COLUMN user_id INT UNSIGNED NOT NULL DEFAULT 0 AFTER id');
+            }
+        } catch (\Throwable $e) {
+            // Another request may add it first, or the DB user may not alter;
+            // the insert below reports the real error if the column is still missing.
+        }
+    }
+
     public static function newKey(): string
     {
         return bin2hex(random_bytes(16));
@@ -38,6 +66,7 @@ final class AiEngineerTurn
      */
     public static function begin(string $turnId, string $actionId, string $question, array $duty): ?array
     {
+        self::ensureSchema();
         $db = getDB();
         $userId = (int) ($_SESSION['user_id'] ?? 0);
 

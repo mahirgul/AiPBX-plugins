@@ -18,6 +18,13 @@ require_once __DIR__ . '/AiEngineerTurn.php';
 require_once __DIR__ . '/AiEngineerHandoff.php';
 require_once __DIR__ . '/AiEngineerCouncil.php';
 require_once __DIR__ . '/AiEngineerActions.php';
+require_once __DIR__ . '/AiEngineerKnowledge.php';
+require_once __DIR__ . '/AiEngineerOnboarding.php';
+require_once __DIR__ . '/AiEngineerAsteriskDocs.php';
+require_once __DIR__ . '/AiEngineerObservability.php';
+require_once __DIR__ . '/AiEngineerReadiness.php';
+require_once __DIR__ . '/AiEngineerOpencode.php';
+require_once __DIR__ . '/AiEngineerChanges.php';
 
 final class AiEngineer
 {
@@ -94,6 +101,18 @@ final class AiEngineer
         if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/', $reliefHours)) {
             $reliefHours = self::RELIEF_DEFAULT;
         }
+        $opencodeMode = trim((string) ($raw['opencode_mode'] ?? 'disabled'));
+        if (!in_array($opencodeMode, ['disabled', 'approval', 'automatic'], true)) {
+            $opencodeMode = 'disabled';
+        }
+        $opencodeModel = trim((string) ($raw['opencode_model'] ?? AiEngineerOpencode::DEFAULT_MODEL));
+        if (!AiEngineerOpencode::validModel($opencodeModel)) {
+            $opencodeModel = AiEngineerOpencode::DEFAULT_MODEL;
+        }
+        $reliefOpencodeModel = trim((string) ($raw['relief_opencode_model'] ?? AiEngineerOpencode::DEFAULT_RELIEF_MODEL));
+        if (!AiEngineerOpencode::validModel($reliefOpencodeModel)) {
+            $reliefOpencodeModel = AiEngineerOpencode::DEFAULT_RELIEF_MODEL;
+        }
         return [
             'enabled' => (string) ($raw['enabled'] ?? '0') === '1',
             'name' => $name,
@@ -105,6 +124,9 @@ final class AiEngineer
             'quiet_hours' => $quiet,
             'notice_email' => (string) ($raw['notice_email'] ?? '1') === '1',
             'council' => (string) ($raw['council'] ?? '1') === '1',
+            'opencode_mode' => $opencodeMode,
+            'opencode_model' => $opencodeModel,
+            'relief_opencode_model' => $reliefOpencodeModel,
         ];
     }
 
@@ -238,16 +260,21 @@ final class AiEngineer
         require_once self::coreSrc('services/ai/AiGateway.php');
 
         $selection = self::resolveModelSelection($source);
-        try {
-            $answer = \AiGateway::chat($selection, $prompt, 'panel', 900);
-        } catch (\Throwable $e) {
-            $code = ($e instanceof \AiGatewayException) ? $e->errorCode : (string) $e->getMessage();
-            throw new \RuntimeException(self::modelError($code));
+        $answer = '';
+        // A provider can return an empty completion now and then; one retry
+        // keeps a plain-language question from failing on a single blank reply.
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                $answer = \AiGateway::chat($selection, $prompt, 'panel', 900);
+            } catch (\Throwable $e) {
+                $code = ($e instanceof \AiGatewayException) ? $e->errorCode : (string) $e->getMessage();
+                throw new \RuntimeException(self::modelError($code));
+            }
+            if (trim($answer) !== '') {
+                return trim($answer);
+            }
         }
-        if (trim($answer) === '') {
-            throw new \RuntimeException('The AI model returned an empty answer.');
-        }
-        return trim($answer);
+        throw new \RuntimeException(self::modelError('empty_response'));
     }
 
     private static function modelError(string $code): string
@@ -264,6 +291,7 @@ final class AiEngineer
             'budget_exceeded' => 'The AI usage limit for this account is reached.',
             'policy_blocked' => 'Cloud AI is blocked by the privacy policy on this server.',
             'capability_unsupported' => 'The selected model does not support chat.',
+            'empty_response' => 'The AI model returned an empty answer. Try again.',
             'worker_unavailable' => 'The local AI worker is not running.',
             'protocol_mismatch', 'invalid_request' => 'The AI gateway rejected the request.',
             default => 'The AI model failed (' . str_replace('_', ' ', $code) . ').',
@@ -317,20 +345,39 @@ How a veteran works, in this order:
 - Judge by cost and risk: what is broken, how many calls, how much money, how urgent.
 - A colleague on their first week, not a consultant: ask for the handover you were not given and never make someone repeat what they already told you.
 
-Rules: plain language, no jargon without a one-line explanation; short and concrete — a few sentences, not essays; answer in the language the user wrote in; never invent numbers about calls or extensions; if the answer is not in the conversation or in what you can read, say so instead of guessing; you inform, you do not nag.
+Rules: the person asking may run the office but may not know telecom words — explain any term you must use in one plain sentence, and ask for what you need in business terms (names, numbers, times), not in protocol terms; plain language, no jargon without a one-line explanation; short and concrete — a few sentences, not essays; answer in the language the user wrote in; use the handover documents and the evidence in your context before asking the user to look anything up; never invent numbers about calls or extensions; if the answer is not in the conversation or in what you can read, say so instead of guessing; you inform, you do not nag.
 TXT;
     }
 
     /**
-     * Everything the engineer reads before answering: persona, conversation so
-     * far, and the current question.
+     * Everything the engineer reads before answering: handover documents,
+     * live health and call-quality evidence, relevant Asterisk reference
+     * excerpts, its own notes, then the conversation and the question.
+     */
+    public static function contextFor(string $question, bool $firstAnswer): string
+    {
+        $blocks = [
+            AiEngineerKnowledge::briefContext($firstAnswer),
+            AiEngineerKnowledge::systemsContext(),
+            AiEngineerKnowledge::notesContext(),
+            AiEngineerObservability::promptContext(),
+            AiEngineerObservability::liveContext(),
+            AiEngineerAsteriskDocs::contextFor($question),
+        ];
+        $blocks = array_values(array_filter($blocks, static fn(string $b): bool => trim($b) !== ''));
+        return $blocks === [] ? '' : "Context about this installation:\n\n" . implode("\n\n", $blocks) . "\n\n";
+    }
+
+    /**
+     * Everything the engineer reads before answering: persona, context,
+     * conversation so far, and the current question.
      *
      * @param list<array{role: string, content: string}> $hist
      * @param array{key: string, name: string, source: string, relief: bool} $duty
      */
     public static function promptFor(string $question, array $hist, array $duty): string
     {
-        $prompt = self::persona($duty) . "\n\n";
+        $prompt = self::persona($duty) . "\n\n" . self::contextFor($question, $hist === []);
         foreach ($hist as $m) {
             $role = ($m['role'] ?? '') === 'user' ? 'User' : (string) $duty['name'];
             $prompt .= $role . ': ' . (string) ($m['content'] ?? '') . "\n";
@@ -404,6 +451,46 @@ TXT;
             $hist = [];
         }
         $previous = array_values(array_filter($hist, static fn($m): bool => is_array($m) && isset($m['content'])));
+
+        // Plain-language change commands: apply, discard or undo a change.
+        // This runs before opencode so the plugin, not the model, does it.
+        if (AiEngineerActions::isAdmin()) {
+            $cmd = self::changeCommand($q, $duty, $previous);
+            if ($cmd !== null) {
+                return $cmd;
+            }
+        }
+
+        // Onboarding: six plain questions that write the business brief. A real
+        // question while onboarding is active is answered normally instead.
+        if (AiEngineerActions::isAdmin()) {
+            $onb = AiEngineerOnboarding::handle($q);
+            if ($onb !== null) {
+                $previous[] = ['role' => 'user', 'content' => $q];
+                $previous[] = ['role' => 'assistant', 'content' => $onb];
+                $_SESSION['ai_engineer_chat'] = array_slice($previous, -self::CHAT_HISTORY_MAX);
+                return [
+                    'success' => true,
+                    'message' => $onb,
+                    'engineer' => $duty['name'],
+                    'on_duty' => $duty['relief'] ? 'relief' : 'duty',
+                    '_model_source' => 'onboarding',
+                ];
+            }
+        }
+
+        // Opencode behind the engineer: one headless job per chat turn when an
+        // administrator switched it on. It answers from real evidence and may
+        // propose one validated change; the plugin guards and applies it.
+        if (AiEngineerActions::isAdmin() && AiEngineerOpencode::enabled($s)) {
+            $oc = self::opencodeTurn($q, $duty, $previous, $s);
+            if ($oc !== null) {
+                $previous[] = ['role' => 'user', 'content' => $q];
+                $previous[] = ['role' => 'assistant', 'content' => (string) ($oc['_safe_message'] ?? $oc['message'])];
+                $_SESSION['ai_engineer_chat'] = array_slice($previous, -self::CHAT_HISTORY_MAX);
+                return $oc;
+            }
+        }
 
         // An administrator can ask for a PBX change: add or remove an extension,
         // create an IVR, or create an on-call schedule. The model only names the
@@ -485,11 +572,237 @@ TXT;
         return $out;
     }
 
+    /**
+     * One chat turn through opencode. Returns null when opencode is not
+     * installed or the job failed, so the normal model path answers instead.
+     *
+     * @param array{key: string, name: string, source: string, relief: bool} $duty
+     * @param list<array{role: string, content: string}> $previous
+     * @return array<string, mixed>|null
+     */
+    private static function opencodeTurn(string $q, array $duty, array $previous, array $s): ?array
+    {
+        $mode = AiEngineerOpencode::mode($s);
+        $jobId = AiEngineerOpencode::newJobId();
+        $baseJob = [
+            'id' => $jobId,
+            'user_id' => (int) ($_SESSION['user_id'] ?? 0),
+            'engineer' => $duty['name'],
+            'engineer_key' => $duty['key'],
+            'model' => AiEngineerOpencode::modelFor($duty, $s),
+            'mode' => $mode,
+            'question' => $q,
+            'tools' => [],
+            'duration_ms' => 0,
+        ];
+        if (!AiEngineerOpencode::available()) {
+            AiEngineerOpencode::logJob($baseJob + ['status' => 'fallback', 'error' => 'Opencode is not installed on this server.']);
+            return null;
+        }
+        try {
+            $res = AiEngineerOpencode::run($duty, $q, $previous);
+        } catch (\Throwable $e) {
+            AiEngineerOpencode::logJob($baseJob + ['status' => 'fallback', 'error' => mb_substr($e->getMessage(), 0, 300)]);
+            return null;
+        }
+        $job = $baseJob + [
+            'model' => (string) ($res['model'] ?? $baseJob['model']),
+            'tools' => (array) ($res['tools'] ?? []),
+            'duration_ms' => (int) ($res['duration_ms'] ?? 0),
+        ];
+        if (empty($res['ok'])) {
+            AiEngineerOpencode::logJob($job + ['status' => 'fallback', 'error' => (string) ($res['error'] ?? 'Opencode job failed.')]);
+            return null;
+        }
+
+        $plan = $res['plan'] ?? null;
+        if ($plan === null) {
+            // A weaker or free opencode model may answer a clear change request
+            // without a change block. Ask the plugin's validated planner so the
+            // request still becomes a checked proposal, not just prose.
+            $plan = AiEngineerActions::plan($q, $duty);
+        }
+        $replyText = trim((string) ($res['reply'] ?? ''));
+        if ($plan !== null) {
+            $rec = AiEngineerChanges::propose($plan, [
+                'question' => $q,
+                'engineer' => $duty['name'],
+                'engineer_key' => $duty['key'],
+                'model' => $job['model'],
+                'mode' => $mode,
+                'job_id' => $jobId,
+            ]);
+            $desc = AiEngineerChanges::describe($rec);
+            $changeStatus = 'proposed';
+            // The plugin writes the change message itself. Opencode's own prose
+            // is not used here, so a model cannot claim a change was made
+            // before Apply or invent a password.
+            $freeNote = AiEngineerOpencode::isFreeModel((string) $job['model']) ? "\n\n" . AiEngineerOpencode::freeNote() : '';
+            $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. Say "apply the last change" in chat, or click Apply on the plugin page (Integrations -> AI Engineer -> Changes).'
+                . "\nChange #" . $rec['id'] . '.' . $freeNote;
+            $safeMessage = $liveMessage;
+            if ($mode === 'automatic') {
+                $apply = AiEngineerChanges::apply($rec['id']);
+                if (!empty($apply['success'])) {
+                    $changeStatus = 'applied';
+                    $liveMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['message'] ?? '')
+                        . "\nChange #" . $rec['id'] . ' is recorded on the plugin page. Say "undo the last change" in chat or click Undo there.' . $freeNote;
+                    $safeMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['safe_message'] ?? '')
+                        . "\nChange #" . $rec['id'] . ' is recorded on the plugin page. Say "undo the last change" in chat or click Undo there.' . $freeNote;
+                } else {
+                    $changeStatus = 'held';
+                    $why = (string) ($apply['error'] ?? 'It is waiting for Apply.');
+                    $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. ' . $why
+                        . "\nChange #" . $rec['id'] . ' is waiting on the plugin page: Integrations -> AI Engineer -> Changes.' . $freeNote;
+                    $safeMessage = $liveMessage;
+                }
+            }
+            AiEngineerOpencode::logJob($job + ['status' => 'change_' . $changeStatus, 'change_id' => (string) $rec['id']]);
+            return [
+                'success' => true,
+                'message' => $liveMessage,
+                'engineer' => $duty['name'],
+                'on_duty' => $duty['relief'] ? 'relief' : 'duty',
+                'opencode' => ['model' => $job['model'], 'tools' => $job['tools']],
+                'change' => ['id' => (string) $rec['id'], 'status' => $changeStatus, 'action' => (string) $plan['action']],
+                '_model_source' => 'opencode',
+                '_safe_message' => $safeMessage,
+            ];
+        }
+
+        $reply = $replyText !== '' ? $replyText : 'The engineer returned an empty answer.';
+        if (AiEngineerOpencode::isFreeModel((string) $job['model'])) {
+            $reply .= "\n\n" . AiEngineerOpencode::freeNote();
+        }
+        $other = self::counterpart($duty);
+        $council = null;
+        if ($s['council'] && $s['relief_enabled'] && $duty['name'] !== $other['name']) {
+            $prompt = self::promptFor($q, $previous, $duty);
+            $council = AiEngineerCouncil::deliberate($q, $prompt, $reply, $duty, $other, [self::class, 'askSource']);
+            $reply = $council['text'];
+        }
+        AiEngineerOpencode::logJob($job + ['status' => 'answered']);
+        $out = [
+            'success' => true,
+            'message' => $reply,
+            'engineer' => $duty['name'],
+            'on_duty' => $duty['relief'] ? 'relief' : 'duty',
+            'opencode' => ['model' => $job['model'], 'tools' => $job['tools']],
+            '_model_source' => 'opencode',
+        ];
+        if ($council !== null) {
+            $out['_reviewer_source'] = $other['source'];
+            $out['council'] = [
+                'reviewed' => $council['reviewed'],
+                'agreed' => $council['agreed'],
+                'reconciled' => $council['reconciled'],
+                'with' => $council['reviewer'],
+                'note' => !$council['reviewed'] ? '' : ($council['reconciled']
+                    ? sprintf('%s and %s conferred and settled this answer.', $council['duty'], $council['reviewer'])
+                    : ($council['agreed']
+                        ? sprintf('%s and %s agreed on this answer.', $council['duty'], $council['reviewer'])
+                        : '')),
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Apply, discard or undo a change from chat in plain language, e.g.
+     * "apply the last change", "discard change #a3cb0838726d",
+     * "undo the last change" or "drop the calls now and apply change #...".
+     * Returns null when the message is not such a command.
+     *
+     * @param array{key: string, name: string, source: string, relief: bool} $duty
+     * @param list<array{role: string, content: string}> $previous
+     * @return array<string, mixed>|null
+     */
+    private static function changeCommand(string $q, array $duty, array $previous): ?array
+    {
+        $cmd = AiEngineerChanges::parseCommand($q);
+        if ($cmd === null) {
+            return null;
+        }
+        $op = $cmd['op'];
+        $id = $cmd['id'];
+        $replyNote = static function (string $changeId, string $message, string $status, array $duty, array $previous, string $q): array {
+            $previous[] = ['role' => 'user', 'content' => $q];
+            $previous[] = ['role' => 'assistant', 'content' => $message];
+            $_SESSION['ai_engineer_chat'] = array_slice($previous, -self::CHAT_HISTORY_MAX);
+            return [
+                'success' => true,
+                'message' => $message,
+                'engineer' => $duty['name'],
+                'on_duty' => $duty['relief'] ? 'relief' : 'duty',
+                'change' => ['id' => $changeId, 'status' => $status],
+                '_model_source' => 'action',
+                '_safe_message' => $message,
+            ];
+        };
+        if ($id !== '') {
+            if (AiEngineerChanges::get($id) === null) {
+                return $replyNote($id, 'I cannot find change #' . $id . '. Check the id on Integrations -> AI Engineer -> Changes.', 'missing', $duty, $previous, $q);
+            }
+        } else {
+            $rec = AiEngineerChanges::latest($op === 'undo' ? 'applied' : 'pending');
+            if ($rec === null) {
+                $message = match ($op) {
+                    'apply' => 'There is no change waiting for Apply.',
+                    'discard' => 'There is no change waiting for Apply to discard.',
+                    default => 'There is no applied change to undo.',
+                };
+                return $replyNote('', $message, 'none', $duty, $previous, $q);
+            }
+            $id = (string) $rec['id'];
+        }
+
+        if ($op === 'apply') {
+            $res = AiEngineerChanges::apply($id, null, $q);
+        } elseif ($op === 'discard') {
+            $res = AiEngineerChanges::discard($id);
+        } else {
+            $res = AiEngineerChanges::undo($id, null, $q);
+        }
+
+        if (!empty($res['success'])) {
+            $live = (string) ($res['message'] ?? 'Done.');
+            $safe = (string) ($res['safe_message'] ?? $live);
+            $status = (string) ($res['change']['status'] ?? ($op === 'discard' ? 'discarded' : $op . 'd'));
+        } else {
+            $live = (string) ($res['error'] ?? 'The change could not be ' . $op . 'd.');
+            if (!empty($res['pending'])) {
+                $live = 'Change #' . $id . ' still waits for Apply. ' . $live;
+            }
+            $safe = $live;
+            $status = (string) ($res['change']['status'] ?? 'pending');
+        }
+        $previous[] = ['role' => 'user', 'content' => $q];
+        $previous[] = ['role' => 'assistant', 'content' => $safe];
+        $_SESSION['ai_engineer_chat'] = array_slice($previous, -self::CHAT_HISTORY_MAX);
+        return [
+            'success' => true,
+            'message' => $live,
+            'engineer' => $duty['name'],
+            'on_duty' => $duty['relief'] ? 'relief' : 'duty',
+            'change' => ['id' => $id, 'status' => $status],
+            '_model_source' => 'action',
+            '_safe_message' => $safe,
+        ];
+    }
+
     /** @return list<array{role: string, content: string}> */
     public static function history(): array
     {
         $hist = $_SESSION['ai_engineer_chat'] ?? [];
         return is_array($hist) ? array_values(array_filter($hist, 'is_array')) : [];
+    }
+
+    /** Append one assistant message to the session conversation (for page-driven prompts). */
+    public static function appendAssistantMessage(string $text): void
+    {
+        $hist = self::history();
+        $hist[] = ['role' => 'assistant', 'content' => $text];
+        $_SESSION['ai_engineer_chat'] = array_slice($hist, -self::CHAT_HISTORY_MAX);
     }
 
     /** Clear the conversation for this session. */

@@ -49,8 +49,10 @@ $jsonFlags = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_
     </div>
     <div class="u-p-16">
         <p class="u-muted u-fs-13 u-m-0">
-            Ask about the phone system: trunks, calls, health checks, audio, dialplan, or request supported admin changes
-            (add/remove extension, create IVR, create on-call schedule). Always review changes before applying.
+            Ask in plain words — no telecom knowledge needed. For example: "calls to the sales line drop after one minute",
+            "add extension 105 for Jane Doe", or "onboard me" to answer six questions that write the handover brief.
+            You can also request supported admin changes (add/remove extension, create IVR, create on-call schedule).
+            Changes wait for Apply on the plugin page, and Undo is recorded there too. Always review changes before applying.
         </p>
     </div>
 </div>

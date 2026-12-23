@@ -346,6 +346,7 @@ How a veteran works, in this order:
 - A colleague on their first week, not a consultant: ask for the handover you were not given and never make someone repeat what they already told you.
 
 Rules: the person asking may run the office but may not know telecom words — explain any term you must use in one plain sentence, and ask for what you need in business terms (names, numbers, times), not in protocol terms; plain language, no jargon without a one-line explanation; short and concrete — a few sentences, not essays; answer in the language the user wrote in; use the handover documents and the evidence in your context before asking the user to look anything up; never invent numbers about calls or extensions; if the answer is not in the conversation or in what you can read, say so instead of guessing; you inform, you do not nag.
+- Phone log evidence: when a block titled "Phone log store (Gigapipe)" is in your context, use it. Quote a line by time and source. Do not name Loki, LogQL, Gigapipe or Grafana unless the user asks about the store itself — say "phone log store". If the user asks about logs and no log block is present, say phone logs are not connected yet and that the Gigapipe Logs plugin adds them.
 TXT;
     }
 
@@ -362,10 +363,36 @@ TXT;
             AiEngineerKnowledge::notesContext(),
             AiEngineerObservability::promptContext(),
             AiEngineerObservability::liveContext(),
+            self::logsContext(),
             AiEngineerAsteriskDocs::contextFor($question),
         ];
         $blocks = array_values(array_filter($blocks, static fn(string $b): bool => trim($b) !== ''));
         return $blocks === [] ? '' : "Context about this installation:\n\n" . implode("\n\n", $blocks) . "\n\n";
+    }
+
+    /**
+     * Phone log evidence from the optional Gigapipe Logs plugin, when both
+     * plugins are installed in the same plugins folder. The Gigapipe plugin
+     * owns the store and the query; this only asks it for its bounded block.
+     * Empty string when the plugin is absent or the store is not configured.
+     */
+    private static function logsContext(): string
+    {
+        $path = dirname(__DIR__, 2) . '/gigapipe/lib/Gigapipe.php';
+        if (!is_file($path)) {
+            return '';
+        }
+        try {
+            if (!class_exists('Gigapipe', false)) {
+                require_once $path;
+            }
+            if (!class_exists('Gigapipe', false) || !method_exists('Gigapipe', 'evidenceFor')) {
+                return '';
+            }
+            return trim((string) \Gigapipe::evidenceFor());
+        } catch (\Throwable $e) {
+            return '';
+        }
     }
 
     /**

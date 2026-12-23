@@ -598,4 +598,37 @@ assertTrue(method_exists('AiEngineerChanges', 'apply') && method_exists('AiEngin
 AiEngineerOpencode::$executor = null;
 AiEngineerOpencode::$binary = null;
 
+// 18. Phone log evidence from the optional Gigapipe Logs plugin.
+$gpLib = dirname(__DIR__, 2) . '/gigapipe/lib/Gigapipe.php';
+if (is_file($gpLib)) {
+    require_once $gpLib;
+    $gpRequests = [];
+    Gigapipe::$transport = static function (string $method, string $url, string $user, string $pass, ?string $body, int $timeout) use (&$gpRequests): array {
+        $gpRequests[] = $url;
+        $parts = parse_url($url);
+        $path = $parts['path'] ?? '';
+        if ($path === '/ready') {
+            return ['status' => 200, 'body' => '{"status":"ready"}', 'error' => ''];
+        }
+        parse_str((string) ($parts['query'] ?? ''), $q);
+        if (str_contains((string) ($q['query'] ?? ''), 'count_over_time')) {
+            return ['status' => 200, 'body' => (string) json_encode(['status' => 'success', 'data' => ['result' => [['metric' => ['host' => '192.168.1.50'], 'values' => [[time(), '9']]]]]]), 'error' => ''];
+        }
+        return ['status' => 200, 'body' => (string) json_encode(['status' => 'success', 'data' => ['result' => [['stream' => ['source' => 'handset', 'host' => '192.168.1.50'], 'values' => [[(string) ((time() - 60) * 1000000000), 'ERROR registration failed for 1001']]]]]]), 'error' => ''];
+    };
+    $savedSettings = PluginManager::$settings;
+    PluginManager::$settings = $savedSettings + ['logs_on' => '1', 'url' => 'http://gp.test:3100', 'login' => 'gigapipe', 'password' => 'test-pw', 'job' => 'phone-debug', 'port' => 3100];
+    $ctx = AiEngineer::contextFor('any phone errors?', false);
+    assertTrue(str_contains($ctx, 'Phone log store (Gigapipe), job "phone-debug"'), 'Engineer context carries the Gigapipe log evidence block.');
+    assertTrue(str_contains($ctx, 'ERROR registration failed for 1001') && str_contains($ctx, '192.168.1.50'), 'Log evidence names the host and the line.');
+    assertTrue(str_contains($ctx, 'Do not name Loki, LogQL, Gigapipe or Grafana'), 'Log evidence tells the engineer to keep the reply plain.');
+    assertTrue(!str_contains($ctx, 'test-pw'), 'The log store password never reaches the prompt.');
+    assertTrue(count($gpRequests) >= 2, 'The engineer reads the store through /loki/api/v1/query_range only.');
+    PluginManager::$settings = $savedSettings;
+    Gigapipe::$transport = null;
+} else {
+    $ctx = AiEngineer::contextFor('any phone errors?', false);
+    assertTrue(!str_contains($ctx, 'Phone log store (Gigapipe)'), 'Without the Gigapipe plugin the context has no log block.');
+}
+
  echo "ai-engineer: all checks passed\n";

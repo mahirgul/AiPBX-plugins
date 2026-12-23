@@ -29,6 +29,9 @@ language, in the chat page, or on the plugin page at AI → AI Engineer.
   hours.
 - Fetch and quote the official Asterisk phone-system docs (one click on the
   admin page).
+- Ask about phone errors or debug logs when the Gigapipe Logs plugin is
+  installed. The engineer reads the log store for you and answers in plain
+  words, or points to the 24-hour chart on the Gigapipe Logs page.
 
 **Ask for real changes**
 
@@ -222,6 +225,28 @@ portal pages.
 - **Create an on-call schedule** — `oncall.schedule` (days, open/close
   working hours, business destination, on-call destination, optional internal
   number). It creates a time group and a time condition.
+
+## Phone logs (optional Gigapipe Logs plugin)
+
+The companion `gigapipe` plugin in this catalog ships its own Gigapipe log
+store and hands the engineers one bounded evidence block. When both plugins
+sit side by side in the plugins folder and the Gigapipe plugin is connected
+with logs on, every answer context includes:
+
+- total log lines in 24 hours, the busiest hour and the host (source) labels;
+- the newest warning/error lines of the last 60 minutes, with clock, source
+  and host;
+- a rule to answer from that evidence, never invent log lines, and keep the
+  reply plain: no Loki, LogQL, Gigapipe or Grafana words unless the user asks
+  about the store itself.
+
+So an administrator can ask "any phone errors today?" or "why did the front
+desk phone fail to register?" and get a plain answer and a pointer to the
+24-hour chart on **Integrations -> Gigapipe Logs**. Nothing in this plugin
+queries the store itself: `AiEngineer::logsContext()` loads the sibling
+`gigapipe/lib/Gigapipe.php` when it exists and calls `evidenceFor()`. Without
+that plugin the context has no log block and the engineers say phone logs are
+not connected yet.
 
 ## Limits
 

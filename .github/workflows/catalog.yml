@@ -5,7 +5,7 @@ name: Community catalog
 on:
   push:
     branches: [main]
-    paths: ['plugins/community/**', 'plugins/shared/**', 'templates/crm/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
+    paths: ['plugins/community/**', 'plugins/shared/**', 'examples/sample-plugin/**', 'templates/crm/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
   workflow_dispatch:
 
 permissions:
@@ -84,10 +84,11 @@ jobs:
           coverage: none
       - name: Validate before publishing
         run: |
-          find plugins/community -name '*.php' -print0 | xargs -0 -n1 php -l
+          find plugins/community examples/sample-plugin -name '*.php' -print0 | xargs -0 -n1 php -l
           for dir in plugins/community/*/; do
             python3 .aipbx-core/scripts/check_plugins.py --path "$dir"
           done
+          python3 .aipbx-core/scripts/check_plugins.py --path examples/sample-plugin/
           node --check plugins/shared/inbox_core.js
           node --check plugins/shared/inbox-admin.js
           node scripts/tests/inbox-core.mjs
@@ -131,6 +132,8 @@ jobs:
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/ai-engineer/tests/ai_engineer_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-isolation-runners.php
+          AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-upgrade-paths.php
+          python3 plugins/community/wss-voice-bridge/tests/bridge_test.py
   publish:
     needs: validate
     runs-on: ubuntu-latest

@@ -25,17 +25,19 @@ function failIsolationCheck(string $msg): never
 }
 
 $isolatedSlugs = [
-    'hubspot'      => 'outbound_public',
-    'zendesk'      => 'outbound_public',
-    'zammad'       => 'outbound',
-    'cnam'         => 'outbound',
-    'ldap-sync'    => 'outbound',
-    'outlook-sync' => 'outbound_public',
-    'sms'          => 'outbound_public',
-    'whatsapp'     => 'outbound_public',
-    'telegram'     => 'outbound_public',
-    'messenger'    => 'outbound_public',
-    'voip-billing' => 'outbound_public',
+    'hubspot'           => 'outbound_public',
+    'zendesk'           => 'outbound_public',
+    'zammad'            => 'outbound',
+    'cnam'              => 'outbound',
+    'ldap-sync'         => 'outbound',
+    'outlook-sync'      => 'outbound_public',
+    'carddav-sync'      => 'outbound',
+    'exchange-ews-sync' => 'outbound',
+    'sms'               => 'outbound_public',
+    'whatsapp'          => 'outbound_public',
+    'telegram'          => 'outbound_public',
+    'messenger'         => 'outbound_public',
+    'voip-billing'      => 'outbound_public',
 ];
 
 $tmpRoot = sys_get_temp_dir() . '/aipbx-community-iso-' . bin2hex(random_bytes(6));
@@ -199,6 +201,50 @@ try {
                     || !$rBadGraph['ok'] || !empty($rBadGraph['json']['ok'])
                     || !$rBadScope['ok'] || !empty($rBadScope['json']['ok'])) {
                     failIsolationCheck('outlook-sync runner failed SSRF/allowlist enforcement');
+                }
+                break;
+
+            case 'carddav-sync':
+                $badCarddav = [
+                    '',
+                    'file:///etc/passwd',
+                    'https://localhost/dav/',
+                    'https://127.0.0.1/dav/',
+                    'https://169.254.169.254/latest/meta-data/',
+                    'https://[::1]/dav/',
+                    'https://user:pass@cloud.example/dav/',
+                ];
+                foreach ($badCarddav as $badUrl) {
+                    $res = $client->callHook($slug, 'carddavFetch', [
+                        'config'  => ['addressbook_url' => $badUrl],
+                        'max'     => 10,
+                        'preview' => true,
+                    ]);
+                    if (!$res['ok'] || !empty($res['json']['ok']) || trim((string) ($res['json']['error'] ?? '')) === '') {
+                        failIsolationCheck('carddav-sync runner accepted unsafe URL: ' . $badUrl);
+                    }
+                }
+                break;
+
+            case 'exchange-ews-sync':
+                $badEws = [
+                    ['ews_url' => '', 'username' => 'u', 'password' => 'p'],
+                    ['ews_url' => 'http://mail.example/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+                    ['ews_url' => 'https://localhost/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+                    ['ews_url' => 'https://127.0.0.1/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+                    ['ews_url' => 'https://169.254.169.254/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+                    ['ews_url' => 'https://[::1]/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+                    ['ews_url' => 'https://198.51.100.10/EWS/Exchange.asmx', 'username' => '', 'password' => ''],
+                ];
+                foreach ($badEws as $cfg) {
+                    $res = $client->callHook($slug, 'ewsFetch', [
+                        'config'  => $cfg,
+                        'max'     => 10,
+                        'preview' => true,
+                    ]);
+                    if (!$res['ok'] || !empty($res['json']['ok']) || trim((string) ($res['json']['error'] ?? '')) === '') {
+                        failIsolationCheck('exchange-ews-sync runner accepted invalid/unsafe config: ' . json_encode($cfg));
+                    }
                 }
                 break;
 

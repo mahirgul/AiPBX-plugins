@@ -202,7 +202,7 @@ Guard rails for changes (`lib/AiEngineerChanges.php`):
   the calls now and apply the last change`. The whole message goes to the
   active-call guard and the consent is recorded on the change row.
 - Pending changes, recent changes and recent jobs are listed on the admin page
-  under Console -> Opencode work.
+  under AI -> AI Engineer -> Engineer.
 
 ## Admin actions from chat
 

@@ -17,14 +17,14 @@ $badge = ($settings['colour'] ?? 'blue') === 'green' ? 'badge-success' : 'badge-
     <div class="card-header">
         <div class="card-title"><i class="fas fa-puzzle-piece"></i> Sample plugin</div>
     </div>
-    <div style="padding: 16px;">
+    <div class="u-p-16">
         <p><span class="badge <?php echo $badge; ?>"><?php echo $h($settings['greeting'] ?? ''); ?></span></p>
         <p>
             Worker ran <strong><?php echo (int)($tick['value']['count'] ?? 0); ?></strong> time(s),
             last at <?php echo $tick ? $h(date('Y-m-d H:i:s', (int)$tick['value']['at'])) : 'never (is the worker enabled?)'; ?>.
         </p>
         <?php foreach (['reset_tick' => 'Reset counter', 'clear_events' => 'Delete recorded events'] as $action => $label): ?>
-            <form method="post" style="display: inline;">
+            <form method="post" class="u-inline">
                 <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                 <input type="hidden" name="sample_action" value="<?php echo $h($action); ?>">
                 <button type="submit" class="btn btn-secondary"><?php echo $h($label); ?></button>
@@ -37,13 +37,11 @@ $badge = ($settings['colour'] ?? 'blue') === 'green' ? 'badge-success' : 'badge-
     <div class="card-header">
         <div class="card-title"><i class="fas fa-list"></i> Last call.ended events (<?php echo count($events); ?>)</div>
     </div>
-    <div style="padding: 16px;">
+    <div class="u-p-16">
         <?php if (!$events): ?>
             <p>No event yet. Make a call; it appears here a few seconds after it ends.</p>
         <?php else: ?>
-            <table class="data-table">
-                <thead><tr><th>Time</th><th>Event</th><th>Call</th></tr></thead>
-                <tbody>
+            <?php echo uiTableOpen(['Time', 'Event', 'Call'], ['search' => false]); ?>
                 <?php foreach ($events as $e): ?>
                     <tr>
                         <td><?php echo $h($e['created_at']); ?></td>
@@ -51,8 +49,7 @@ $badge = ($settings['colour'] ?? 'blue') === 'green' ? 'badge-success' : 'badge-
                         <td><?php echo $h($e['summary']); ?></td>
                     </tr>
                 <?php endforeach; ?>
-                </tbody>
-            </table>
+            <?php echo uiTableClose(); ?>
         <?php endif; ?>
     </div>
 </div>

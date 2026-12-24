@@ -660,5 +660,119 @@ $_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'tok-123', 
 PluginManager::$settings['opencode_mode'] = 'disabled';
 $missingCmd = AiEngineer::chatSend('apply change #deadbeef', 'turn-missing-cmd-1');
 assertTrue(!empty($missingCmd['success']) && ($missingCmd['change']['id'] ?? null) === 'deadbeef' && ($missingCmd['change']['status'] ?? '') === 'missing', 'Missing change id command preserves the requested id cleanly.');
+assertTrue(str_contains((string) ($missingCmd['message'] ?? ''), 'AI -> AI Engineer -> Engineer') && !str_contains((string) ($missingCmd['message'] ?? ''), 'Integrations -> AI Engineer'), 'Missing change hint points to AI -> AI Engineer -> Engineer.');
+
+// 19. Regression [H3]: Fallback/disabled chat change requests ALWAYS route through AiEngineerChanges (never direct execute).
+$_SESSION = ['user_id' => 1, 'user_role' => 'admin', 'csrf_token' => 'tok-123', 'username' => 'admin'];
+$savedBefore = count(ExtensionService::$saved);
+PluginManager::$settings['opencode_mode'] = 'disabled';
+$disabledRes = AiEngineer::chatSend('Add extension 112 for Alex Smith', 'turn-h3-disabled-1');
+assertTrue(!empty($disabledRes['success']), 'Disabled mode change request succeeds.');
+assertTrue(($disabledRes['change']['status'] ?? '') === 'proposed' && ($disabledRes['change']['action'] ?? '') === 'extension.create', 'Disabled mode proposes change instead of applying directly.');
+assertTrue(count(ExtensionService::$saved) === $savedBefore, 'Disabled mode must NOT call ExtensionService::saveExtension directly.');
+assertTrue(str_contains((string) ($disabledRes['message'] ?? ''), 'AI -> AI Engineer -> Engineer') && !str_contains((string) ($disabledRes['message'] ?? ''), 'Integrations -> AI Engineer'), 'Proposal hint points to AI -> AI Engineer -> Engineer.');
+$disabledId = (string) ($disabledRes['change']['id'] ?? '');
+assertTrue($disabledId !== '' && (AiEngineerChanges::get($disabledId)['status'] ?? '') === 'pending', 'Disabled mode proposal is stored pending in AiEngineerChanges.');
+
+// Applying that pending proposal still enforces active-call guard and records Undo snapshot.
+AsteriskHelper::$active = 1;
+$heldChatApply = AiEngineer::chatSend('apply change #' . $disabledId, 'turn-h3-disabled-held-1');
+assertTrue(!empty($heldChatApply['success']) && ($heldChatApply['change']['status'] ?? '') === 'pending', 'Apply via chat holds while calls are active.');
+assertTrue(count(ExtensionService::$saved) === $savedBefore, 'Held apply must NOT call ExtensionService::saveExtension.');
+AsteriskHelper::$active = 0;
+$okChatApply = AiEngineer::chatSend('apply change #' . $disabledId, 'turn-h3-disabled-apply-1');
+assertTrue(!empty($okChatApply['success']) && ($okChatApply['change']['status'] ?? '') === 'applied', 'Apply via chat succeeds when 0 calls are active.');
+assertTrue(count(ExtensionService::$saved) === $savedBefore + 1, 'Approved apply executes ExtensionService::saveExtension once.');
+assertTrue((AiEngineerChanges::get($disabledId)['status'] ?? '') === 'applied', 'Applied change is recorded for Undo.');
+
+// Approval mode with opencode unavailable (fallback) also proposes instead of executing directly.
+$savedBefore = count(ExtensionService::$saved);
+PluginManager::$settings['opencode_mode'] = 'approval';
+AiEngineerOpencode::$binary = '';
+$approvalFallback = AiEngineer::chatSend('Add extension 113 for Mia Jones', 'turn-h3-approval-fallback-1');
+assertTrue(!empty($approvalFallback['success']) && ($approvalFallback['change']['status'] ?? '') === 'proposed', 'Approval-mode fallback proposes change without applying.');
+assertTrue(count(ExtensionService::$saved) === $savedBefore, 'Approval-mode fallback must NOT bypass approval gate.');
+assertTrue((AiEngineerChanges::get((string) ($approvalFallback['change']['id'] ?? ''))['status'] ?? '') === 'pending', 'Approval-mode fallback proposal stays pending.');
+
+// Automatic mode fallback routes through AiEngineerChanges::apply() with active-call guard & Undo.
+$savedBefore = count(ExtensionService::$saved);
+PluginManager::$settings['opencode_mode'] = 'automatic';
+AsteriskHelper::$active = 2;
+$autoHeld = AiEngineer::chatSend('Add extension 114 for Sam Lee', 'turn-h3-auto-held-1');
+assertTrue(!empty($autoHeld['success']) && ($autoHeld['change']['status'] ?? '') === 'held', 'Automatic-mode fallback holds when calls are active.');
+assertTrue(count(ExtensionService::$saved) === $savedBefore, 'Automatic-mode fallback must NOT mutate DB while calls are active.');
+assertTrue(str_contains((string) ($autoHeld['message'] ?? ''), 'AI -> AI Engineer -> Engineer'), 'Held automatic fallback points to AI -> AI Engineer -> Engineer.');
+
+AsteriskHelper::$active = 0;
+$autoApplied = AiEngineer::chatSend('Add extension 115 for Nora Kim', 'turn-h3-auto-apply-1');
+assertTrue(!empty($autoApplied['success']) && ($autoApplied['change']['status'] ?? '') === 'applied', 'Automatic-mode fallback applies via guard when 0 calls active.');
+assertTrue(count(ExtensionService::$saved) === $savedBefore + 1, 'Automatic-mode fallback executes through core service once.');
+$autoId = (string) ($autoApplied['change']['id'] ?? '');
+$autoPass = (string) (ExtensionService::$saved[array_key_last(ExtensionService::$saved)]['sip_password'] ?? '');
+assertTrue($autoPass !== '' && str_contains((string) ($autoApplied['message'] ?? ''), $autoPass), 'Automatic fallback live reply shows one-time SIP password.');
+assertTrue(!str_contains((string) ($fakeTurnRows['turn-h3-auto-apply-1']['response_json'] ?? ''), $autoPass), 'Automatic fallback turn ledger never persists plaintext SIP password.');
+assertTrue((AiEngineerChanges::get($autoId)['status'] ?? '') === 'applied', 'Automatic fallback change is recorded for Undo.');
+
+AiEngineerOpencode::$binary = null;
+AsteriskHelper::$active = null;
+PluginManager::$settings['opencode_mode'] = 'disabled';
+
+// 20. Regression [L7]: childEnv preserves preconfigured writable XDG_DATA_HOME / XDG_CONFIG_HOME when HOME is non-writable.
+$xdgBase = sys_get_temp_dir() . '/ai-engineer-xdg-test-' . bin2hex(random_bytes(4));
+$xdgWs = $xdgBase . '/ws';
+$xdgData = $xdgBase . '/data';
+$xdgConfig = $xdgBase . '/config';
+$xdgMissingCache = $xdgBase . '/no-such-cache';
+$unwritableHome = $xdgBase . '/no-such-home';
+mkdir($xdgWs, 0700, true);
+mkdir($xdgData . '/opencode', 0700, true);
+mkdir($xdgConfig, 0700, true);
+file_put_contents($xdgData . '/opencode/auth.json', '{"openai":{"type":"api"}}');
+
+$envKeys = ['HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME'];
+$savedEnv = [];
+$savedServer = [];
+foreach ($envKeys as $k) {
+    $savedEnv[$k] = getenv($k);
+    $savedServer[$k] = array_key_exists($k, $_SERVER) ? $_SERVER[$k] : null;
+}
+try {
+    $_SERVER['HOME'] = $unwritableHome;
+    putenv('HOME=' . $unwritableHome);
+    $_SERVER['XDG_DATA_HOME'] = $xdgData;
+    putenv('XDG_DATA_HOME=' . $xdgData);
+    $_SERVER['XDG_CONFIG_HOME'] = $xdgConfig;
+    putenv('XDG_CONFIG_HOME=' . $xdgConfig);
+    $_SERVER['XDG_CACHE_HOME'] = $xdgMissingCache;
+    putenv('XDG_CACHE_HOME=' . $xdgMissingCache);
+
+    $envOut = AiEngineerOpencode::childEnv($xdgWs);
+    assertTrue($envOut['HOME'] === $xdgWs . '/home', 'Non-writable HOME falls back inside job workspace.');
+    assertTrue($envOut['XDG_DATA_HOME'] === $xdgData, 'Preconfigured writable XDG_DATA_HOME is preserved when HOME is non-writable.');
+    assertTrue($envOut['XDG_CONFIG_HOME'] === $xdgConfig, 'Preconfigured writable XDG_CONFIG_HOME is preserved when HOME is non-writable.');
+    assertTrue($envOut['XDG_CACHE_HOME'] === $xdgWs . '/home/.cache', 'Non-writable XDG_CACHE_HOME falls back to workspace cache dir.');
+    assertTrue(AiEngineerOpencode::hasRealKey('openai/gpt-5.4-mini'), 'hasRealKey detects provisioned auth.json in XDG_DATA_HOME.');
+} finally {
+    foreach ($envKeys as $k) {
+        if ($savedEnv[$k] === false) {
+            putenv($k);
+        } else {
+            putenv($k . '=' . $savedEnv[$k]);
+        }
+        if ($savedServer[$k] === null) {
+            unset($_SERVER[$k]);
+        } else {
+            $_SERVER[$k] = $savedServer[$k];
+        }
+    }
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($xdgBase, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($it as $item) {
+        $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+    }
+    @rmdir($xdgBase);
+}
 
 echo "ai-engineer: all checks passed\n";

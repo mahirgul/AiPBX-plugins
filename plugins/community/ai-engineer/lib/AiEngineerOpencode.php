@@ -109,14 +109,18 @@ final class AiEngineerOpencode
     private static function hasOpencodeSignIn(string $provider): bool
     {
         $home = (string) (getenv('HOME') ?: ($_SERVER['HOME'] ?? ''));
-        $xdg = (string) (getenv('XDG_DATA_HOME') ?: '');
+        $xdgData = (string) (getenv('XDG_DATA_HOME') ?: ($_SERVER['XDG_DATA_HOME'] ?? ''));
+        $xdgConfig = (string) (getenv('XDG_CONFIG_HOME') ?: ($_SERVER['XDG_CONFIG_HOME'] ?? ''));
         $files = [];
+        if ($xdgData !== '') {
+            $files[] = rtrim($xdgData, '/\\') . '/opencode/auth.json';
+        }
+        if ($xdgConfig !== '') {
+            $files[] = rtrim($xdgConfig, '/\\') . '/opencode/auth.json';
+        }
         if ($home !== '') {
             $files[] = rtrim($home, '/\\') . '/.local/share/opencode/auth.json';
             $files[] = rtrim($home, '/\\') . '/.config/opencode/auth.json';
-        }
-        if ($xdg !== '') {
-            $files[] = rtrim($xdg, '/\\') . '/opencode/auth.json';
         }
         foreach ($files as $file) {
             if (!is_file($file) || !is_readable($file)) {
@@ -147,17 +151,24 @@ final class AiEngineerOpencode
         if (self::$binary !== null) {
             return self::$binary !== '' && is_executable(self::$binary) ? self::$binary : null;
         }
-        $env = trim((string) (getenv('AIPBX_OPENCODE_BIN') ?: ''));
-        if ($env !== '' && is_executable($env)) {
+        $env = trim((string) (getenv('AIPBX_OPENCODE_BIN') ?: ($_SERVER['AIPBX_OPENCODE_BIN'] ?? '')));
+        if ($env !== '' && @is_executable($env)) {
             return $env;
         }
         $path = (string) (getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin');
+        $home = trim((string) (getenv('HOME') ?: ($_SERVER['HOME'] ?? '')));
         $dirs = array_merge(explode(PATH_SEPARATOR, $path), [
-            '/usr/local/bin', '/usr/bin', '/opt/homebrew/bin', '/root/.opencode/bin',
+            '/usr/local/bin', '/usr/bin', '/opt/homebrew/bin',
         ]);
+        if ($home !== '' && is_dir($home)) {
+            $dirs[] = rtrim($home, '/\\') . '/.opencode/bin';
+        }
         foreach (array_unique($dirs) as $dir) {
+            if ($dir === '') {
+                continue;
+            }
             $candidate = rtrim($dir, '/') . '/opencode';
-            if (is_executable($candidate)) {
+            if (@is_executable($candidate)) {
                 return $candidate;
             }
         }
@@ -371,14 +382,23 @@ final class AiEngineerOpencode
         if ($home === '' || !is_dir($home) || !is_writable($home)) {
             $tmpHome = rtrim($workspace, '/\\') . '/home';
             if (!is_dir($tmpHome)) {
-                @mkdir($tmpHome . '/.local/share', 0700, true);
-                @mkdir($tmpHome . '/.config', 0700, true);
-                @mkdir($tmpHome . '/.cache', 0700, true);
+                @mkdir($tmpHome, 0700, true);
             }
             $env['HOME'] = $tmpHome;
-            $env['XDG_DATA_HOME'] = $tmpHome . '/.local/share';
-            $env['XDG_CONFIG_HOME'] = $tmpHome . '/.config';
-            $env['XDG_CACHE_HOME'] = $tmpHome . '/.cache';
+            $xdgFallbacks = [
+                'XDG_DATA_HOME' => $tmpHome . '/.local/share',
+                'XDG_CONFIG_HOME' => $tmpHome . '/.config',
+                'XDG_CACHE_HOME' => $tmpHome . '/.cache',
+            ];
+            foreach ($xdgFallbacks as $xdgKey => $fallbackDir) {
+                $cur = (string) ($env[$xdgKey] ?? '');
+                if ($cur === '' || !is_dir($cur) || !is_writable($cur)) {
+                    if (!is_dir($fallbackDir)) {
+                        @mkdir($fallbackDir, 0700, true);
+                    }
+                    $env[$xdgKey] = $fallbackDir;
+                }
+            }
         }
         return $env;
     }

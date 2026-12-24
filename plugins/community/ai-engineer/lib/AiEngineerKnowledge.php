@@ -191,8 +191,8 @@ final class AiEngineerKnowledge
                 . 'first day: mention the missing handover once, briefly and in your own words, at the end of this '
                 . 'answer. One markdown file about the business and the phone system (customers, opening hours, the '
                 . 'numbers that matter, carriers, call flows, who to call, what must not break) is how a system is '
-                . 'handed over. Say an administrator can upload it under Integrations -> AI Engineer -> Onboarding '
-                . 'brief, and that typing "onboard me" makes you ask the six questions yourself, one at a time, and '
+                . 'handed over. Say an administrator can upload it under AI -> AI Engineer -> Handover '
+                . '(Onboarding brief), and that typing "onboard me" makes you ask the six questions yourself, one at a time, and '
                 . 'write the file from the answers. Do not bring it up again unless the user asks.';
         }
         return "The administrator gave you an onboarding brief. Treat it as what the business told you about itself: "

@@ -162,6 +162,66 @@ foreach ($entries as $slug) {
 
 assertUpgrade(count($schemaPlugins) >= 9, 'Expected at least 9 schema-bearing community plugins.');
 
+$seedSpecs = [
+    'ai-engineer' => [
+        'table' => 'plg_ai_engineer_notices',
+        'insert' => "INSERT INTO `plg_ai_engineer_notices` (`created_at`, `severity`, `title`, `body`, `source`, `dedupe_key`) VALUES (NOW(), 'warn', 'Trunk offline', 'Trunk 1 not registered', 'ai-engineer', 'health:trunks')",
+        'where' => "`dedupe_key` = 'health:trunks'",
+    ],
+    'cnam' => [
+        'table' => 'plg_cnam_cache',
+        'insert' => "INSERT INTO `plg_cnam_cache` (`caller_number`, `caller_name`, `source`, `created_at`, `expires_at`) VALUES ('+15550001111', 'ACME Corp', 'bulkvs', NOW(), DATE_ADD(NOW(), INTERVAL 7 DAY))",
+        'where' => "`caller_number` = '+15550001111'",
+    ],
+    'hubspot' => [
+        'table' => 'plg_hubspot_deliveries',
+        'insert' => "INSERT INTO `plg_hubspot_deliveries` (`call_key`, `status`, `remote_id`) VALUES (REPEAT('a', 64), 'sent', 'hs-101')",
+        'where' => "`call_key` = REPEAT('a', 64)",
+    ],
+    'messenger' => [
+        'table' => 'plg_msg_pages',
+        'insert' => "INSERT INTO `plg_msg_pages` (`page_id`, `page_name`, `label`, `enabled`) VALUES ('100020003000', 'Support Page', 'Main', 1)",
+        'where' => "`page_id` = '100020003000'",
+    ],
+    'sms' => [
+        'table' => 'plg_sms_numbers',
+        'insert' => "INSERT INTO `plg_sms_numbers` (`number`, `provider`, `label`) VALUES ('+15551234567', 'twilio', 'Support SMS')",
+        'where' => "`number` = '+15551234567'",
+    ],
+    'telegram' => [
+        'table' => 'plg_tg_agents',
+        'insert' => "INSERT INTO `plg_tg_agents` (`user_id`) VALUES (42)",
+        'where' => "`user_id` = 42",
+    ],
+    'voip-billing' => [
+        'table' => 'plg_billing_providers',
+        'insert' => "INSERT INTO `plg_billing_providers` (`name`, `provider`, `base_url`, `api_key_encrypted`) VALUES ('Primary Billing', 'clientfence', 'https://billing.example.test', 'enc:test')",
+        'where' => "`name` = 'Primary Billing'",
+    ],
+    'whatsapp' => [
+        'table' => 'plg_wa_numbers',
+        'insert' => "INSERT INTO `plg_wa_numbers` (`phone_number_id`, `display_number`, `waba_id`, `label`, `enabled`) VALUES ('9988776655', '+15559876543', 'waba-1', 'Support WA', 1)",
+        'where' => "`phone_number_id` = '9988776655'",
+    ],
+    'zendesk' => [
+        'table' => 'plg_zendesk_deliveries',
+        'insert' => "INSERT INTO `plg_zendesk_deliveries` (`call_key`, `status`, `remote_id`) VALUES (REPEAT('b', 64), 'sent', 'zd-202')",
+        'where' => "`call_key` = REPEAT('b', 64)",
+    ],
+];
+
+foreach ($schemaPlugins as $slug => $meta) {
+    if ($slug === 'auto-dialer') {
+        continue;
+    }
+    assertUpgrade(isset($seedSpecs[$slug]), "{$slug}: missing seed spec in plugin-upgrade-paths.php");
+    assertUpgrade(
+        in_array($seedSpecs[$slug]['table'], $meta['tables'], true),
+        "{$slug}: seed spec table {$seedSpecs[$slug]['table']} is not created by schema.sql"
+    );
+    $staticChecks++;
+}
+
 // Optional live MariaDB upgrade-path checks
 $dsn = getenv('PLUGIN_UPGRADE_DSN') ?: '';
 $dbUser = getenv('PLUGIN_UPGRADE_USER') ?: (getenv('DB_USER') ?: '');
@@ -328,49 +388,6 @@ $liveChecks += 6;
 // ---------------------------------------------------------------------------
 // Scenario 2: All remaining schema-bearing plugins populated upgrade/re-apply
 // ---------------------------------------------------------------------------
-$seedSpecs = [
-    'cnam' => [
-        'table' => 'plg_cnam_cache',
-        'insert' => "INSERT INTO `plg_cnam_cache` (`caller_number`, `caller_name`, `source`, `created_at`, `expires_at`) VALUES ('+15550001111', 'ACME Corp', 'bulkvs', NOW(), DATE_ADD(NOW(), INTERVAL 7 DAY))",
-        'where' => "`caller_number` = '+15550001111'",
-    ],
-    'hubspot' => [
-        'table' => 'plg_hubspot_deliveries',
-        'insert' => "INSERT INTO `plg_hubspot_deliveries` (`call_key`, `status`, `remote_id`) VALUES (REPEAT('a', 64), 'sent', 'hs-101')",
-        'where' => "`call_key` = REPEAT('a', 64)",
-    ],
-    'messenger' => [
-        'table' => 'plg_msg_pages',
-        'insert' => "INSERT INTO `plg_msg_pages` (`page_id`, `page_name`, `label`, `enabled`) VALUES ('100020003000', 'Support Page', 'Main', 1)",
-        'where' => "`page_id` = '100020003000'",
-    ],
-    'sms' => [
-        'table' => 'plg_sms_numbers',
-        'insert' => "INSERT INTO `plg_sms_numbers` (`number`, `provider`, `label`) VALUES ('+15551234567', 'twilio', 'Support SMS')",
-        'where' => "`number` = '+15551234567'",
-    ],
-    'telegram' => [
-        'table' => 'plg_tg_agents',
-        'insert' => "INSERT INTO `plg_tg_agents` (`user_id`) VALUES (42)",
-        'where' => "`user_id` = 42",
-    ],
-    'voip-billing' => [
-        'table' => 'plg_billing_providers',
-        'insert' => "INSERT INTO `plg_billing_providers` (`name`, `provider`, `base_url`, `api_key_encrypted`) VALUES ('Primary Billing', 'clientfence', 'https://billing.example.test', 'enc:test')",
-        'where' => "`name` = 'Primary Billing'",
-    ],
-    'whatsapp' => [
-        'table' => 'plg_wa_numbers',
-        'insert' => "INSERT INTO `plg_wa_numbers` (`phone_number_id`, `display_number`, `waba_id`, `label`, `enabled`) VALUES ('9988776655', '+15559876543', 'waba-1', 'Support WA', 1)",
-        'where' => "`phone_number_id` = '9988776655'",
-    ],
-    'zendesk' => [
-        'table' => 'plg_zendesk_deliveries',
-        'insert' => "INSERT INTO `plg_zendesk_deliveries` (`call_key`, `status`, `remote_id`) VALUES (REPEAT('b', 64), 'sent', 'zd-202')",
-        'where' => "`call_key` = REPEAT('b', 64)",
-    ],
-];
-
 foreach ($schemaPlugins as $slug => $meta) {
     if ($slug === 'auto-dialer') {
         continue;

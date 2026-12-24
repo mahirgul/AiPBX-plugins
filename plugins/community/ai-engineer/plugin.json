@@ -3,9 +3,10 @@
     "name": "AI VoIP Engineer",
     "name_i18n": {
         "en": "AI VoIP Engineer",
-        "tr": "AI VoIP Mühendisi"
+        "tr": "AI VoIP Mühendisi",
+        "de": "KI-VoIP-Ingenieur"
     },
-    "version": "1.2.0",
+    "version": "1.2.1",
     "author": "Gregory Merriweather (shido6)",
     "author_url": "https://github.com/shido6",
     "type": "community",
@@ -15,7 +16,8 @@
     "description": "Two AI engineers for your phone system: Aster on duty and Sage on relief. They learn your business through six plain onboarding questions, read health results, call quality data and the official Asterisk docs, record deduplicated notices, and make supported changes when an administrator asks in plain language. An optional opencode layer runs real diagnostic work behind the engineers, with an explicit toggle, an audit trail, active-call protection and undo.",
     "description_i18n": {
         "en": "Two AI engineers for your phone system: Aster on duty and Sage on relief. They learn your business through six plain onboarding questions, read health results, call quality data and the official Asterisk docs, record deduplicated notices, and make supported changes when an administrator asks in plain language. An optional opencode layer runs real diagnostic work behind the engineers, with an explicit toggle, an audit trail, active-call protection and undo.",
-        "tr": "Telefon sisteminiz için iki AI mühendis: nöbetteki Aster ve yedekteki Sage. İşinizi altı sade soruyla öğrenir, sağlık sonuçlarını, çağrı kalitesi verilerini ve resmi Asterisk belgelerini okur, tekrarlanmayan bildirimler kaydeder ve yönetici sade dille sorduğunda desteklenen değişiklikleri yapar. İsteğe bağlı bir opencode katmanı mühendislerin arkasında gerçek tanılama işi yapar; açık bir anahtar, denetim kaydı, aktif çağrı koruması ve geri alma ile."
+        "tr": "Telefon sisteminiz için iki AI mühendis: nöbetteki Aster ve yedekteki Sage. İşinizi altı sade soruyla öğrenir, sağlık sonuçlarını, çağrı kalitesi verilerini ve resmi Asterisk belgelerini okur, tekrarlanmayan bildirimler kaydeder ve yönetici sade dille sorduğunda desteklenen değişiklikleri yapar. İsteğe bağlı bir opencode katmanı mühendislerin arkasında gerçek tanılama işi yapar; açık bir anahtar, denetim kaydı, aktif çağrı koruması ve geri alma ile.",
+        "de": "Zwei KI-Ingenieure für Ihre Telefonanlage: Aster im Dienst und Sage in der Vertretung. Sie lernen Ihr Unternehmen über sechs einfache Einführungsfragen kennen, lesen Systemstatus, Gesprächsqualitätsdaten und die offizielle Asterisk-Dokumentation, erstellen deduplizierte Hinweise und schlagen unterstützte Änderungen auf einfache Anfrage eines Administrators vor. Eine optionale opencode-Schicht führt echte Diagnosearbeiten im Hintergrund aus – mit explizitem Schalter, Audit-Protokoll, Schutz aktiver Gespräche und Rückgängig-Funktion."
     },
     "requires_aipbx": "1.84.0",
     "tables": [
@@ -30,14 +32,16 @@
             "label": "AI Engineer",
             "label_i18n": {
                 "en": "AI Engineer",
-                "tr": "AI Mühendisi"
+                "tr": "AI Mühendisi",
+                "de": "KI-Ingenieur"
             }
         },
         "user_page": {
             "label": "AI Engineer",
             "label_i18n": {
                 "en": "AI Engineer",
-                "tr": "AI Mühendisi"
+                "tr": "AI Mühendisi",
+                "de": "KI-Ingenieur"
             },
             "icon": "fas fa-user-gear"
         },

@@ -494,27 +494,29 @@ TXT;
 
         // An administrator can ask for a PBX change: add or remove an extension,
         // create an IVR, or create an on-call schedule. The model only names the
-        // action; AiEngineerActions validates it and calls the core services.
+        // action; AiEngineerActions validates it and AiEngineerChanges enforces
+        // approval, active-call protection, and Undo snapshots in all modes.
         if (AiEngineerActions::isAdmin()) {
             $plan = AiEngineerActions::plan($q, $duty);
             if ($plan !== null) {
-                $result = AiEngineerActions::execute($plan);
-                if (empty($result['success'])) {
-                    throw new \RuntimeException((string) ($result['error'] ?? 'The action failed.'));
-                }
-                $reply = (string) $result['message'];
-                $safeReply = (string) ($result['safe_message'] ?? $reply);
+                $handled = self::recordChangePlan($plan, $q, $duty, [
+                    'model' => $plan['source'] === 'model' ? $duty['source'] : 'action',
+                    'mode' => AiEngineerOpencode::mode($s),
+                    'job_id' => '',
+                    'free_note' => '',
+                ]);
                 $previous[] = ['role' => 'user', 'content' => $q];
-                $previous[] = ['role' => 'assistant', 'content' => $safeReply];
+                $previous[] = ['role' => 'assistant', 'content' => $handled['safe_message']];
                 $_SESSION['ai_engineer_chat'] = array_slice($previous, -self::CHAT_HISTORY_MAX);
                 return [
                     'success' => true,
-                    'message' => $reply,
+                    'message' => $handled['message'],
                     'engineer' => $duty['name'],
                     'on_duty' => $duty['relief'] ? 'relief' : 'duty',
                     'action' => ['type' => (string) $plan['action'], 'source' => (string) $plan['source']],
+                    'change' => ['id' => (string) $handled['record']['id'], 'status' => $handled['status'], 'action' => (string) $plan['action']],
                     '_model_source' => $plan['source'] === 'model' ? $duty['source'] : 'action',
-                    '_safe_message' => $safeReply,
+                    '_safe_message' => $handled['safe_message'],
                 ];
             }
         }
@@ -624,49 +626,23 @@ TXT;
         }
         $replyText = trim((string) ($res['reply'] ?? ''));
         if ($plan !== null) {
-            $rec = AiEngineerChanges::propose($plan, [
-                'question' => $q,
-                'engineer' => $duty['name'],
-                'engineer_key' => $duty['key'],
-                'model' => $job['model'],
+            $freeNote = AiEngineerOpencode::isFreeModel((string) $job['model']) ? "\n\n" . AiEngineerOpencode::freeNote() : '';
+            $handled = self::recordChangePlan($plan, $q, $duty, [
+                'model' => (string) $job['model'],
                 'mode' => $mode,
                 'job_id' => $jobId,
+                'free_note' => $freeNote,
             ]);
-            $desc = AiEngineerChanges::describe($rec);
-            $changeStatus = 'proposed';
-            // The plugin writes the change message itself. Opencode's own prose
-            // is not used here, so a model cannot claim a change was made
-            // before Apply or invent a password.
-            $freeNote = AiEngineerOpencode::isFreeModel((string) $job['model']) ? "\n\n" . AiEngineerOpencode::freeNote() : '';
-            $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. Say "apply the last change" in chat, or click Apply on the plugin page (Integrations -> AI Engineer -> Changes).'
-                . "\nChange #" . $rec['id'] . '.' . $freeNote;
-            $safeMessage = $liveMessage;
-            if ($mode === 'automatic') {
-                $apply = AiEngineerChanges::apply($rec['id']);
-                if (!empty($apply['success'])) {
-                    $changeStatus = 'applied';
-                    $liveMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['message'] ?? '')
-                        . "\nChange #" . $rec['id'] . ' is recorded on the plugin page. Say "undo the last change" in chat or click Undo there.' . $freeNote;
-                    $safeMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['safe_message'] ?? '')
-                        . "\nChange #" . $rec['id'] . ' is recorded on the plugin page. Say "undo the last change" in chat or click Undo there.' . $freeNote;
-                } else {
-                    $changeStatus = 'held';
-                    $why = (string) ($apply['error'] ?? 'It is waiting for Apply.');
-                    $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. ' . $why
-                        . "\nChange #" . $rec['id'] . ' is waiting on the plugin page: Integrations -> AI Engineer -> Changes.' . $freeNote;
-                    $safeMessage = $liveMessage;
-                }
-            }
-            AiEngineerOpencode::logJob($job + ['status' => 'change_' . $changeStatus, 'change_id' => (string) $rec['id']]);
+            AiEngineerOpencode::logJob($job + ['status' => 'change_' . $handled['status'], 'change_id' => (string) $handled['record']['id']]);
             return [
                 'success' => true,
-                'message' => $liveMessage,
+                'message' => $handled['message'],
                 'engineer' => $duty['name'],
                 'on_duty' => $duty['relief'] ? 'relief' : 'duty',
                 'opencode' => ['model' => $job['model'], 'tools' => $job['tools']],
-                'change' => ['id' => (string) $rec['id'], 'status' => $changeStatus, 'action' => (string) $plan['action']],
+                'change' => ['id' => (string) $handled['record']['id'], 'status' => $handled['status'], 'action' => (string) $plan['action']],
                 '_model_source' => 'opencode',
-                '_safe_message' => $safeMessage,
+                '_safe_message' => $handled['safe_message'],
             ];
         }
 
@@ -708,6 +684,59 @@ TXT;
     }
 
     /**
+     * Route a validated change plan through AiEngineerChanges so every mode
+     * enforces approval, active-call protection, and Undo snapshots. Only
+     * `opencode_mode === 'automatic'` auto-applies (still guarded by active calls).
+     *
+     * @param array{action: string, arguments: array<string, mixed>, source: string} $plan
+     * @param array{key: string, name: string, source: string, relief: bool} $duty
+     * @param array{model: string, mode: string, job_id: string, free_note: string} $meta
+     * @return array{record: array<string, mixed>, status: string, message: string, safe_message: string}
+     */
+    private static function recordChangePlan(array $plan, string $q, array $duty, array $meta): array
+    {
+        $mode = $meta['mode'];
+        $freeNote = $meta['free_note'];
+        $rec = AiEngineerChanges::propose($plan, [
+            'question' => $q,
+            'engineer' => $duty['name'],
+            'engineer_key' => $duty['key'],
+            'model' => $meta['model'],
+            'mode' => $mode,
+            'job_id' => $meta['job_id'],
+        ]);
+        $desc = AiEngineerChanges::describe($rec);
+        $changeStatus = 'proposed';
+        // The plugin writes the change message itself, so a model cannot claim
+        // a change was made before Apply or invent a password.
+        $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. Say "apply the last change" in chat, or click Apply on the plugin page (AI -> AI Engineer -> Engineer).'
+            . "\nChange #" . $rec['id'] . '.' . $freeNote;
+        $safeMessage = $liveMessage;
+        if ($mode === 'automatic') {
+            $apply = AiEngineerChanges::apply($rec['id']);
+            if (!empty($apply['success'])) {
+                $changeStatus = 'applied';
+                $liveMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['message'] ?? '')
+                    . "\nChange #" . $rec['id'] . ' is recorded on the plugin page. Say "undo the last change" in chat or click Undo there.' . $freeNote;
+                $safeMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['safe_message'] ?? '')
+                    . "\nChange #" . $rec['id'] . ' is recorded on the plugin page. Say "undo the last change" in chat or click Undo there.' . $freeNote;
+            } else {
+                $changeStatus = 'held';
+                $why = (string) ($apply['error'] ?? 'It is waiting for Apply.');
+                $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. ' . $why
+                    . "\nChange #" . $rec['id'] . ' is waiting on the plugin page: AI -> AI Engineer -> Engineer.' . $freeNote;
+                $safeMessage = $liveMessage;
+            }
+        }
+        return [
+            'record' => $rec,
+            'status' => $changeStatus,
+            'message' => $liveMessage,
+            'safe_message' => $safeMessage,
+        ];
+    }
+
+    /**
      * Apply, discard or undo a change from chat in plain language, e.g.
      * "apply the last change", "discard change #a3cb0838726d",
      * "undo the last change" or "drop the calls now and apply change #...".
@@ -741,7 +770,7 @@ TXT;
         };
         if ($id !== '') {
             if (AiEngineerChanges::get($id) === null) {
-                return $replyNote($id, 'I cannot find change #' . $id . '. Check the id on Integrations -> AI Engineer -> Changes.', 'missing', $duty, $previous, $q);
+                return $replyNote($id, 'I cannot find change #' . $id . '. Check the id on AI -> AI Engineer -> Engineer.', 'missing', $duty, $previous, $q);
             }
         } else {
             $rec = AiEngineerChanges::latest($op === 'undo' ? 'applied' : 'pending');

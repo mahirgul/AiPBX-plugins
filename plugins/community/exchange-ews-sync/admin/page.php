@@ -56,6 +56,6 @@ try {
                 <button type="submit" class="btn btn-secondary btn-sm"><?= $h($label) ?></button>
             </form>
         <?php endforeach; ?>
-        <p class="u-muted u-mt-12 u-fs-12">Reads the Exchange Contacts folder via EWS SOAP (<code>FindItem</code>) using NTLM or Basic authentication. Leave the target mailbox empty to read the authenticated user's Contacts folder, or specify a shared/delegated mailbox SMTP address.</p>
+        <p class="u-muted u-mt-12 u-fs-12">Reads the Exchange Contacts folder via EWS SOAP (<code>FindItem</code> + <code>GetItem</code>) using NTLM or Basic authentication. Leave the target mailbox empty to read the authenticated user's Contacts folder, or specify a shared/target mailbox SMTP address (supports both Delegate access and EWS <code>ApplicationImpersonation</code>).</p>
     </div>
 </section>

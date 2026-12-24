@@ -7,6 +7,8 @@
   "settings.password.label": "Password",
   "settings.auth_type.label": "Authentication",
   "settings.mailbox_email.label": "Shared / target mailbox SMTP address (optional)",
+  "settings.mailbox_access.label": "Mailbox access",
+  "settings.mailbox_access.help": "How to open the target mailbox when an SMTP address is set. Auto tries delegate folder access first and automatically falls back to EWS ApplicationImpersonation.",
   "settings.skip_cert_check.label": "Do not check the server certificate (self-signed LAN servers only)",
   "settings.interval_minutes.label": "Sync every (minutes)"
 }

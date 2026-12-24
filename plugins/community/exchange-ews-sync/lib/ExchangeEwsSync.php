@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 /**
  * Synchronizes contacts from an on-premises Microsoft Exchange server via
- * Exchange Web Services (EWS SOAP FindItem) into the AiPBX shared phonebook
- * (phonebook_contacts, source "exchange-ews-sync"). Rows belonging to other
- * sources are never modified.
+ * Exchange Web Services (EWS SOAP FindItem + GetItem) into the AiPBX shared
+ * phonebook (phonebook_contacts, source "exchange-ews-sync"). Rows belonging
+ * to other sources are never modified.
  */
 final class ExchangeEwsSync
 {
     public const SOURCE = 'exchange-ews-sync';
     public const APPROVAL_SECONDS = 900;
+    public const GET_ITEM_BATCH_SIZE = 50;
     public const FIELDS = ['display_name', 'first_name', 'last_name', 'company', 'phone_work', 'phone_mobile', 'phone_other', 'email'];
+    private const EWS_SOAP_ACTION_BASE = 'http://schemas.microsoft.com/exchange/services/2006/messages/';
     private const LIMITS = [
         'display_name' => 150,
         'first_name'   => 80,
@@ -179,21 +181,76 @@ final class ExchangeEwsSync
             return '';
         }
         $clean = trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $value) ?? '');
-        $clean = trim(preg_replace('/[^0-9+*# ]/', '', $clean) ?? '');
+        $clean = preg_replace('/[\-\(\)\/\.]+/', ' ', $clean) ?? $clean;
+        $clean = preg_replace('/[^0-9+*# ]/', '', $clean) ?? '';
+        $clean = trim(preg_replace('/\s+/', ' ', $clean) ?? '');
+        if ($clean === '' || preg_match('/\d/', $clean) !== 1) {
+            return '';
+        }
         return mb_substr($clean, 0, self::LIMITS['phone_work']);
     }
 
-    /** Builds a SOAP FindItem envelope for paginated reading of the Exchange Contacts folder. */
-    public static function buildFindItemSoap(int $offset = 0, int $pageSize = 250, string $mailboxEmail = ''): string
+    private static function validateMailboxEmail(string $mailboxEmail): string
     {
+        $mailboxEmail = trim($mailboxEmail);
+        if ($mailboxEmail !== '' && !filter_var($mailboxEmail, FILTER_VALIDATE_EMAIL)) {
+            throw new InvalidArgumentException('Shared / target mailbox must be a valid email address.');
+        }
+        return $mailboxEmail;
+    }
+
+    public static function normalizeMailboxAccess(string $mode): string
+    {
+        return match (strtolower(trim($mode))) {
+            'delegate'      => 'delegate',
+            'impersonation' => 'impersonation',
+            default         => 'auto',
+        };
+    }
+
+    private static function buildSoapHeader(string $impersonateEmail = ''): string
+    {
+        $impersonateEmail = self::validateMailboxEmail($impersonateEmail);
+        $impersonationXml = '';
+        if ($impersonateEmail !== '') {
+            $impersonationXml = '<t:ExchangeImpersonation>'
+                . '<t:ConnectingSID>'
+                . '<t:PrimarySmtpAddress>'
+                . htmlspecialchars($impersonateEmail, ENT_XML1, 'UTF-8')
+                . '</t:PrimarySmtpAddress>'
+                . '</t:ConnectingSID>'
+                . '</t:ExchangeImpersonation>';
+        }
+        return '<soap:Header>'
+            . '<t:RequestServerVersion Version="Exchange2010_SP2"/>'
+            . $impersonationXml
+            . '</soap:Header>';
+    }
+
+    /**
+     * Builds a SOAP FindItem envelope for paginated contact discovery (IdOnly).
+     *
+     * Microsoft Exchange EWS FindItem does not reliably hydrate dictionary
+     * properties such as PhoneNumbers or EmailAddresses; callers fetch contact
+     * IDs here and hydrate full fields in batches via buildGetItemSoap().
+     *
+     * When $impersonate is true and $mailboxEmail is set, the target mailbox is
+     * selected via the SOAP ExchangeImpersonation header instead of delegate
+     * folder syntax (<t:Mailbox>).
+     */
+    public static function buildFindItemSoap(
+        int $offset = 0,
+        int $pageSize = 250,
+        string $mailboxEmail = '',
+        bool $impersonate = false
+    ): string {
         $offset = max(0, $offset);
         $pageSize = max(1, min(500, $pageSize));
+        $mailboxEmail = self::validateMailboxEmail($mailboxEmail);
+
+        $impersonateEmail = ($impersonate && $mailboxEmail !== '') ? $mailboxEmail : '';
         $mailboxXml = '';
-        $mailboxEmail = trim($mailboxEmail);
-        if ($mailboxEmail !== '') {
-            if (!filter_var($mailboxEmail, FILTER_VALIDATE_EMAIL)) {
-                throw new InvalidArgumentException('Shared / target mailbox must be a valid email address.');
-            }
+        if (!$impersonate && $mailboxEmail !== '') {
             $mailboxXml = '<t:Mailbox><t:EmailAddress>'
                 . htmlspecialchars($mailboxEmail, ENT_XML1, 'UTF-8')
                 . '</t:EmailAddress></t:Mailbox>';
@@ -203,19 +260,11 @@ final class ExchangeEwsSync
             . '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"'
             . ' xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"'
             . ' xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">'
-            . '<soap:Header><t:RequestServerVersion Version="Exchange2010_SP2"/></soap:Header>'
+            . self::buildSoapHeader($impersonateEmail)
             . '<soap:Body>'
             . '<m:FindItem Traversal="Shallow">'
             . '<m:ItemShape>'
             . '<t:BaseShape>IdOnly</t:BaseShape>'
-            . '<t:AdditionalProperties>'
-            . '<t:FieldURI FieldURI="contacts:DisplayName"/>'
-            . '<t:FieldURI FieldURI="contacts:GivenName"/>'
-            . '<t:FieldURI FieldURI="contacts:Surname"/>'
-            . '<t:FieldURI FieldURI="contacts:CompanyName"/>'
-            . '<t:FieldURI FieldURI="contacts:PhoneNumbers"/>'
-            . '<t:FieldURI FieldURI="contacts:EmailAddresses"/>'
-            . '</t:AdditionalProperties>'
             . '</m:ItemShape>'
             . '<m:IndexedPageItemView MaxEntriesReturned="' . $pageSize . '" Offset="' . $offset . '" BasePoint="Beginning"/>'
             . '<m:ParentFolderIds>'
@@ -227,11 +276,45 @@ final class ExchangeEwsSync
     }
 
     /**
-     * Parses one EWS FindItem SOAP XML response.
+     * Builds a SOAP GetItem envelope to hydrate full Contact properties
+     * (including PhoneNumbers and EmailAddresses) for a batch of EWS ItemIds.
      *
-     * @return array{rows: array<string, array<string, string>>, has_more: bool, next_offset: int}
+     * @param list<string> $itemIds
      */
-    public static function parseFindItemResponse(string $xml): array
+    public static function buildGetItemSoap(array $itemIds, string $impersonateEmail = ''): string
+    {
+        $idsXml = '';
+        foreach ($itemIds as $rawId) {
+            $id = trim((string) $rawId);
+            if ($id === '') {
+                continue;
+            }
+            $idsXml .= '<t:ItemId Id="' . htmlspecialchars($id, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '"/>';
+        }
+        if ($idsXml === '') {
+            throw new InvalidArgumentException('At least one Exchange EWS ItemId is required for GetItem.');
+        }
+
+        // ItemResponseShapeType XSD sequence: BaseShape -> IncludeMimeContent -> BodyType.
+        return '<?xml version="1.0" encoding="utf-8"?>'
+            . '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"'
+            . ' xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"'
+            . ' xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">'
+            . self::buildSoapHeader($impersonateEmail)
+            . '<soap:Body>'
+            . '<m:GetItem>'
+            . '<m:ItemShape>'
+            . '<t:BaseShape>AllProperties</t:BaseShape>'
+            . '<t:IncludeMimeContent>false</t:IncludeMimeContent>'
+            . '<t:BodyType>Text</t:BodyType>'
+            . '</m:ItemShape>'
+            . '<m:ItemIds>' . $idsXml . '</m:ItemIds>'
+            . '</m:GetItem>'
+            . '</soap:Body>'
+            . '</soap:Envelope>';
+    }
+
+    private static function loadSoapDom(string $xml): DOMXPath
     {
         if (trim($xml) === '') {
             throw new RuntimeException('Exchange EWS returned an empty response.');
@@ -255,11 +338,127 @@ final class ExchangeEwsSync
 
         $xpath = new DOMXPath($dom);
 
-        // Surface SOAP faults or EWS ResponseClass="Error" clearly.
+        // Surface SOAP faults clearly before inspecting response messages.
         $faults = $xpath->query('//*[local-name()="Fault"]/*[local-name()="faultstring"]');
         if ($faults && $faults->length > 0) {
             throw new RuntimeException('Exchange EWS SOAP fault: ' . self::cleanText($faults->item(0)->textContent, 200));
         }
+
+        return $xpath;
+    }
+
+    /** @return array<string, string>|null */
+    private static function extractContactRow(DOMXPath $xpath, DOMNode $node): ?array
+    {
+        $idNode = $xpath->query('.//*[local-name()="ItemId"]', $node);
+        $rawId = ($idNode && $idNode->length > 0 && $idNode->item(0) instanceof DOMElement)
+            ? trim($idNode->item(0)->getAttribute('Id'))
+            : '';
+        if ($rawId === '') {
+            return null;
+        }
+        // EWS ItemId can exceed 191 chars; hash when needed for deterministic UNIQUE(source, external_id).
+        $extId = strlen($rawId) <= 191 ? $rawId : ('ews-' . hash('sha256', $rawId));
+
+        $textOf = static function (string $local) use ($xpath, $node): string {
+            $q = $xpath->query('.//*[local-name()="' . $local . '"]', $node);
+            return ($q && $q->length > 0) ? (string) $q->item(0)->textContent : '';
+        };
+
+        $first = self::cleanText($textOf('GivenName'), self::LIMITS['first_name']);
+        $last = self::cleanText($textOf('Surname'), self::LIMITS['last_name']);
+        $company = self::cleanText($textOf('CompanyName'), self::LIMITS['company']);
+        $display = self::cleanText($textOf('DisplayName'), self::LIMITS['display_name']);
+        if ($display === '') {
+            $display = self::cleanText($textOf('FileAs'), self::LIMITS['display_name']);
+        }
+        if ($display === '') {
+            $display = self::cleanText(trim($first . ' ' . $last), self::LIMITS['display_name']);
+        }
+        if ($display === '') {
+            $display = self::cleanText($textOf('FullName'), self::LIMITS['display_name']);
+        }
+        if ($display === '') {
+            $display = $company ?: self::cleanText($textOf('Subject'), self::LIMITS['display_name']);
+        }
+
+        $work = '';
+        $mobile = '';
+        $other = '';
+        $phoneEntries = $xpath->query('.//*[local-name()="PhoneNumbers"]/*[local-name()="Entry"]', $node);
+        if ($phoneEntries !== false) {
+            foreach ($phoneEntries as $pNode) {
+                if (!$pNode instanceof DOMElement) {
+                    continue;
+                }
+                $key = $pNode->getAttribute('Key');
+                if (stripos($key, 'Fax') !== false) {
+                    continue;
+                }
+                $num = self::cleanPhone($pNode->textContent);
+                if ($num === '') {
+                    continue;
+                }
+                if ($key === 'MobilePhone') {
+                    if ($mobile === '') {
+                        $mobile = $num;
+                    } elseif ($other === '') {
+                        $other = $num;
+                    }
+                } elseif ($key === 'BusinessPhone' || $key === 'BusinessPhone2' || $key === 'CompanyMainPhone' || $key === 'PrimaryPhone') {
+                    if ($work === '') {
+                        $work = $num;
+                    } elseif ($other === '') {
+                        $other = $num;
+                    }
+                } else {
+                    if ($other === '') {
+                        $other = $num;
+                    } elseif ($work === '') {
+                        $work = $num;
+                    }
+                }
+            }
+        }
+
+        if ($display === '' || ($work === '' && $mobile === '' && $other === '')) {
+            return null;
+        }
+
+        $email = '';
+        $emailEntries = $xpath->query('.//*[local-name()="EmailAddresses"]/*[local-name()="Entry"]', $node);
+        if ($emailEntries !== false) {
+            foreach ($emailEntries as $eNode) {
+                $cand = self::cleanText($eNode->textContent, self::LIMITS['email']);
+                if ($cand !== '' && filter_var($cand, FILTER_VALIDATE_EMAIL)) {
+                    $email = $cand;
+                    break;
+                }
+            }
+        }
+
+        return [
+            'external_id'  => $extId,
+            'display_name' => mb_substr($display, 0, self::LIMITS['display_name']),
+            'first_name'   => $first,
+            'last_name'    => $last,
+            'company'      => $company,
+            'phone_work'   => $work,
+            'phone_mobile' => $mobile,
+            'phone_other'  => $other,
+            'email'        => $email,
+        ];
+    }
+
+    /**
+     * Parses one EWS FindItem SOAP XML response.
+     *
+     * @return array{item_ids: list<string>, rows: array<string, array<string, string>>, has_more: bool, next_offset: int}
+     */
+    public static function parseFindItemResponse(string $xml): array
+    {
+        $xpath = self::loadSoapDom($xml);
+
         $msgNodes = $xpath->query('//*[local-name()="FindItemResponseMessage"]');
         if ($msgNodes && $msgNodes->length > 0) {
             $msgEl = $msgNodes->item(0);
@@ -281,6 +480,7 @@ final class ExchangeEwsSync
             $nextOffset = max(0, (int) $rf->getAttribute('IndexedPagingOffset'));
         }
 
+        $itemIds = [];
         $rows = [];
         $contacts = $xpath->query('//*[local-name()="Contact"]');
         if ($contacts !== false) {
@@ -292,90 +492,82 @@ final class ExchangeEwsSync
                 if ($rawId === '') {
                     continue;
                 }
-                // EWS ItemId can exceed 191 chars; hash when needed for deterministic UNIQUE(source, external_id).
-                $extId = strlen($rawId) <= 191 ? $rawId : ('ews-' . hash('sha256', $rawId));
-
-                $textOf = static function (string $local) use ($xpath, $node): string {
-                    $q = $xpath->query('.//*[local-name()="' . $local . '"]', $node);
-                    return ($q && $q->length > 0) ? (string) $q->item(0)->textContent : '';
-                };
-
-                $first = self::cleanText($textOf('GivenName'), self::LIMITS['first_name']);
-                $last = self::cleanText($textOf('Surname'), self::LIMITS['last_name']);
-                $company = self::cleanText($textOf('CompanyName'), self::LIMITS['company']);
-                $display = self::cleanText($textOf('DisplayName'), self::LIMITS['display_name']);
-                if ($display === '') {
-                    $display = trim($first . ' ' . $last) ?: $company;
+                $itemIds[] = $rawId;
+                $row = self::extractContactRow($xpath, $node);
+                if ($row !== null) {
+                    $rows[$row['external_id']] = $row;
                 }
-
-                $work = '';
-                $mobile = '';
-                $other = '';
-                $phoneEntries = $xpath->query('.//*[local-name()="PhoneNumbers"]/*[local-name()="Entry"]', $node);
-                if ($phoneEntries !== false) {
-                    foreach ($phoneEntries as $pNode) {
-                        if (!$pNode instanceof DOMElement) {
-                            continue;
-                        }
-                        $key = $pNode->getAttribute('Key');
-                        if (stripos($key, 'Fax') !== false) {
-                            continue;
-                        }
-                        $num = self::cleanPhone($pNode->textContent);
-                        if ($num === '') {
-                            continue;
-                        }
-                        if ($key === 'MobilePhone') {
-                            if ($mobile === '') {
-                                $mobile = $num;
-                            }
-                        } elseif ($key === 'BusinessPhone' || $key === 'BusinessPhone2' || $key === 'CompanyMainPhone' || $key === 'PrimaryPhone') {
-                            if ($work === '') {
-                                $work = $num;
-                            } elseif ($other === '') {
-                                $other = $num;
-                            }
-                        } else {
-                            if ($other === '') {
-                                $other = $num;
-                            } elseif ($work === '') {
-                                $work = $num;
-                            }
-                        }
-                    }
-                }
-
-                if ($display === '' || ($work === '' && $mobile === '' && $other === '')) {
-                    continue;
-                }
-
-                $email = '';
-                $emailEntries = $xpath->query('.//*[local-name()="EmailAddresses"]/*[local-name()="Entry"]', $node);
-                if ($emailEntries !== false) {
-                    foreach ($emailEntries as $eNode) {
-                        $cand = self::cleanText($eNode->textContent, self::LIMITS['email']);
-                        if ($cand !== '' && filter_var($cand, FILTER_VALIDATE_EMAIL)) {
-                            $email = $cand;
-                            break;
-                        }
-                    }
-                }
-
-                $rows[$extId] = [
-                    'external_id'  => $extId,
-                    'display_name' => mb_substr($display, 0, self::LIMITS['display_name']),
-                    'first_name'   => $first,
-                    'last_name'    => $last,
-                    'company'      => $company,
-                    'phone_work'   => $work,
-                    'phone_mobile' => $mobile,
-                    'phone_other'  => $other,
-                    'email'        => $email,
-                ];
             }
         }
 
-        return ['rows' => $rows, 'has_more' => $hasMore, 'next_offset' => $nextOffset];
+        return [
+            'item_ids'    => array_values(array_unique($itemIds)),
+            'rows'        => $rows,
+            'has_more'    => $hasMore,
+            'next_offset' => $nextOffset,
+        ];
+    }
+
+    /**
+     * Parses one EWS GetItem SOAP XML response into normalized contact rows.
+     *
+     * @return array{rows: array<string, array<string, string>>}
+     */
+    public static function parseGetItemResponse(string $xml): array
+    {
+        $xpath = self::loadSoapDom($xml);
+
+        $rows = [];
+        $msgNodes = $xpath->query('//*[local-name()="GetItemResponseMessage"]');
+        if ($msgNodes !== false && $msgNodes->length > 0) {
+            foreach ($msgNodes as $msgEl) {
+                if (!$msgEl instanceof DOMElement) {
+                    continue;
+                }
+                if ($msgEl->getAttribute('ResponseClass') === 'Error') {
+                    $errCodeNode = $xpath->query('.//*[local-name()="ResponseCode"]', $msgEl);
+                    $errTextNode = $xpath->query('.//*[local-name()="MessageText"]', $msgEl);
+                    $code = ($errCodeNode && $errCodeNode->length > 0) ? trim((string) $errCodeNode->item(0)->textContent) : '';
+                    // Skip contacts deleted between FindItem and GetItem.
+                    if ($code === 'ErrorItemNotFound') {
+                        continue;
+                    }
+                    $detail = ($code !== '' ? $code . ': ' : '')
+                        . ($errTextNode && $errTextNode->length > 0 ? (string) $errTextNode->item(0)->textContent : 'Unknown EWS error');
+                    throw new RuntimeException('Exchange EWS error: ' . self::cleanText($detail, 220));
+                }
+                $contacts = $xpath->query('.//*[local-name()="Contact"]', $msgEl);
+                if ($contacts !== false) {
+                    foreach ($contacts as $node) {
+                        $row = self::extractContactRow($xpath, $node);
+                        if ($row !== null) {
+                            $rows[$row['external_id']] = $row;
+                        }
+                    }
+                }
+            }
+            return ['rows' => $rows];
+        }
+
+        // Fallback if a server wrapped contacts without individual GetItemResponseMessage nodes.
+        $contacts = $xpath->query('//*[local-name()="Contact"]');
+        if ($contacts !== false) {
+            foreach ($contacts as $node) {
+                $row = self::extractContactRow($xpath, $node);
+                if ($row !== null) {
+                    $rows[$row['external_id']] = $row;
+                }
+            }
+        }
+
+        return ['rows' => $rows];
+    }
+
+    private static function isDelegateFallbackError(string $message): bool
+    {
+        return stripos($message, 'ErrorFolderNotFound') !== false
+            || stripos($message, 'ErrorAccessDenied') !== false
+            || stripos($message, 'specified folder could not be found') !== false;
     }
 
     /**
@@ -475,7 +667,8 @@ final class ExchangeEwsSync
         $username = trim((string) ($cfg['username'] ?? ''));
         $password = (string) ($cfg['password'] ?? '');
         $authType = strtolower(trim((string) ($cfg['auth_type'] ?? 'ntlm')));
-        $mailbox = trim((string) ($cfg['mailbox_email'] ?? ''));
+        $mailbox = self::validateMailboxEmail((string) ($cfg['mailbox_email'] ?? ''));
+        $mailboxAccess = self::normalizeMailboxAccess((string) ($cfg['mailbox_access'] ?? 'auto'));
         $skipVerify = (string) ($cfg['skip_cert_check'] ?? '0') === '1';
 
         if ($username === '' || $password === '') {
@@ -488,7 +681,15 @@ final class ExchangeEwsSync
             default => CURLAUTH_NTLM,
         };
 
-        $transport = $http ?? static function (string $targetUrl, string $soapBody, string $user, string $pass, int $authMask, bool $insecure): array {
+        $transport = $http ?? static function (
+            string $targetUrl,
+            string $soapBody,
+            string $user,
+            string $pass,
+            int $authMask,
+            bool $insecure,
+            string $operation = 'FindItem'
+        ): array {
             $target = self::resolveSafeTarget($targetUrl);
             $ch = curl_init($targetUrl);
             if ($ch === false) {
@@ -496,11 +697,12 @@ final class ExchangeEwsSync
             }
             $resp = '';
             $maxBytes = 8 * 1024 * 1024;
+            $soapAction = self::EWS_SOAP_ACTION_BASE . $operation;
             $curlOpts = [
                 CURLOPT_POST           => true,
                 CURLOPT_HTTPHEADER     => [
                     'Content-Type: text/xml; charset=utf-8',
-                    'SOAPAction: "http://schemas.microsoft.com/exchange/services/2006/messages/FindItem"',
+                    'SOAPAction: "' . $soapAction . '"',
                 ],
                 CURLOPT_POSTFIELDS     => $soapBody,
                 CURLOPT_HTTPAUTH       => $authMask,
@@ -534,19 +736,14 @@ final class ExchangeEwsSync
             return [$status, $resp];
         };
 
-        $out = [];
-        $offset = 0;
-        $pageSize = min(250, $max);
-        $lastHasMore = false;
-        for ($page = 0; $page < 200; $page++) {
-            $soap = self::buildFindItemSoap($offset, $pageSize, $mailbox);
-            [$code, $resp] = $transport($url, $soap, $username, $password, $curlAuth, $skipVerify);
+        $sendRequest = static function (string $soapBody, string $operation, callable $parser) use ($transport, $url, $username, $password, $curlAuth, $skipVerify): array {
+            [$code, $resp] = $transport($url, $soapBody, $username, $password, $curlAuth, $skipVerify, $operation);
             if ($code === 401 || $code === 403) {
                 throw new RuntimeException('Exchange EWS authentication failed (HTTP ' . $code . '). Check credentials and authentication mode (NTLM vs Basic).');
             }
             if ($code === 500 && trim($resp) !== '') {
                 try {
-                    self::parseFindItemResponse($resp);
+                    $parser($resp);
                 } catch (RuntimeException $e) {
                     if (str_starts_with($e->getMessage(), 'Exchange EWS SOAP fault:')
                         || str_starts_with($e->getMessage(), 'Exchange EWS error:')
@@ -558,16 +755,64 @@ final class ExchangeEwsSync
             if ($code < 200 || $code >= 300) {
                 throw new RuntimeException('Exchange EWS request failed (HTTP ' . $code . '). Verify the EWS URL.');
             }
-            $parsed = self::parseFindItemResponse($resp);
+            return $parser($resp);
+        };
+
+        $out = [];
+        $offset = 0;
+        $pageSize = 250;
+        $lastHasMore = false;
+        $impersonate = ($mailbox !== '' && $mailboxAccess === 'impersonation');
+
+        for ($page = 0; $page < 200; $page++) {
+            $findSoap = self::buildFindItemSoap($offset, $pageSize, $mailbox, $impersonate);
+            try {
+                $parsed = $sendRequest($findSoap, 'FindItem', [self::class, 'parseFindItemResponse']);
+            } catch (RuntimeException $delegateErr) {
+                if ($page === 0
+                    && $mailbox !== ''
+                    && $mailboxAccess === 'auto'
+                    && !$impersonate
+                    && self::isDelegateFallbackError($delegateErr->getMessage())
+                ) {
+                    $impersonate = true;
+                    $impersonateSoap = self::buildFindItemSoap($offset, $pageSize, $mailbox, true);
+                    try {
+                        $parsed = $sendRequest($impersonateSoap, 'FindItem', [self::class, 'parseFindItemResponse']);
+                    } catch (RuntimeException $impersonateErr) {
+                        throw new RuntimeException(
+                            $delegateErr->getMessage()
+                            . ' (Automatic EWS impersonation retry also failed: ' . $impersonateErr->getMessage() . ')',
+                            0,
+                            $impersonateErr
+                        );
+                    }
+                } else {
+                    throw $delegateErr;
+                }
+            }
+
             $lastHasMore = (bool) $parsed['has_more'];
             $truncatedInPage = false;
-            foreach ($parsed['rows'] as $extId => $row) {
-                if (!isset($out[$extId]) && count($out) >= $max) {
-                    $truncatedInPage = true;
-                    break;
+
+            $itemIds = $parsed['item_ids'];
+            if ($itemIds !== []) {
+                foreach (array_chunk($itemIds, self::GET_ITEM_BATCH_SIZE) as $batch) {
+                    $getSoap = self::buildGetItemSoap($batch, $impersonate ? $mailbox : '');
+                    $hydrated = $sendRequest($getSoap, 'GetItem', [self::class, 'parseGetItemResponse']);
+                    foreach ($hydrated['rows'] as $extId => $row) {
+                        if (!isset($out[$extId]) && count($out) >= $max) {
+                            $truncatedInPage = true;
+                            break 2;
+                        }
+                        $out[$extId] = $row;
+                    }
+                    if ($preview && count($out) >= $max) {
+                        return $out;
+                    }
                 }
-                $out[$extId] = $row;
             }
+
             if ($truncatedInPage || (count($out) >= $max && $lastHasMore)) {
                 if (!$preview) {
                     throw new RuntimeException("The Exchange mailbox has more than {$max} contacts with a number. Nothing was changed.");

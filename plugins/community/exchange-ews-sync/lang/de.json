@@ -7,6 +7,8 @@
   "settings.password.label": "Passwort",
   "settings.auth_type.label": "Authentifizierung",
   "settings.mailbox_email.label": "Freigegebene / Ziel-Postfach-SMTP-Adresse (optional)",
+  "settings.mailbox_access.label": "Postfachzugriff",
+  "settings.mailbox_access.help": "Legt fest, wie ein angegebenes Zielpostfach geöffnet wird. Automatisch versucht zuerst den Delegiertenzugriff und wechselt bei Bedarf auf EWS ApplicationImpersonation.",
   "settings.skip_cert_check.label": "Serverzertifikat nicht prüfen (nur selbstsignierte LAN-Server)",
   "settings.interval_minutes.label": "Synchronisieren alle (Minuten)"
 }

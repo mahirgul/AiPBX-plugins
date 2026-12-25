@@ -5,7 +5,7 @@
         "en": "SMS / MMS",
         "tr": "SMS / MMS"
     },
-    "version": "1.6.1",
+    "version": "1.6.2",
     "requires_aipbx": "1.82.39",
     "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/sms",
@@ -40,6 +40,7 @@
     },
     "hooks": {
         "public_endpoints": true,
+        "mobile_inbox": true,
         "admin_page": {
             "group": "integrations"
         },

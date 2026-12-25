@@ -41,18 +41,11 @@
     },
     "settings_schema": [
         {
-            "key": "enabled",
-            "type": "boolean",
-            "default": "0",
-            "label": "Open tickets",
-            "help": "Users can open tickets from the PBX (Apps → Helpdesk)."
-        },
-        {
             "key": "connector",
             "type": "select",
             "default": "",
             "label": "Helpdesk",
-            "help": "Which helpdesk receives the tickets.",
+            "help": "Choose first: the page then shows only the settings of that helpdesk.",
             "options": {
                 "": "—",
                 "glpi": "GLPI",
@@ -62,6 +55,13 @@
                 "custom": "Custom HTTP (in-house helpdesk)",
                 "email": "E-mail to a helpdesk mailbox"
             }
+        },
+        {
+            "key": "enabled",
+            "type": "boolean",
+            "default": "0",
+            "label": "Open tickets",
+            "help": "Users can open tickets from the PBX (Apps → Helpdesk)."
         },
         {
             "key": "base_url",

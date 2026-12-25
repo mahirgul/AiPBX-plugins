@@ -5,7 +5,7 @@
   "settings.enabled.label": "Apertura ticket",
   "settings.enabled.help": "Gli utenti possono aprire ticket dal centralino (App → Assistenza).",
   "settings.connector.label": "Helpdesk",
-  "settings.connector.help": "Quale helpdesk riceve i ticket.",
+  "settings.connector.help": "Scegli per primo: la pagina mostra poi solo le impostazioni di quel helpdesk.",
   "settings.base_url.label": "Indirizzo helpdesk",
   "settings.base_url.help": "GLPI, Zammad, osTicket, Redmine: es. https://helpdesk.example.com (GLPI: la cartella che contiene apirest.php).",
   "settings.api_token.label": "Token API",

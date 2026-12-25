@@ -5,7 +5,7 @@
   "settings.enabled.label": "Open tickets",
   "settings.enabled.help": "Users can open tickets from the PBX (Apps → Helpdesk).",
   "settings.connector.label": "Helpdesk",
-  "settings.connector.help": "Which helpdesk receives the tickets.",
+  "settings.connector.help": "Choose first: the page then shows only the settings of that helpdesk.",
   "settings.base_url.label": "Helpdesk address",
   "settings.base_url.help": "GLPI, Zammad, osTicket, Redmine: e.g. https://helpdesk.example.com (GLPI: the folder that contains apirest.php).",
   "settings.api_token.label": "API token",

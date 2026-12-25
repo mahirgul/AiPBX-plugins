@@ -242,5 +242,16 @@ throws(static fn() => HelpdeskBridge::open($user, $input, ['enabled' => '0'] + $
 $log = PluginManager::kvList('helpdesk-bridge', 'log', 100);
 check(count(array_filter($log, static fn(array $r): bool => ($r['value']['result'] ?? '') === 'created')) >= 7, 'attempts logged');
 
+// --- translated messages ----------------------------------------------------------------
+$it = (require dirname(__DIR__) . '/lib/messages.php')('it');
+$en = (require dirname(__DIR__) . '/lib/messages.php')('en');
+check($it('The helpdesk answered HTTP 200.') === "L'helpdesk ha risposto HTTP 200.", 'IT: test result');
+check($it('Zammad accepted the token (user agent@example.com).') === 'Zammad ha accettato il token (utente agent@example.com).', 'IT: placeholder kept');
+check($it('GLPI: The helpdesk server refused the connection.') === 'GLPI: il server helpdesk ha rifiutato la connessione.', 'IT: transport error with prefix');
+check($it('Something new') === 'Something new' && $en('The helpdesk answered HTTP 200.') === 'The helpdesk answered HTTP 200.', 'untranslated kept, English unchanged');
+$w = (require dirname(__DIR__) . '/lib/i18n.php')('it');
+$wen = (require dirname(__DIR__) . '/lib/i18n.php')('en');
+check($w['st_new'] === 'nuovo' && $w['r_created'] === 'creato' && array_diff_key($wen, $w) === [], 'IT: page words complete');
+
 echo ($failures === 0 ? 'OK' : 'FAILED') . " — {$count} checks, {$failures} failures\n";
 exit($failures === 0 ? 0 : 1);

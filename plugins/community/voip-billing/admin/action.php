@@ -16,10 +16,28 @@ return static function (string $slug, array $settings): array {
         return ['error' => t('common.invalid_csrf', 'Invalid CSRF token')];
     }
 
+    $deleteActions = ['delete_provider', 'delete_customer', 'delete_rate', 'release_draft'];
+    if (function_exists('hasModulePermission')) {
+        if (in_array($action, $deleteActions, true)) {
+            if (!hasModulePermission('plugins', 'delete')) {
+                return ['error' => t('auth.forbidden', 'Permission denied')];
+            }
+        } elseif (!hasModulePermission('plugins', 'edit')) {
+            return ['error' => t('auth.forbidden', 'Permission denied')];
+        }
+    }
+
+    $audit = static function (string $entity, int $id, string $label, string $op): void {
+        if (function_exists('writeAuditLog')) {
+            writeAuditLog('plugins', $entity, $id, $label, $op, $_SESSION['user_id'] ?? null);
+        }
+    };
+
     try {
         switch ($action) {
             case 'save_provider':
-                VoipBilling::saveProvider((int) ($_POST['provider_id'] ?? 0), [
+                $isNew = ((int) ($_POST['provider_id'] ?? 0)) <= 0;
+                $pid = VoipBilling::saveProvider((int) ($_POST['provider_id'] ?? 0), [
                     'name' => $_POST['name'] ?? '',
                     'provider' => $_POST['provider'] ?? 'clientfence',
                     'base_url' => $_POST['base_url'] ?? '',
@@ -27,22 +45,30 @@ return static function (string $slug, array $settings): array {
                     'api_key' => $_POST['api_key'] ?? '',
                     'is_active' => !empty($_POST['is_active']),
                 ]);
+                $audit('billing_provider', $pid, 'VoIP billing provider saved: ' . trim((string) ($_POST['name'] ?? "#{$pid}")), $isNew ? 'create' : 'update');
                 return ['message' => 'Provider account saved.'];
 
             case 'test_provider':
-                $status = VoipBilling::testProvider((int) ($_POST['provider_id'] ?? 0), $settings);
+                $pid = (int) ($_POST['provider_id'] ?? 0);
+                $status = VoipBilling::testProvider($pid, $settings);
+                $audit('billing_provider', $pid, "VoIP billing provider #{$pid} connection test succeeded", 'update');
                 return ['message' => 'Connection test succeeded: ' . $status];
 
             case 'toggle_provider':
-                $active = VoipBilling::toggleProvider((int) ($_POST['provider_id'] ?? 0));
+                $pid = (int) ($_POST['provider_id'] ?? 0);
+                $active = VoipBilling::toggleProvider($pid);
+                $audit('billing_provider', $pid, "VoIP billing provider #{$pid} " . ($active === 1 ? 'enabled' : 'disabled'), 'update');
                 return ['message' => $active === 1 ? 'Provider account enabled.' : 'Provider account disabled.'];
 
             case 'delete_provider':
-                VoipBilling::deleteProvider((int) ($_POST['provider_id'] ?? 0));
+                $pid = (int) ($_POST['provider_id'] ?? 0);
+                VoipBilling::deleteProvider($pid);
+                $audit('billing_provider', $pid, "VoIP billing provider #{$pid} deleted", 'delete');
                 return ['message' => 'Provider account and its billing records deleted.'];
 
             case 'save_customer':
-                VoipBilling::saveCustomer((int) ($_POST['customer_id'] ?? 0), [
+                $isNew = ((int) ($_POST['customer_id'] ?? 0)) <= 0;
+                $cid = VoipBilling::saveCustomer((int) ($_POST['customer_id'] ?? 0), [
                     'provider_id' => $_POST['provider_id'] ?? 0,
                     'external_client_id' => $_POST['external_client_id'] ?? '',
                     'customer_name' => $_POST['customer_name'] ?? '',
@@ -51,31 +77,42 @@ return static function (string $slug, array $settings): array {
                     'taxed' => $_POST['taxed'] ?? '',
                     'is_active' => !empty($_POST['is_active']),
                 ]);
+                $audit('billing_customer', $cid, 'VoIP billing customer saved: ' . trim((string) ($_POST['customer_name'] ?? "#{$cid}")), $isNew ? 'create' : 'update');
                 return ['message' => 'Customer mapping saved.'];
 
             case 'delete_customer':
-                VoipBilling::deleteCustomer((int) ($_POST['customer_id'] ?? 0));
+                $cid = (int) ($_POST['customer_id'] ?? 0);
+                VoipBilling::deleteCustomer($cid);
+                $audit('billing_customer', $cid, "VoIP billing customer #{$cid} deleted", 'delete');
                 return ['message' => 'Customer mapping deleted.'];
 
             case 'save_rate':
-                VoipBilling::saveRate((int) ($_POST['rate_id'] ?? 0), [
+                $isNew = ((int) ($_POST['rate_id'] ?? 0)) <= 0;
+                $rid = VoipBilling::saveRate((int) ($_POST['rate_id'] ?? 0), [
                     'provider_id' => $_POST['provider_id'] ?? 0,
                     'prefix' => $_POST['prefix'] ?? '',
                     'label' => $_POST['label'] ?? '',
                     'rate_per_minute' => $_POST['rate_per_minute'] ?? '',
                 ]);
+                $audit('billing_rate', $rid, 'VoIP billing prefix rate saved: ' . trim((string) ($_POST['prefix'] ?? "#{$rid}")), $isNew ? 'create' : 'update');
                 return ['message' => 'Prefix rate saved.'];
 
             case 'delete_rate':
-                VoipBilling::deleteRate((int) ($_POST['rate_id'] ?? 0));
+                $rid = (int) ($_POST['rate_id'] ?? 0);
+                VoipBilling::deleteRate($rid);
+                $audit('billing_rate', $rid, "VoIP billing prefix rate #{$rid} deleted", 'delete');
                 return ['message' => 'Prefix rate deleted.'];
 
             case 'reconcile_draft':
-                VoipBilling::reconcileDraft((int) ($_POST['invoice_id'] ?? 0), (string) ($_POST['external_invoice_id'] ?? ''), $settings);
+                $iid = (int) ($_POST['invoice_id'] ?? 0);
+                VoipBilling::reconcileDraft($iid, (string) ($_POST['external_invoice_id'] ?? ''), $settings);
+                $audit('billing_invoice', $iid, "VoIP billing draft #{$iid} reconciled", 'update');
                 return ['message' => 'Draft matched to the ClientFence invoice.'];
 
             case 'release_draft':
-                VoipBilling::releasePendingDraft((int) ($_POST['invoice_id'] ?? 0));
+                $iid = (int) ($_POST['invoice_id'] ?? 0);
+                VoipBilling::releasePendingDraft($iid);
+                $audit('billing_invoice', $iid, "VoIP billing pending draft #{$iid} released", 'delete');
                 return ['message' => 'Pending draft released; calls are available for billing again.'];
 
             case 'create_drafts':
@@ -83,6 +120,7 @@ return static function (string $slug, array $settings): array {
                 $periodStart = (string) ($_POST['period_start'] ?? '');
                 $periodEnd = (string) ($_POST['period_end'] ?? '');
                 $res = VoipBilling::createDraftInvoices($providerId, $periodStart, $periodEnd, $settings);
+                $audit('billing_invoice', $providerId, sprintf('VoIP billing drafts run (%s..%s): created=%d failed=%d', $periodStart, $periodEnd, $res['created'], $res['failed']), 'create');
 
                 $currency = strtoupper(trim((string) ($settings['default_currency'] ?? 'USD'))) ?: 'USD';
                 if ($res['created'] === 0 && $res['failed'] === 0) {

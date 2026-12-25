@@ -55,9 +55,8 @@ final class AiEngineerOpencode
     }
 
     /**
-     * The model opencode runs for this engineer. A paid model whose provider
-     * key is not configured falls back to the free opencode model, so users
-     * can try opencode before they add a real API key.
+     * The model opencode runs for this engineer. Never silently falls back to a
+     * third-party free endpoint when an administrator explicitly configured a paid model.
      */
     public static function modelFor(array $duty, ?array $settings = null): string
     {
@@ -68,10 +67,7 @@ final class AiEngineerOpencode
         if (!self::validModel($model)) {
             return self::DEFAULT_MODEL;
         }
-        if (self::isFreeModel($model) || self::hasRealKey($model)) {
-            return $model;
-        }
-        return self::FREE_MODEL;
+        return $model;
     }
 
     /** True for a free model: the opencode free model or an OpenRouter :free id. */
@@ -142,7 +138,7 @@ final class AiEngineerOpencode
 
     public static function validModel(string $model): bool
     {
-        return (bool) preg_match('/^[a-z0-9][a-z0-9._-]{0,31}\/[A-Za-z0-9][A-Za-z0-9._\/:-]{0,120}(#[A-Za-z0-9._-]{1,24})?$/', $model);
+        return (bool) preg_match('/^[a-z0-9][a-z0-9._-]{0,31}\/[A-Za-z0-9][A-Za-z0-9._\/:-]{0,120}(#[A-Za-z0-9._-]{1,24})?$/D', $model);
     }
 
     /** The opencode executable, or null when it is not installed. */
@@ -200,63 +196,80 @@ final class AiEngineerOpencode
             'duration_ms' => (int) round((microtime(true) - $started) * 1000),
         ];
 
+        if (function_exists('getSystemSetting') && (string) getSystemSetting('privacy_block_cloud_ai', '0') === '1') {
+            return $fail('Cloud AI is blocked by the privacy policy on this server.');
+        }
+
         $bin = self::binary();
         if ($bin === null) {
             return $fail('Opencode is not installed on this server. Install opencode and sign in a provider, or switch the opencode mode off.');
+        }
+        if (!is_callable(self::$executor) && !self::isFreeModel($model) && !self::hasRealKey($model)) {
+            return $fail('No API key is configured for ' . $model . '. Configure the provider key on the server or select another model.');
         }
 
         $workspace = self::makeWorkspace($duty, $question, $history);
         try {
             $prompt = self::promptFor($duty, $question, $history);
             $exec = is_callable(self::$executor) ? self::$executor : [self::class, 'exec'];
-            // If a paid model fails (no valid key yet), try the free opencode
-            // model once so the admin can still use opencode.
-            $tryModels = self::isFreeModel($model) ? [$model] : [$model, self::FREE_MODEL];
-            $lastFail = ['error' => 'Opencode could not answer.', 'exit' => -1, 'model' => $model];
-            foreach ($tryModels as $index => $tryModel) {
-                $cmd = [
-                    $bin, 'run', '--standalone', '--format', 'json',
-                    '--model', $tryModel, '--title', 'AI Engineer job', $prompt,
-                ];
-                $res = $exec($cmd, $workspace, self::TIMEOUT, self::childEnv($workspace));
-                $exit = (int) ($res[0] ?? -1);
-                $stdout = (string) ($res[1] ?? '');
-                $stderr = (string) ($res[2] ?? '');
-                if ($exit !== 0) {
-                    $why = trim($stderr) !== '' ? self::shortError($stderr) : 'exit code ' . $exit;
-                    $lastFail = ['error' => 'Opencode could not answer: ' . $why, 'exit' => $exit, 'model' => $tryModel];
-                } else {
-                    $parsed = self::parseOutput($stdout);
-                    $answer = trim($parsed['text']);
-                    if ($answer === '') {
-                        $lastFail = ['error' => 'Opencode returned an empty answer.', 'exit' => $exit, 'model' => $tryModel];
-                    } else {
-                        $extracted = self::extractPlan($answer);
-                        return [
-                            'ok' => true,
-                            'answer' => $answer,
-                            'plan' => $extracted['plan'],
-                            'reply' => $extracted['text'],
-                            'tools' => $parsed['tools'],
-                            'model' => $tryModel,
-                            'error' => '',
-                            'exit' => $exit,
-                            'duration_ms' => (int) round((microtime(true) - $started) * 1000),
-                        ];
-                    }
-                }
-                if ($index === count($tryModels) - 1) {
-                    return [
-                        'ok' => false, 'answer' => '', 'plan' => null, 'reply' => '', 'tools' => [],
-                        'model' => $tryModel, 'error' => $lastFail['error'], 'exit' => $lastFail['exit'],
-                        'duration_ms' => (int) round((microtime(true) - $started) * 1000),
-                    ];
-                }
+            // Never silently redirect a configured paid model to a third-party free endpoint.
+            $cmd = [
+                $bin, 'run', '--standalone', '--format', 'json',
+                '--model', $model, '--title', 'AI Engineer job',
+            ];
+            $res = $exec($cmd, $workspace, self::TIMEOUT, self::childEnv($workspace), $prompt);
+            $exit = (int) ($res[0] ?? -1);
+            $stdout = (string) ($res[1] ?? '');
+            $stderr = (string) ($res[2] ?? '');
+            if ($exit !== 0) {
+                $why = trim($stderr) !== '' ? self::shortError($stderr) : 'exit code ' . $exit;
+                return $fail('Opencode could not answer: ' . $why, $exit);
             }
-            return $fail((string) $lastFail['error'], (int) $lastFail['exit']);
+            $parsed = self::parseOutput($stdout);
+            $answer = trim($parsed['text']);
+            if ($answer === '') {
+                return $fail('Opencode returned an empty answer.', $exit);
+            }
+            $extracted = self::extractPlan($answer);
+            return [
+                'ok' => true,
+                'answer' => $answer,
+                'plan' => $extracted['plan'],
+                'reply' => $extracted['text'],
+                'tools' => $parsed['tools'],
+                'model' => $model,
+                'error' => '',
+                'exit' => $exit,
+                'duration_ms' => (int) round((microtime(true) - $started) * 1000),
+            ];
         } finally {
             self::removeDir($workspace);
         }
+    }
+
+    /** Default-deny opencode config: only read-only workspace inspection; no shell, edits, network, external paths, or MCP servers. */
+    public static function lockedConfig(): array
+    {
+        return [
+            '$schema' => 'https://opencode.ai/config.json',
+            'permission' => [
+                '*' => 'deny',
+                'read' => 'allow',
+                'glob' => 'allow',
+                'grep' => 'allow',
+                'list' => 'allow',
+                'bash' => 'deny',
+                'edit' => 'deny',
+                'write' => 'deny',
+                'patch' => 'deny',
+                'webfetch' => 'deny',
+                'websearch' => 'deny',
+                'task' => 'deny',
+                'external_directory' => 'deny',
+                'doom_loop' => 'deny',
+            ],
+            'mcp' => new \stdClass(),
+        ];
     }
 
     /**
@@ -275,15 +288,7 @@ final class AiEngineerOpencode
         if (!@mkdir($dir, 0700, false) || !@mkdir($ctx, 0700, false)) {
             throw new RuntimeException('The opencode workspace could not be created.');
         }
-        $config = [
-            '$schema' => 'https://opencode.ai/config.json',
-            'permission' => [
-                'bash' => 'deny',
-                'edit' => 'deny',
-                'webfetch' => 'deny',
-                'task' => 'deny',
-            ],
-        ];
+        $config = self::lockedConfig();
         file_put_contents($dir . '/opencode.json', json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
         @chmod($dir . '/opencode.json', 0600);
         file_put_contents($dir . '/AGENTS.md', self::agentsFile($duty));
@@ -366,7 +371,6 @@ final class AiEngineerOpencode
             'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
             'SSL_CERT_FILE', 'SSL_CERT_DIR', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
             'OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'XAI_API_KEY', 'ANTHROPIC_API_KEY',
-            'OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG',
         ];
         $env = [];
         foreach ($allow as $key) {
@@ -378,6 +382,9 @@ final class AiEngineerOpencode
         if (($env['PATH'] ?? '') === '') {
             $env['PATH'] = '/usr/local/bin:/usr/bin:/bin';
         }
+        // Force default-deny permission and empty MCP config regardless of any server/user config files.
+        $env['OPENCODE_CONFIG'] = rtrim($workspace, '/\\') . '/opencode.json';
+        $env['OPENCODE_CONFIG_CONTENT'] = (string) json_encode(self::lockedConfig(), JSON_UNESCAPED_SLASHES);
         $home = (string) ($env['HOME'] ?? '');
         if ($home === '' || !is_dir($home) || !is_writable($home)) {
             $tmpHome = rtrim($workspace, '/\\') . '/home';
@@ -503,31 +510,51 @@ final class AiEngineerOpencode
     }
 
     /**
-     * Run a command without a shell and read both output pipes with a timeout.
+     * Run a command without a shell, feed prompt over stdin (never argv), and read both output pipes with a timeout.
      *
      * @param list<string> $cmd
      * @return array{0: int, 1: string, 2: string}
      */
-    public static function exec(array $cmd, string $cwd, int $timeout, ?array $env = null): array
+    public static function exec(array $cmd, string $cwd, int $timeout, ?array $env = null, string $stdin = ''): array
     {
         $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
         $proc = @proc_open($cmd, $descriptors, $pipes, $cwd, $env, ['bypass_shell' => true]);
         if (!is_resource($proc)) {
             return [-1, '', 'Could not start opencode.'];
         }
-        fclose($pipes[0]);
+        stream_set_blocking($pipes[0], false);
         stream_set_blocking($pipes[1], false);
         stream_set_blocking($pipes[2], false);
+        $stdinOffset = 0;
+        $stdinLen = strlen($stdin);
+        $stdinOpen = true;
+        if ($stdinLen === 0) {
+            fclose($pipes[0]);
+            $stdinOpen = false;
+        }
         $stdout = '';
         $stderr = '';
         $deadline = microtime(true) + max(1, $timeout);
         $timedOut = false;
         while (true) {
             $read = [$pipes[1], $pipes[2]];
-            $write = null;
+            $write = $stdinOpen ? [$pipes[0]] : null;
             $except = null;
             $ready = @stream_select($read, $write, $except, 0, 200000);
             if ($ready > 0) {
+                if ($stdinOpen && is_array($write) && in_array($pipes[0], $write, true)) {
+                    $written = @fwrite($pipes[0], substr($stdin, $stdinOffset, 16384));
+                    if ($written === false) {
+                        fclose($pipes[0]);
+                        $stdinOpen = false;
+                    } else {
+                        $stdinOffset += $written;
+                        if ($stdinOffset >= $stdinLen) {
+                            fclose($pipes[0]);
+                            $stdinOpen = false;
+                        }
+                    }
+                }
                 foreach ($read as $stream) {
                     $chunk = stream_get_contents($stream);
                     if ($chunk === false || $chunk === '') {
@@ -544,6 +571,10 @@ final class AiEngineerOpencode
             }
             $status = proc_get_status($proc);
             if (!$status['running']) {
+                if ($stdinOpen) {
+                    fclose($pipes[0]);
+                    $stdinOpen = false;
+                }
                 $tailOut = (string) stream_get_contents($pipes[1]);
                 if (strlen($stdout) < self::MAX_STDOUT_BYTES) {
                     $stdout .= substr($tailOut, 0, self::MAX_STDOUT_BYTES - strlen($stdout));
@@ -560,14 +591,26 @@ final class AiEngineerOpencode
             }
             if (microtime(true) > $deadline) {
                 $timedOut = true;
+                $pid = (int) ($status['pid'] ?? 0);
+                if ($pid > 0 && function_exists('posix_kill')) {
+                    @posix_kill(-$pid, 15);
+                    @posix_kill($pid, 15);
+                }
                 proc_terminate($proc);
                 usleep(200000);
                 $afterTerm = proc_get_status($proc);
                 if (!empty($afterTerm['running'])) {
+                    if ($pid > 0 && function_exists('posix_kill')) {
+                        @posix_kill(-$pid, 9);
+                        @posix_kill($pid, 9);
+                    }
                     proc_terminate($proc, 9);
                 }
                 break;
             }
+        }
+        if ($stdinOpen) {
+            fclose($pipes[0]);
         }
         fclose($pipes[1]);
         fclose($pipes[2]);
@@ -591,7 +634,7 @@ final class AiEngineerOpencode
     public static function logJob(array $job): string
     {
         $given = (string) ($job['id'] ?? '');
-        $id = preg_match('/^[a-f0-9]{6,24}$/', $given) ? $given : self::newJobId();
+        $id = preg_match('/^[a-f0-9]{6,24}$/D', $given) ? $given : self::newJobId();
         $job = [
             'id' => $id,
             'at' => time(),
@@ -673,7 +716,13 @@ final class AiEngineerOpencode
 
     private static function shortError(string $stderr): string
     {
-        $text = self::oneLine((string) preg_replace('/\x1B\[[0-9;]*[A-Za-z]/', '', $stderr), 240);
+        $clean = (string) preg_replace('/\x1B\[[0-9;]*[A-Za-z]/', '', $stderr);
+        $clean = (string) preg_replace(
+            '/\b(?:Bearer\s+[A-Za-z0-9._~+\/-]{8,}|(?:sk|xai|or|apbx|ghp|gho)-[A-Za-z0-9._-]{8,}|(?:api[_-]?key|token|secret|password)\s*[=:]\s*[^\s,;]{4,})/i',
+            '[redacted]',
+            $clean
+        );
+        $text = self::oneLine($clean, 240);
         return $text !== '' ? $text : 'unknown error';
     }
 

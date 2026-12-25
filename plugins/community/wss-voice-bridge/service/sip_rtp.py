@@ -48,7 +48,7 @@ def parse_sip_message(data: bytes) -> Optional[dict]:
             continue
         k, v = ln.split(':', 1)
         kl = k.strip().lower()
-        val = v.strip()
+        val = v.replace('\r', '').replace('\n', '').strip()
         if kl in ('via', 'v'):
             via_list.append(val)
             headers.setdefault('via', val)
@@ -85,6 +85,10 @@ def parse_digest_challenge(header_val: str) -> Dict[str, str]:
     return params
 
 
+def _safe_digest_param(val: str) -> str:
+    return val.replace('\r', '').replace('\n', '').replace('"', '')
+
+
 def build_digest_auth(
     username: str,
     password: str,
@@ -92,10 +96,12 @@ def build_digest_auth(
     uri: str,
     challenge: Dict[str, str],
 ) -> str:
-    realm = challenge.get('realm', '')
-    nonce = challenge.get('nonce', '')
-    qop = challenge.get('qop', '')
-    opaque = challenge.get('opaque', '')
+    username = _safe_digest_param(username)
+    uri = _safe_digest_param(uri)
+    realm = _safe_digest_param(challenge.get('realm', ''))
+    nonce = _safe_digest_param(challenge.get('nonce', ''))
+    qop = _safe_digest_param(challenge.get('qop', ''))
+    opaque = _safe_digest_param(challenge.get('opaque', ''))
 
     ha1 = hashlib.md5(f'{username}:{realm}:{password}'.encode('utf-8')).hexdigest()
     ha2 = hashlib.md5(f'{method}:{uri}'.encode('utf-8')).hexdigest()
@@ -157,10 +163,11 @@ def extract_tag(hdr: str) -> str:
 
 
 def extract_uri(hdr: str) -> str:
-    m = re.search(r'<(sips?:[^>]+)>', hdr)
+    clean = hdr.replace('\r', '').replace('\n', '')
+    m = re.search(r'<(sips?:[^>\s]+)>', clean)
     if m:
         return m.group(1)
-    m2 = re.search(r'(sips?:[^\s;>]+)', hdr)
+    m2 = re.search(r'(sips?:[^\s;>]+)', clean)
     return m2.group(1) if m2 else ''
 
 
@@ -204,10 +211,11 @@ def parse_sdp_rtp(sdp: str) -> Optional[Tuple[str, int]]:
             elif section == 'audio':
                 audio_ip = cand
 
-    if audio_port <= 0:
+    if audio_port <= 0 or audio_port > 65535:
         return None
     ip = audio_ip if audio_ip is not None else (session_ip if session_ip is not None else '127.0.0.1')
-    if not ip or ip == '0.0.0.0':
+    # Bridge runs strictly under network=loopback against local Asterisk on 127.0.0.1.
+    if ip != '127.0.0.1':
         return None
     return ip, audio_port
 

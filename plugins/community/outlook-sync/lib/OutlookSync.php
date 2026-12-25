@@ -336,6 +336,9 @@ final class OutlookSync
             throw new RuntimeException('Microsoft OAuth2 token exchange failed' . ($errCode !== '' ? " ({$errCode})" : '') . '.');
         }
         $accessToken = $tokJson['access_token'];
+        if (preg_match('/[\r\n\0]/', $accessToken) === 1) {
+            throw new RuntimeException('Microsoft OAuth2 returned an invalid access token.');
+        }
 
         $select = 'id,displayName,givenName,surname,companyName,businessPhones,mobilePhone,homePhones,emailAddresses';
         $nextUrl = self::validateGraphUrl(

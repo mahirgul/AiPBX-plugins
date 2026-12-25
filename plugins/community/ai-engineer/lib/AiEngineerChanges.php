@@ -92,7 +92,7 @@ final class AiEngineerChanges
         return $n;
     }
 
-    /** True only when the administrator clearly said to drop or hang up calls. */
+    /** True only when the administrator clearly said to drop or hang up calls right now. */
     public static function explicitDropConsent(string $request): bool
     {
         $q = trim($request);
@@ -102,7 +102,7 @@ final class AiEngineerChanges
         if (preg_match('/\b(?:don\'?t|do\s+not|never|without|unless|should\s+i|would\s+you|could\s+you)\b/i', $q)) {
             return false;
         }
-        if (preg_match('/\b(?:drop|hang\s*up|disconnect|end)\s+(?:the\s+|all\s+|these\s+|those\s+|active\s+|current\s+|live\s+)*calls?\b/i', $q)) {
+        if (preg_match('/\bdrop\s+the\s+calls\s+now\b/i', $q)) {
             return true;
         }
         if (preg_match('/\bhang\s*up\s+call\s*\d+\b/i', $q)) {
@@ -294,7 +294,8 @@ final class AiEngineerChanges
 
     /**
      * Apply one pending change through AiEngineerActions (the core services).
-     * The active-call guard runs first.
+     * The active-call guard runs first. Consent must come from the current apply request,
+     * never replayed from the original proposal prompt.
      *
      * @return array{success: bool, message?: string, error?: string, change?: array<string, mixed>}
      */
@@ -303,50 +304,56 @@ final class AiEngineerChanges
         if (!AiEngineerActions::isAdmin()) {
             return ['success' => false, 'error' => 'Administrator access is required.'];
         }
-        $rec = self::get($id);
-        if ($rec === null) {
-            return ['success' => false, 'error' => 'Change not found.'];
-        }
-        if (($rec['status'] ?? '') !== 'pending') {
-            return ['success' => false, 'error' => 'This change is not waiting for Apply (status: ' . (string) ($rec['status'] ?? 'unknown') . ').'];
-        }
-        $g = self::guard($request ?? (string) ($rec['question'] ?? ''), $provider);
-        $rec['active_calls'] = $g['active'];
-        $rec['explicit_calls_ok'] = $g['explicit'];
-        if (!$g['ok']) {
-            $rec['note'] = $g['note'];
-            self::put($rec);
-            self::audit($rec, 'opencode.change', 'held');
-            return ['success' => false, 'error' => $g['note'], 'pending' => true, 'change' => $rec];
-        }
+        return self::withChangeLock($id, static function () use ($id, $provider, $request): array {
+            $rec = self::get($id);
+            if ($rec === null) {
+                return ['success' => false, 'error' => 'Change not found.'];
+            }
+            if (($rec['status'] ?? '') !== 'pending') {
+                return ['success' => false, 'error' => 'This change is not waiting for Apply (status: ' . (string) ($rec['status'] ?? 'unknown') . ').'];
+            }
+            $g = self::guard((string) ($request ?? ''), $provider);
+            $rec['active_calls'] = $g['active'];
+            $rec['explicit_calls_ok'] = $g['explicit'];
+            if (!$g['ok']) {
+                $rec['note'] = $g['note'];
+                self::put($rec);
+                self::audit($rec, 'opencode.change', 'held');
+                return ['success' => false, 'error' => $g['note'], 'pending' => true, 'change' => $rec];
+            }
 
-        $res = AiEngineerActions::execute((array) $rec['plan']);
-        if (empty($res['success'])) {
-            $rec['error'] = (string) ($res['error'] ?? 'The change failed.');
-            $rec['note'] = '';
+            $res = AiEngineerActions::execute((array) $rec['plan']);
+            if (empty($res['success'])) {
+                $rec['error'] = (string) ($res['error'] ?? 'The change failed.');
+                $rec['note'] = '';
+                self::put($rec);
+                self::audit($rec, 'opencode.change', 'failed');
+                return ['success' => false, 'error' => $rec['error'], 'change' => $rec];
+            }
+            $liveResult = (string) ($res['message'] ?? 'Change applied.');
+            $safeResult = (string) ($res['safe_message'] ?? $liveResult);
+            $rec['status'] = 'applied';
+            $rec['applied_at'] = time();
+            // Never persist one-time plaintext SIP passwords into sys_plugin_kv.
+            $rec['result'] = $safeResult;
+            $rec['safe_result'] = $safeResult;
+            $after = [
+                'action' => (string) $rec['plan']['action'],
+                'summary' => mb_substr($rec['safe_result'], 0, 500),
+                'active_calls' => $g['active'],
+                'explicit_calls_ok' => $g['explicit'],
+            ];
+            if (isset($res['created']) && is_array($res['created'])) {
+                $after['created'] = $res['created'];
+            }
+            $rec['after'] = $after;
+            $rec['note'] = $g['note'];
+            $rec['error'] = '';
             self::put($rec);
-            self::audit($rec, 'opencode.change', 'failed');
-            return ['success' => false, 'error' => $rec['error'], 'change' => $rec];
-        }
-        $liveResult = (string) ($res['message'] ?? 'Change applied.');
-        $safeResult = (string) ($res['safe_message'] ?? $liveResult);
-        $rec['status'] = 'applied';
-        $rec['applied_at'] = time();
-        // Never persist one-time plaintext SIP passwords into sys_plugin_kv.
-        $rec['result'] = $safeResult;
-        $rec['safe_result'] = $safeResult;
-        $rec['after'] = [
-            'action' => (string) $rec['plan']['action'],
-            'summary' => mb_substr($rec['safe_result'], 0, 500),
-            'active_calls' => $g['active'],
-            'explicit_calls_ok' => $g['explicit'],
-        ];
-        $rec['note'] = $g['note'];
-        $rec['error'] = '';
-        self::put($rec);
-        self::audit($rec, 'opencode.change', 'applied');
-        AiEngineerKnowledge::append('Change applied', [self::describe($rec), mb_substr($rec['safe_result'], 0, 300)]);
-        return ['success' => true, 'message' => $liveResult, 'safe_message' => $safeResult, 'change' => $rec];
+            self::audit($rec, 'opencode.change', 'applied');
+            AiEngineerKnowledge::append('Change applied', [self::describe($rec), mb_substr($rec['safe_result'], 0, 300)]);
+            return ['success' => true, 'message' => $liveResult, 'safe_message' => $safeResult, 'change' => $rec];
+        });
     }
 
     public static function discard(string $id): array
@@ -354,17 +361,19 @@ final class AiEngineerChanges
         if (!AiEngineerActions::isAdmin()) {
             return ['success' => false, 'error' => 'Administrator access is required.'];
         }
-        $rec = self::get($id);
-        if ($rec === null) {
-            return ['success' => false, 'error' => 'Change not found.'];
-        }
-        if (($rec['status'] ?? '') !== 'pending') {
-            return ['success' => false, 'error' => 'Only a pending change can be discarded.'];
-        }
-        $rec['status'] = 'discarded';
-        self::put($rec);
-        self::audit($rec, 'opencode.change', 'discarded');
-        return ['success' => true, 'message' => 'Change discarded. Nothing was applied.'];
+        return self::withChangeLock($id, static function () use ($id): array {
+            $rec = self::get($id);
+            if ($rec === null) {
+                return ['success' => false, 'error' => 'Change not found.'];
+            }
+            if (($rec['status'] ?? '') !== 'pending') {
+                return ['success' => false, 'error' => 'Only a pending change can be discarded.'];
+            }
+            $rec['status'] = 'discarded';
+            self::put($rec);
+            self::audit($rec, 'opencode.change', 'discarded');
+            return ['success' => true, 'message' => 'Change discarded. Nothing was applied.'];
+        });
     }
 
     /**
@@ -377,41 +386,44 @@ final class AiEngineerChanges
         if (!AiEngineerActions::isAdmin()) {
             return ['success' => false, 'error' => 'Administrator access is required.'];
         }
-        $rec = self::get($id);
-        if ($rec === null) {
-            return ['success' => false, 'error' => 'Change not found.'];
-        }
-        if (($rec['status'] ?? '') !== 'applied') {
-            return ['success' => false, 'error' => 'Only an applied change can be undone.'];
-        }
-        $g = self::guard($request ?? (string) ($rec['question'] ?? ''), $provider);
-        $rec['active_calls'] = $g['active'];
-        $rec['explicit_calls_ok'] = $g['explicit'];
-        if (!$g['ok']) {
-            $rec['note'] = $g['note'];
+        return self::withChangeLock($id, static function () use ($id, $provider, $request): array {
+            $rec = self::get($id);
+            if ($rec === null) {
+                return ['success' => false, 'error' => 'Change not found.'];
+            }
+            if (($rec['status'] ?? '') !== 'applied') {
+                return ['success' => false, 'error' => 'Only an applied change can be undone.'];
+            }
+            $g = self::guard((string) ($request ?? ''), $provider);
+            $rec['active_calls'] = $g['active'];
+            $rec['explicit_calls_ok'] = $g['explicit'];
+            if (!$g['ok']) {
+                $rec['note'] = $g['note'];
+                self::put($rec);
+                return ['success' => false, 'error' => $g['note'], 'change' => $rec];
+            }
+            $action = (string) ($rec['plan']['action'] ?? '');
+            $args = (array) ($rec['plan']['arguments'] ?? []);
+            $after = is_array($rec['after'] ?? null) ? $rec['after'] : [];
+            try {
+                $message = self::runUndo($action, $args, (array) ($rec['before'] ?? []), $after);
+            } catch (Throwable $e) {
+                $rec['error'] = $e->getMessage();
+                self::put($rec);
+                return ['success' => false, 'error' => 'Undo failed: ' . $e->getMessage(), 'change' => $rec];
+            }
+            $rec['status'] = 'undone';
+            $rec['undone_at'] = time();
+            $rec['note'] = trim(((string) ($rec['note'] ?? '')) . ' Undo: ' . $message);
             self::put($rec);
-            return ['success' => false, 'error' => $g['note'], 'change' => $rec];
-        }
-        $action = (string) ($rec['plan']['action'] ?? '');
-        $args = (array) ($rec['plan']['arguments'] ?? []);
-        try {
-            $message = self::runUndo($action, $args, (array) ($rec['before'] ?? []));
-        } catch (Throwable $e) {
-            $rec['error'] = $e->getMessage();
-            self::put($rec);
-            return ['success' => false, 'error' => 'Undo failed: ' . $e->getMessage(), 'change' => $rec];
-        }
-        $rec['status'] = 'undone';
-        $rec['undone_at'] = time();
-        $rec['note'] = trim(((string) ($rec['note'] ?? '')) . ' Undo: ' . $message);
-        self::put($rec);
-        self::audit($rec, 'opencode.change', 'undone');
-        AiEngineerKnowledge::append('Change undone', [self::describe($rec), mb_substr($message, 0, 300)]);
-        return ['success' => true, 'message' => $message, 'change' => $rec];
+            self::audit($rec, 'opencode.change', 'undone');
+            AiEngineerKnowledge::append('Change undone', [self::describe($rec), mb_substr($message, 0, 300)]);
+            return ['success' => true, 'message' => $message, 'change' => $rec];
+        });
     }
 
-    /** @param array<string, mixed> $before */
-    private static function runUndo(string $action, array $args, array $before): string
+    /** @param array<string, mixed> $before @param array<string, mixed> $after */
+    private static function runUndo(string $action, array $args, array $before, array $after = []): string
     {
         $csrf = (string) ($_SESSION['csrf_token'] ?? '');
         if ($csrf === '' || !function_exists('verifyCSRFToken') || !verifyCSRFToken($csrf)) {
@@ -449,9 +461,12 @@ final class AiEngineerChanges
                 require_once AiEngineer::coreSrc('services/IVRService.php');
             }
             $title = (string) ($args['title'] ?? '');
-            $st = getDB()->prepare('SELECT id FROM pbx_ivrs WHERE title = ? ORDER BY id DESC LIMIT 1');
-            $st->execute([$title]);
-            $ivrId = (int) $st->fetchColumn();
+            $ivrId = (int) ($after['created']['ivr_id'] ?? 0);
+            if ($ivrId <= 0) {
+                $st = getDB()->prepare('SELECT id FROM pbx_ivrs WHERE title = ? ORDER BY id DESC LIMIT 1');
+                $st->execute([$title]);
+                $ivrId = (int) $st->fetchColumn();
+            }
             if ($ivrId <= 0) {
                 throw new RuntimeException('The IVR "' . $title . '" was not found.');
             }
@@ -466,9 +481,12 @@ final class AiEngineerChanges
                 require_once AiEngineer::coreSrc('services/TimeConditionService.php');
             }
             $title = (string) ($args['title'] ?? '');
-            $st = getDB()->prepare('SELECT id FROM pbx_time_conditions WHERE title = ? ORDER BY id DESC LIMIT 1');
-            $st->execute([$title]);
-            $tcId = (int) $st->fetchColumn();
+            $tcId = (int) ($after['created']['tc_id'] ?? 0);
+            if ($tcId <= 0) {
+                $st = getDB()->prepare('SELECT id FROM pbx_time_conditions WHERE title = ? ORDER BY id DESC LIMIT 1');
+                $st->execute([$title]);
+                $tcId = (int) $st->fetchColumn();
+            }
             if ($tcId <= 0) {
                 throw new RuntimeException('The on-call schedule "' . $title . '" was not found.');
             }
@@ -476,10 +494,13 @@ final class AiEngineerChanges
             if (is_array($res) && empty($res['success'])) {
                 throw new RuntimeException((string) ($res['error'] ?? 'The time condition could not be removed.'));
             }
-            $groupTitle = $title . ' hours';
-            $st = getDB()->prepare('SELECT id FROM pbx_time_groups WHERE title = ? ORDER BY id DESC LIMIT 1');
-            $st->execute([$groupTitle]);
-            $tgId = (int) $st->fetchColumn();
+            $tgId = (int) ($after['created']['tg_id'] ?? 0);
+            if ($tgId <= 0) {
+                $groupTitle = $title . ' hours';
+                $st = getDB()->prepare('SELECT id FROM pbx_time_groups WHERE title = ? ORDER BY id DESC LIMIT 1');
+                $st->execute([$groupTitle]);
+                $tgId = (int) $st->fetchColumn();
+            }
             if ($tgId > 0) {
                 $res = \TimeConditionService::deleteTimeGroup($tgId, $csrf);
                 if (is_array($res) && empty($res['success'])) {
@@ -552,6 +573,40 @@ final class AiEngineerChanges
         usort($out, static fn(array $a, array $b): int => (int) ($b['created_at'] ?? 0) <=> (int) ($a['created_at'] ?? 0));
         $out = array_slice($out, 0, self::RECENT_LIMIT);
         return array_values(array_filter($out, static fn(array $r): bool => isset($r['id'])));
+    }
+
+    /** @return array<string, mixed> */
+    private static function withChangeLock(string $id, callable $fn): array
+    {
+        $lockName = 'aipbx_aie_chg_' . substr(preg_replace('/[^a-f0-9]/', '', strtolower($id)) ?: '0', 0, 24);
+        $locked = false;
+        $db = null;
+        try {
+            if (function_exists('getDB')) {
+                $cand = getDB();
+                if ($cand instanceof PDO) {
+                    $db = $cand;
+                    $st = $db->prepare('SELECT GET_LOCK(?, 5)');
+                    $st->execute([$lockName]);
+                    if ((int) $st->fetchColumn() !== 1) {
+                        return ['success' => false, 'error' => 'Another change operation is in progress. Try again in a moment.'];
+                    }
+                    $locked = true;
+                }
+            }
+        } catch (Throwable $e) {
+            // Standalone unit tests may run without MariaDB GET_LOCK.
+        }
+        try {
+            return (array) $fn();
+        } finally {
+            if ($locked && $db instanceof PDO) {
+                try {
+                    $db->prepare('DO RELEASE_LOCK(?)')->execute([$lockName]);
+                } catch (Throwable $e) {
+                }
+            }
+        }
     }
 
     private static function put(array $record): void

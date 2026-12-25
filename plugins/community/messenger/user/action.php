@@ -12,6 +12,10 @@ return static function (string $slug, array $settings, array $user): array {
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_write_close();
     }
+    $isViewerOnly = static function (array $u): bool {
+        $roles = function_exists('userRoles') ? userRoles() : [(string) ($u['role'] ?? '')];
+        return in_array('read_only_admin', $roles, true) && !in_array('admin', $roles, true);
+    };
     try {
         if ($action === 'poll') {
             $payload = $inbox->poll($userId, max(0, (int) ($_POST['since'] ?? 0)), $id,
@@ -28,11 +32,19 @@ return static function (string $slug, array $settings, array $user): array {
             exit;
         }
         if (in_array($action, ['claim', 'transfer', 'release', 'close'], true)) {
+            if ($isViewerOnly($user)) {
+                http_response_code(403);
+                return ['json' => ['success' => false, 'error' => 'Read-only accounts cannot modify conversations.']];
+            }
             $inbox->change($userId, $id, $action, (int) ($_POST['target'] ?? 0),
                 MessengerInbox::string($_POST['note'] ?? ''), (string) ($settings['email_notify'] ?? '0') === '1');
             return ['json' => ['success' => true]];
         }
         if ($action === 'send') {
+            if ($isViewerOnly($user)) {
+                http_response_code(403);
+                return ['json' => ['success' => false, 'error' => 'Read-only accounts cannot send messages.']];
+            }
             $thread = $inbox->send($userId, $id, $_POST, $_FILES['attachment'] ?? null, $client);
             return ['json' => ['success' => true, 'conversation' => $thread]];
         }

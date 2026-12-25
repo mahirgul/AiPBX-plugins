@@ -244,7 +244,13 @@ final class WssBridgeStore
 
     public static function buildWssUrl(string $slug = self::SLUG): string
     {
-        $host = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
+        $host = function_exists('portalEnv') ? trim((string) portalEnv('PORTAL_DOMAIN', '')) : '';
+        if ($host === '') {
+            $raw = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
+            if (preg_match('/^[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?$/D', $raw)) {
+                $host = $raw;
+            }
+        }
         if ($host === '') {
             $host = gethostname() ?: 'pbx.local';
         }

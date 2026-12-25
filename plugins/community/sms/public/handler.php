@@ -24,16 +24,23 @@ return static function (string $subPath, array $settings): void {
         return;
     }
     try {
-        if ($parts[0] === 'media' && count($parts) === 3 && ctype_digit($parts[1]) && preg_match('/^[a-f0-9]{32}$/', $parts[2])) {
-            $q = getDB()->prepare('SELECT content_type, name, data, token FROM plg_sms_media WHERE id = ?');
+        if ($parts[0] === 'media' && count($parts) === 3 && ctype_digit($parts[1]) && preg_match('/^[a-f0-9]{32}$/D', $parts[2])) {
+            // Public unauthenticated fetch is strictly limited to recently sent outbound MMS
+            // so external carriers can retrieve the attachment during delivery.
+            $q = getDB()->prepare(
+                "SELECT m.content_type, m.name, m.data, m.token
+                 FROM plg_sms_media m
+                 JOIN plg_sms_messages s ON s.id = m.message_id
+                 WHERE m.id = ? AND s.direction = 'out' AND s.created_at > NOW() - INTERVAL 1 HOUR"
+            );
             $q->execute([(int) $parts[1]]);
             $m = $q->fetch(PDO::FETCH_ASSOC);
             if (!$m || !hash_equals((string) $m['token'], $parts[2])) {
                 $answer(404, 'text/plain', 'not found');
                 return;
             }
-            // Pictures, sound and video show in the page; anything else only downloads, and nothing runs.
-            $inline = preg_match('#^(image/(png|jpeg|gif|webp|bmp)|audio/[a-z0-9.+-]+|video/[a-z0-9.+-]+)$#', (string) $m['content_type']) === 1;
+            $inline = preg_match('#^(?:image/(?:png|jpeg|gif|webp)|audio/(?:mpeg|ogg|mp4)|video/mp4)$#D', (string) $m['content_type']) === 1;
+            header('Cache-Control: no-store');
             header('X-Content-Type-Options: nosniff');
             header("Content-Security-Policy: default-src 'none'; sandbox");
             header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') . '; filename="' . preg_replace('/[^A-Za-z0-9._-]/', '_', (string) $m['name'] ?: 'file') . '"');

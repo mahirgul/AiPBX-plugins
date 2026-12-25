@@ -48,7 +48,8 @@ final class SmsTelnyx extends SmsProvider
     {
         $rawKey = $this->setting('telnyx_public_key');
         if ($rawKey === '') {
-            return true;
+            // Fail closed: require Telnyx Ed25519 public key to authenticate inbound webhooks.
+            return false;
         }
         $key = base64_decode($rawKey, true);
         $signature = base64_decode((string) ($request['headers']['telnyx-signature-ed25519'] ?? ''), true);

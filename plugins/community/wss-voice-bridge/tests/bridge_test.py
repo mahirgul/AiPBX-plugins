@@ -582,6 +582,124 @@ class EspWssBridgeUnitTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_phase10_ws_handshake_pong_frag_and_sdp_loopback_hardening(self):
+        # SDP must only allow loopback 127.0.0.1 and ports 1..65535
+        self.assertIsNone(sip_rtp.parse_sdp_rtp('v=0\r\nc=IN IP4 10.0.0.5\r\nm=audio 14000 RTP/AVP 8\r\n'))
+        self.assertIsNone(sip_rtp.parse_sdp_rtp('v=0\r\nc=IN IP4 127.0.0.1\r\nm=audio 70000 RTP/AVP 8\r\n'))
+        self.assertEqual(sip_rtp.parse_sdp_rtp('v=0\r\nc=IN IP4 127.0.0.1\r\nm=audio 14000 RTP/AVP 8\r\n'), ('127.0.0.1', 14000))
+
+        async def run():
+            with tempfile.TemporaryDirectory() as tmp:
+                sock = Path(tmp) / 'h.sock'
+                api_tok = 'h' * 40
+                srv = bridge.BridgeServer(sock, Path(tmp) / 'state', api_tok)
+                srv.server = await asyncio.start_unix_server(srv.handle_client, path=str(sock))
+                try:
+                    # 1. Cross-origin browser WS upgrade rejected with 403
+                    r, w = await asyncio.open_unix_connection(str(sock))
+                    ws_key = base64.b64encode(os.urandom(16)).decode()
+                    w.write((
+                        'GET /ws HTTP/1.1\r\n'
+                        'Host: pbx.example\r\n'
+                        'Origin: https://evil.example\r\n'
+                        'Upgrade: websocket\r\n'
+                        'Connection: Upgrade\r\n'
+                        f'Sec-WebSocket-Key: {ws_key}\r\n'
+                        'Sec-WebSocket-Version: 13\r\n'
+                        f'X-AiPBX-Plugin-Token: {api_tok}\r\n'
+                        'X-AiPBX-Public-Proxy: 1\r\n\r\n'
+                    ).encode())
+                    await w.drain()
+                    resp = await r.read()
+                    w.close()
+                    self.assertIn(b'403 Forbidden', resp)
+
+                    # 2. Invalid non-dict JSON on /internal/sync-devices returns 400
+                    r, w = await asyncio.open_unix_connection(str(sock))
+                    w.write((
+                        'POST /internal/sync-devices HTTP/1.1\r\n'
+                        'Host: localhost\r\n'
+                        f'X-AiPBX-Plugin-Token: {api_tok}\r\n'
+                        'Content-Length: 2\r\n\r\n[]'
+                    ).encode())
+                    await w.drain()
+                    resp = await r.read()
+                    w.close()
+                    self.assertIn(b'400 Bad Request', resp)
+
+                    # 3. Unsolicited PONG flood closes with 1008
+                    r, w = await asyncio.open_unix_connection(str(sock))
+                    ws_key = base64.b64encode(os.urandom(16)).decode()
+                    w.write((
+                        'GET /ws HTTP/1.1\r\n'
+                        'Host: localhost\r\n'
+                        'Upgrade: websocket\r\n'
+                        'Connection: Upgrade\r\n'
+                        f'Sec-WebSocket-Key: {ws_key}\r\n'
+                        'Sec-WebSocket-Version: 13\r\n'
+                        f'X-AiPBX-Plugin-Token: {api_tok}\r\n'
+                        'X-AiPBX-Public-Proxy: 1\r\n\r\n'
+                    ).encode())
+                    await w.drain()
+                    await r.readuntil(b'\r\n\r\n')
+                    for _ in range(ws_proto.DEFAULT_MAX_PINGS_PER_WINDOW + 1):
+                        w.write(encode_client_ws_frame(ws_proto.OP_PONG, b''))
+                    await w.drain()
+                    op, payload = await asyncio.wait_for(read_server_ws_frame(r), timeout=2.0)
+                    self.assertEqual(op, ws_proto.OP_CLOSE)
+                    self.assertEqual(struct.unpack('!H', payload[:2])[0], 1008)
+                    w.close()
+
+                    # 4. Fragmentation bomb (>16 fragments) closes with 1009
+                    r, w = await asyncio.open_unix_connection(str(sock))
+                    ws_key = base64.b64encode(os.urandom(16)).decode()
+                    w.write((
+                        'GET /ws HTTP/1.1\r\n'
+                        'Host: localhost\r\n'
+                        'Upgrade: websocket\r\n'
+                        'Connection: Upgrade\r\n'
+                        f'Sec-WebSocket-Key: {ws_key}\r\n'
+                        'Sec-WebSocket-Version: 13\r\n'
+                        f'X-AiPBX-Plugin-Token: {api_tok}\r\n'
+                        'X-AiPBX-Public-Proxy: 1\r\n\r\n'
+                    ).encode())
+                    await w.drain()
+                    await r.readuntil(b'\r\n\r\n')
+                    w.write(encode_client_ws_frame(ws_proto.OP_TEXT, b'a', fin=False))
+                    for _ in range(16):
+                        w.write(encode_client_ws_frame(ws_proto.OP_CONT, b'b', fin=False))
+                    await w.drain()
+                    op, payload = await asyncio.wait_for(read_server_ws_frame(r), timeout=2.0)
+                    self.assertEqual(op, ws_proto.OP_CLOSE)
+                    self.assertEqual(struct.unpack('!H', payload[:2])[0], 1009)
+                    w.close()
+
+                    # 5. Pipelined WS auth frame sent in same write as HTTP upgrade is preserved
+                    r, w = await asyncio.open_unix_connection(str(sock))
+                    ws_key = base64.b64encode(os.urandom(16)).decode()
+                    pipelined = encode_client_ws_frame(ws_proto.OP_TEXT, json.dumps({'type': 'auth', 'token': 'bad'}).encode())
+                    w.write((
+                        'GET /ws HTTP/1.1\r\n'
+                        'Host: localhost\r\n'
+                        'Upgrade: websocket\r\n'
+                        'Connection: Upgrade\r\n'
+                        f'Sec-WebSocket-Key: {ws_key}\r\n'
+                        'Sec-WebSocket-Version: 13\r\n'
+                        f'X-AiPBX-Plugin-Token: {api_tok}\r\n'
+                        'X-AiPBX-Public-Proxy: 1\r\n\r\n'
+                    ).encode() + pipelined)
+                    await w.drain()
+                    await r.readuntil(b'\r\n\r\n')
+                    op, payload = await asyncio.wait_for(read_server_ws_frame(r), timeout=2.0)
+                    self.assertEqual(op, ws_proto.OP_TEXT)
+                    self.assertEqual(json.loads(payload.decode())['code'], 'auth_failed')
+                    w.close()
+                finally:
+                    srv.server.close()
+                    await srv.server.wait_closed()
+
+        asyncio.run(run())
+
 
 if __name__ == '__main__':
     unittest.main()

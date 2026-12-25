@@ -54,6 +54,10 @@ final class SmsPlivo extends SmsProvider
         if ($v3Sig !== '' || $v3Nonce !== '') {
             return $this->verifyV3($request, $token, $v3Sig, $v3Nonce);
         }
+        // Reject unsigned-body V2 signature downgrade unless explicitly opted in.
+        if ($this->setting('plivo_allow_v2') !== '1') {
+            return false;
+        }
         $given = (string) ($headers['x-plivo-signature-v2'] ?? '');
         $nonce = (string) ($headers['x-plivo-signature-v2-nonce'] ?? '');
         if ($given === '' || $nonce === '') {

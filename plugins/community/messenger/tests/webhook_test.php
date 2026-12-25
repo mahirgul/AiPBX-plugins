@@ -96,11 +96,12 @@ msgCheck(MessengerWebhook::handleWebhook([
     'app_secret' => 'fixture',
 ])['status'] === 413, 'handleWebhook rejects oversized body');
 
-foreach (['https://lookaside.fbsbx.com/ig_messaging_cdn/', 'https://scontent.xx.fbcdn.net/v/file.jpg', 'https://graph.facebook.com/v26.0/101'] as $url) {
-    msgCheck(MessengerClient::validMediaUrl($url), 'supported Meta Messenger URL');
+foreach (['https://lookaside.fbsbx.com/ig_messaging_cdn/', 'https://scontent.xx.fbcdn.net/v/file.jpg'] as $url) {
+    msgCheck(MessengerClient::validMediaUrl($url), 'supported Meta Messenger media URL');
 }
-foreach (['http://graph.facebook.com/file', 'https://files.example.org/', 'https://fbcdn.net.example.org/', 'https://127.0.0.1/steal', 'https://graph.facebook.com:1234/file'] as $url) {
-    msgCheck(!MessengerClient::validMediaUrl($url), 'unexpected URL refused');
+msgCheck(MessengerClient::validGraphUrl('https://graph.facebook.com/v26.0/101'), 'supported Meta Graph API URL');
+foreach (['https://graph.facebook.com/v26.0/101', 'http://graph.facebook.com/file', 'https://files.example.org/', 'https://fbcdn.net.example.org/', 'https://127.0.0.1/steal', 'https://graph.facebook.com:1234/file'] as $url) {
+    msgCheck(!MessengerClient::validMediaUrl($url), 'unexpected or Graph URL refused as media attachment URL');
 }
 
 msgCheck(MessengerClient::inspect('<html>attachment</html>') === null, 'HTML attachment rejected');

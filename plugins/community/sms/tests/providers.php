@@ -88,7 +88,7 @@ $check(!$p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bear
 $check(!$p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => time() - 600, 'payload_hash' => hash('sha256', $body)], 'sig')]])), 'vonage stale iat refused');
 $check(!$p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => time(), 'exp' => time() - 10, 'payload_hash' => hash('sha256', $body)], 'sig')]])), 'vonage expired exp refused');
 $check($p->verify($req(['body' => $body, 'headers' => ['authorization' => 'Bearer ' . $jwt(['iat' => time(), 'exp' => time() + 60, 'payload_hash' => hash('sha256', $body)], 'sig')]])), 'vonage valid exp accepted');
-$check((new SmsVonage([]))->verify($req(['body' => $body])), 'vonage empty signature secret remains optional');
+$check(!(new SmsVonage([]))->verify($req(['body' => $body])), 'vonage empty signature secret fails closed');
 
 // --- Plivo ---
 $p = new SmsPlivo($settings);
@@ -99,8 +99,10 @@ $check($last['url'] === 'https://api.plivo.com/v1/Account/MA1/Message/' && $b['s
 $in = $p->inbound($req(['post' => ['From' => '15552223333', 'To' => '15550001111', 'Text' => 'yo', 'Type' => 'mms', 'MessageUUID' => 'm1', 'Media0' => 'https://media.plivo.com/1']]));
 $check($in[0]['to'] === '+15550001111' && $in[0]['media'] === ['https://media.plivo.com/1'], 'plivo inbound');
 $sig = base64_encode(hash_hmac('sha256', 'https://pbx.example.com/api/plugins/sms/x/key' . 'n123', 'ptok', true));
-$check($p->verify($req(['headers' => ['x-plivo-signature-v2' => $sig, 'x-plivo-signature-v2-nonce' => 'n123']])), 'plivo signature');
-$check(!$p->verify($req(['headers' => ['x-plivo-signature-v2' => $sig, 'x-plivo-signature-v2-nonce' => 'n124']])), 'plivo wrong nonce refused');
+$check(!$p->verify($req(['headers' => ['x-plivo-signature-v2' => $sig, 'x-plivo-signature-v2-nonce' => 'n123']])), 'plivo v2 downgrade rejected by default');
+$pV2 = new SmsPlivo(['plivo_allow_v2' => '1'] + $settings);
+$check($pV2->verify($req(['headers' => ['x-plivo-signature-v2' => $sig, 'x-plivo-signature-v2-nonce' => 'n123']])), 'plivo v2 accepted only when explicitly opted in');
+$check(!$pV2->verify($req(['headers' => ['x-plivo-signature-v2' => $sig, 'x-plivo-signature-v2-nonce' => 'n124']])), 'plivo wrong nonce refused');
 $plivoPost = ['To' => '15550001111', 'From' => '15552223333', 'Text' => 'yo', 'MessageUUID' => 'm1'];
 $v3Base = 'https://pbx.example.com/api/plugins/sms/x/key.From15552223333MessageUUIDm1TextyoTo15550001111.n321';
 $v3Sig = base64_encode(hash_hmac('sha256', $v3Base, 'ptok', true));
@@ -135,6 +137,27 @@ $t = (string) time();
 $sig = base64_encode(sodium_crypto_sign_detached($t . '|' . $body, sodium_crypto_sign_secretkey($keys)));
 $check($p->verify($req(['body' => $body, 'headers' => ['telnyx-signature-ed25519' => $sig, 'telnyx-timestamp' => $t]])), 'telnyx signature');
 $check(!$p->verify($req(['body' => $body, 'headers' => ['telnyx-signature-ed25519' => $sig, 'telnyx-timestamp' => (string) (time() - 600)]])), 'telnyx old timestamp refused');
+$check(!(new SmsTelnyx($settings))->verify($req(['body' => $body])), 'telnyx empty public key fails closed');
+
+// --- Magic-byte media validation & curlLocal host allowlist ---
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true);
+$check(is_string($png) && Sms::inspectMediaBytes($png) === 'image/png', 'inspectMediaBytes allows PNG magic');
+$check(Sms::inspectMediaBytes('<html><script>alert(1)</script></html>') === null, 'inspectMediaBytes rejects HTML');
+$check(Sms::inspectMediaBytes('<svg xmlns="http://www.w3.org/2000/svg"></svg>') === null, 'inspectMediaBytes rejects SVG');
+$blockedHost = false;
+try {
+    SmsProvider::curlLocal('POST', 'https://evil.example/api', [], '{}');
+} catch (\RuntimeException) {
+    $blockedHost = true;
+}
+$check($blockedHost, 'curlLocal blocks non-allowlisted provider hosts');
+$blockedCrlf = false;
+try {
+    SmsProvider::curlLocal('POST', 'https://api.telnyx.com/v2/messages', ["X-Test: 1\r\nEvil: 2"], '{}');
+} catch (\RuntimeException) {
+    $blockedCrlf = true;
+}
+$check($blockedCrlf, 'curlLocal blocks CRLF in headers');
 
 // --- Bandwidth ---
 $p = new SmsBandwidth($settings);

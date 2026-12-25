@@ -71,6 +71,40 @@ $changedSource = LdapSync::sourceFingerprint(['filter' => '(department=sales)'] 
 $assert(LdapSync::reviewPlan($plan, $existing, 3, $changedSource, $source)['requires_approval'], 'a changed search filter requires preview');
 $assert(LdapSync::reviewPlan($bulk, array_fill(0, 1000, $a), 10, $changedSource, $source)['approval'] !== $review['approval'], 'approval belongs to one source');
 
+// SSRF, LAN-only plaintext/skip_cert_check, and validate-settings checks
+foreach (['127.0.0.1', '169.254.169.254', '100.100.100.200', '100.64.0.1', '::1', 'fe80::1', 'fd00:ec2::254', '64:ff9b::127.0.0.1', '2002:7f00:0001::1', '2001:0000::1', '224.0.0.1'] as $badIp) {
+    $assert(LdapSync::isBlockedIp($badIp), "blocked IP rejected: {$badIp}");
+}
+foreach (['10.0.0.5', '172.16.0.10', '192.168.1.20', 'fd12:3456::10'] as $lanIp) {
+    $assert(!LdapSync::isBlockedIp($lanIp) && LdapSync::isPrivateLanIp($lanIp), "LAN IP allowed: {$lanIp}");
+}
+$assert(!LdapSync::isPrivateLanIp('93.184.215.14') && !LdapSync::isPrivateLanIp('fd00:ec2::254'), 'public and IMDS IPv6 are not private LAN');
+
+$lanTarget = LdapSync::validateTarget(['host' => 'dc1.corp.local', 'security' => 'none'], static fn(): array => ['192.168.1.10']);
+$assert($lanTarget['port'] === 389 && $lanTarget['security'] === 'none', 'plaintext LDAP allowed on private LAN');
+
+foreach ([
+    ['host' => 'localhost', 'security' => 'ldaps'],
+    ['host' => '127.0.0.1', 'security' => 'ldaps'],
+    ['host' => '169.254.169.254', 'security' => 'ldaps'],
+    ['host' => '93.184.215.14', 'security' => 'none'],
+    ['host' => '93.184.215.14', 'security' => 'ldaps', 'skip_cert_check' => '1'],
+    ['host' => '192.168.1.10', 'security' => 'invalid'],
+    ['host' => '192.168.1.10', 'security' => 'ldaps', 'port' => '99999'],
+] as $badTarget) {
+    $rejected = false;
+    try {
+        LdapSync::validateTarget($badTarget);
+    } catch (RuntimeException) {
+        $rejected = true;
+    }
+    $assert($rejected, 'unsafe LDAP target rejected: ' . json_encode($badTarget));
+}
+
+$validator = require dirname(__DIR__) . '/admin/validate-settings.php';
+$assert($validator('ldap-sync', ['host' => '192.168.1.10', 'security' => 'ldaps', 'bind_dn' => 'cn=read', 'bind_password' => '']) !== null, 'validate-settings rejects bind_dn without bind_password');
+$assert($validator('ldap-sync', ['host' => '192.168.1.10', 'security' => 'ldaps', 'bind_dn' => 'cn=read', 'bind_password' => 'secret']) === null, 'validate-settings accepts valid LAN LDAPS config');
+
 $dsn = getenv('LDAP_TEST_DSN') ?: '';
 if ($dsn !== '' && !preg_match('/dbname=[a-z0-9_]*_test(?:;|$)/D', $dsn)) {
     throw new RuntimeException('Supply an isolated *_test database in LDAP_TEST_DSN.');

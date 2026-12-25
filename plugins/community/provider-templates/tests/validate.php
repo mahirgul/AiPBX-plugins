@@ -34,6 +34,8 @@ $bad = [
     'number instead of text' => ['trunk' => ['port' => 5060]],
     'out-of-range SIP port' => ['trunk' => ['port' => '65536']],
     'unsupported SIP transport' => ['trunk' => ['transport' => 'http']],
+    'invalid match_hosts IP' => ['trunk' => ['match_hosts' => '999.999.999.999/32']],
+    'overlong codecs list' => ['trunk' => ['codecs' => str_repeat('ulaw,', 30) . 'alaw']],
 ];
 foreach ($bad as $what => $over) {
     $check(ProviderTemplates::problems(array_replace($good, $over)) !== [], "must be refused: {$what}");

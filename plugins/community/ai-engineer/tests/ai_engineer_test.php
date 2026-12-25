@@ -304,7 +304,7 @@ assertTrue(str_contains((string) ($exec['safe_message'] ?? ''), '[shown once]'),
 $lastAudit = $auditEntries[array_key_last($auditEntries)];
 assertTrue(!str_contains((string) $lastAudit['label'], $generatedPass), 'Audit log must NEVER contain plaintext SIP password.');
 
-// 5. Turn ledger blocks cross-user replay (IDOR protection), upgrades an old table, and stores reviewer_source.
+// 5. Turn ledger blocks cross-user replay (IDOR protection), relies on migrations/versions.json (no runtime ALTER), and stores reviewer_source.
 $_SESSION['user_id'] = 1;
 $turnId = 'turn-12345678';
 assertTrue(AiEngineerTurn::begin($turnId, '', 'hello', $duty) === null, 'First owner claims turn.');
@@ -312,7 +312,17 @@ $schemaProp = new ReflectionProperty(AiEngineerTurn::class, 'schemaChecked');
 $schemaProp->setValue(null, false);
 $fakeExecQueries = [];
 AiEngineerTurn::ensureSchema();
-assertTrue(count($fakeExecQueries) === 1 && str_contains($fakeExecQueries[0], 'ADD COLUMN user_id'), 'Old turns table without user_id gets the column added once.');
+assertTrue($fakeExecQueries === [], 'Runtime ensureSchema must never execute ALTER TABLE under the web DB role.');
+$migFile = dirname(__DIR__) . '/migrations/versions.json';
+$migJson = is_file($migFile) ? json_decode((string) file_get_contents($migFile), true) : null;
+assertTrue(
+    is_array($migJson)
+    && ($migJson[0]['version'] ?? null) === 1
+    && ($migJson[0]['steps'][0]['operation'] ?? null) === 'add_column'
+    && ($migJson[0]['steps'][0]['table'] ?? null) === 'plg_ai_engineer_turns'
+    && ($migJson[0]['steps'][0]['name'] ?? null) === 'user_id',
+    'user_id column upgrade lives declaratively in migrations/versions.json.'
+);
 AiEngineerTurn::finish($turnId, ['success' => true, 'message' => 'safe answer', 'council' => ['with' => 'Sage', 'reviewed' => true, 'agreed' => true, 'reconciled' => false]], $duty, 'system', 'cloud:openai');
 assertTrue(($fakeTurnRows[$turnId]['reviewer_source'] ?? '') === 'cloud:openai', 'reviewer_source is persisted in turn ledger.');
 $sameUserReplay = AiEngineerTurn::begin($turnId, '', 'hello', $duty);
@@ -499,8 +509,13 @@ putenv('HOME=/tmp/ai-engineer-no-auth-' . getmypid());
 unset($_SERVER['OPENAI_API_KEY'], $_SERVER['XAI_API_KEY']);
 putenv('OPENAI_API_KEY');
 putenv('XAI_API_KEY');
-assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === AiEngineerOpencode::FREE_MODEL, 'A paid model without its key falls back to the free opencode model.');
-assertTrue(AiEngineerOpencode::modelFor($reliefDuty, $ocSettings) === AiEngineerOpencode::FREE_MODEL, 'Relief also falls back to the free model without its key.');
+assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === 'openai/gpt-5.4-mini', 'A paid model is never silently redirected to the free third-party model.');
+assertTrue(AiEngineerOpencode::modelFor($reliefDuty, $ocSettings) === 'xai/grok-4.5', 'Relief paid model is never silently redirected to the free third-party model.');
+AiEngineerOpencode::$binary = PHP_BINARY;
+AiEngineerOpencode::$executor = null;
+$noKeyFail = AiEngineerOpencode::run($duty, 'hello', []);
+assertTrue(!$noKeyFail['ok'] && str_contains($noKeyFail['error'], 'No API key is configured'), 'Missing key for configured paid model fails closed instead of leaking context to free endpoint.');
+AiEngineerOpencode::$binary = null;
 $_SERVER['OPENAI_API_KEY'] = 'test-openai-key';
 assertTrue(AiEngineerOpencode::modelFor($duty, $ocSettings) === 'openai/gpt-5.4-mini', 'On-duty engineer uses its paid model when the key is set.');
 $_SERVER['XAI_API_KEY'] = 'test-xai-key';
@@ -519,9 +534,13 @@ $wsConfig = json_decode((string) @file_get_contents($ws . '/opencode.json'), tru
 assertTrue(str_contains($wsAgents, 'Never start, stop or restart Asterisk') && str_contains($wsAgents, 'You are Aster'), 'Workspace AGENTS.md holds the rules and persona.');
 assertTrue(str_contains($wsCtx, 'ONBOARDING BRIEF:'), 'Workspace context carries the handover.');
 assertTrue(str_contains(AiEngineerOpencode::promptFor($duty, 'Why do calls drop?'), 'ONBOARDING BRIEF:'), 'The opencode prompt carries the handover even when the model reads no files.');
-assertTrue(($wsConfig['permission']['bash'] ?? '') === 'deny' && ($wsConfig['permission']['edit'] ?? '') === 'deny', 'Workspace config denies shell and file edits.');
+assertTrue(($wsConfig['permission']['*'] ?? '') === 'deny' && ($wsConfig['permission']['bash'] ?? '') === 'deny' && ($wsConfig['permission']['edit'] ?? '') === 'deny' && ($wsConfig['permission']['external_directory'] ?? '') === 'deny', 'Workspace config is default-deny for shell, edits, and external paths.');
+$_SERVER['OPENCODE_CONFIG_CONTENT'] = '{"permission":{"*":"allow"}}';
 $childEnv = AiEngineerOpencode::childEnv($ws);
+unset($_SERVER['OPENCODE_CONFIG_CONTENT']);
 assertTrue(isset($childEnv['HOME']) && $childEnv['HOME'] !== '', 'Opencode child environment always has a HOME.');
+assertTrue(str_contains((string) ($childEnv['OPENCODE_CONFIG_CONTENT'] ?? ''), '"*":"deny"'), 'childEnv overrides OPENCODE_CONFIG_CONTENT with default-deny policy.');
+assertTrue(($childEnv['OPENCODE_CONFIG'] ?? '') === $ws . '/opencode.json', 'childEnv pins OPENCODE_CONFIG to the isolated workspace file.');
 $oldHome = getenv('HOME');
 if ($oldHome !== false && (!is_dir($oldHome) || !is_writable($oldHome))) {
     assertTrue(str_starts_with($childEnv['HOME'], $ws), 'An unwritable HOME falls back inside the job workspace.');
@@ -572,6 +591,7 @@ $unknown = AiEngineerChanges::guard('add extension 109', static fn() => null);
 assertTrue(!$unknown['ok'] && $unknown['active'] === null, 'Unknown call state also holds the change.');
 assertTrue(AiEngineerChanges::explicitDropConsent('drop the calls now'), 'Clear drop consent is accepted.');
 assertTrue(AiEngineerChanges::explicitDropConsent('hang up call 3'), 'A named call hangup is accepted.');
+assertTrue(!AiEngineerChanges::explicitDropConsent('Why did the call drop yesterday?'), 'Incidental drop wording is not drop consent.');
 assertTrue(!AiEngineerChanges::explicitDropConsent('Do not drop the calls'), 'Negated drop words are not consent.');
 assertTrue(!AiEngineerChanges::explicitDropConsent('add extension 109'), 'A normal request is not drop consent.');
 $consent = AiEngineerChanges::guard('drop the calls now and add extension 109', static fn(): int => 2);
@@ -615,8 +635,10 @@ $rec106 = AiEngineerChanges::propose($plan106, ['question' => 'Add extension 106
 $discarded = AiEngineerChanges::discard($rec106['id']);
 assertTrue(!empty($discarded['success']) && (AiEngineerChanges::get($rec106['id'])['status'] ?? '') === 'discarded', 'A pending change can be discarded.');
 $rec107 = AiEngineerChanges::propose($plan106, ['question' => 'drop the calls now and add extension 106', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'openai/gpt-5.4-mini', 'mode' => 'automatic']);
-$consentApply = AiEngineerChanges::apply($rec107['id'], static fn(): int => 2);
-assertTrue(!empty($consentApply['success']) && !empty($consentApply['change']['explicit_calls_ok']), 'Explicit drop consent is recorded on the change row.');
+$staleApply = AiEngineerChanges::apply($rec107['id'], static fn(): int => 2);
+assertTrue(empty($staleApply['success']) && !empty($staleApply['pending']), 'Stale consent in proposal question must NEVER bypass active-call guard on later apply.');
+$consentApply = AiEngineerChanges::apply($rec107['id'], static fn(): int => 2, 'drop the calls now and apply change #' . $rec107['id']);
+assertTrue(!empty($consentApply['success']) && !empty($consentApply['change']['explicit_calls_ok']), 'Explicit drop consent on the apply request is recorded on the change row.');
 $plan109 = AiEngineerActions::build('extension.create', ['extension' => '109', 'name' => 'Pat'], 'opencode');
 $rec109 = AiEngineerChanges::propose($plan109, ['question' => 'Add extension 109 for Pat', 'engineer' => 'Aster', 'engineer_key' => 'greg', 'model' => 'opencode/big-pickle', 'mode' => 'approval']);
 $requestConsent = AiEngineerChanges::apply($rec109['id'], static fn(): int => 2, 'drop the calls now and apply change #' . $rec109['id']);
@@ -712,6 +734,11 @@ $autoPass = (string) (ExtensionService::$saved[array_key_last(ExtensionService::
 assertTrue($autoPass !== '' && str_contains((string) ($autoApplied['message'] ?? ''), $autoPass), 'Automatic fallback live reply shows one-time SIP password.');
 assertTrue(!str_contains((string) ($fakeTurnRows['turn-h3-auto-apply-1']['response_json'] ?? ''), $autoPass), 'Automatic fallback turn ledger never persists plaintext SIP password.');
 assertTrue((AiEngineerChanges::get($autoId)['status'] ?? '') === 'applied', 'Automatic fallback change is recorded for Undo.');
+
+// Destructive extension.delete is NEVER auto-applied even in automatic mode with 0 calls active.
+$fakeExtensionRows['115'] = ['id' => 115, 'full_name' => 'Nora Kim'];
+$autoDelete = AiEngineer::chatSend('Delete extension 115', 'turn-aie2-auto-delete-1');
+assertTrue(!empty($autoDelete['success']) && ($autoDelete['change']['status'] ?? '') === 'proposed', 'Destructive extension.delete stays proposed even in automatic mode.');
 
 AiEngineerOpencode::$binary = null;
 AsteriskHelper::$active = null;

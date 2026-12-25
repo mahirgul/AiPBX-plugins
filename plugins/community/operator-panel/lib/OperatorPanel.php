@@ -40,6 +40,104 @@ final class OperatorPanel
         return $roles !== [] ? $roles : [(string) ($user['role'] ?? '')];
     }
 
+    /**
+     * Returns allowed extension map (ext => true) when a non-admin cc_manager is scoped to
+     * specific queues via CcBoardRepository, or null when unrestricted (e.g. admin / no scope repo).
+     *
+     * @return array<string, true>|null
+     */
+    public static function scopedExtensionsFor(array $user): ?array
+    {
+        $roles = self::rolesOf($user);
+        if (in_array('admin', $roles, true) || !in_array('cc_manager', $roles, true)) {
+            return null;
+        }
+        if (!class_exists('CcBoardRepository') || !method_exists('CcBoardRepository', 'boardVisibleQueues')) {
+            return null;
+        }
+        try {
+            $visibleQueues = CcBoardRepository::boardVisibleQueues();
+            if ($visibleQueues === null) {
+                return null;
+            }
+            if (!method_exists('CcBoardRepository', 'membersOfQueues')) {
+                return [];
+            }
+            $members = CcBoardRepository::membersOfQueues($visibleQueues);
+            $allowed = [];
+            foreach ((array) $members as $m) {
+                $e = is_array($m) ? trim((string) ($m['extension'] ?? $m['ext'] ?? '')) : trim((string) $m);
+                if ($e !== '') {
+                    $allowed[$e] = true;
+                }
+            }
+            $own = trim((string) ($user['extension'] ?? ''));
+            if ($own !== '') {
+                $allowed[$own] = true;
+            }
+            return $allowed;
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /** Restrict state payload to a cc_manager's assigned queues and queue members when applicable. */
+    public static function scopeStateForUser(array $state, array $user): array
+    {
+        $roles = self::rolesOf($user);
+        if (in_array('admin', $roles, true) || !in_array('cc_manager', $roles, true)) {
+            return $state;
+        }
+        if (!class_exists('CcBoardRepository') || !method_exists('CcBoardRepository', 'boardVisibleQueues')) {
+            return $state;
+        }
+        try {
+            $visibleQueues = CcBoardRepository::boardVisibleQueues();
+            if ($visibleQueues === null) {
+                return $state;
+            }
+            $allowedQueues = array_fill_keys(array_map('strval', (array) $visibleQueues), true);
+            $allowedExts = self::scopedExtensionsFor($user) ?? [];
+            if (is_array($state['queues'] ?? null)) {
+                $state['queues'] = array_values(array_filter(
+                    $state['queues'],
+                    static fn(array $q): bool => isset($allowedQueues[(string) ($q['name'] ?? '')])
+                ));
+            }
+            if (is_array($state['extensions'] ?? null)) {
+                $state['extensions'] = array_values(array_filter(
+                    $state['extensions'],
+                    static fn(array $e): bool => isset($allowedExts[(string) ($e['ext'] ?? '')])
+                ));
+            }
+            if (is_array($state['groups'] ?? null)) {
+                $filteredGroups = [];
+                foreach ($state['groups'] as $g) {
+                    $exts = array_values(array_filter(
+                        (array) ($g['exts'] ?? []),
+                        static fn($e): bool => isset($allowedExts[(string) $e])
+                    ));
+                    if ($exts !== []) {
+                        $filteredGroups[] = ['name' => (string) ($g['name'] ?? ''), 'exts' => $exts];
+                    }
+                }
+                $state['groups'] = $filteredGroups;
+            }
+            // Hide PBX-wide parking/conferences/trunks for queue-scoped non-admin managers.
+            $state['parking'] = [];
+            $state['conferences'] = [];
+            $state['trunks'] = [];
+        } catch (\Throwable $e) {
+            $state['queues'] = [];
+            $state['extensions'] = [];
+            $state['groups'] = [];
+            $state['parking'] = [];
+            $state['conferences'] = [];
+            $state['trunks'] = [];
+        }
+        return $state;
+    }
+
     // ------------------------------------------------------------------ live state
 
     /** The cached picture, or a fresh one. Never throws. */
@@ -623,6 +721,14 @@ final class OperatorPanel
     {
         if (self::$cliRunner !== null) {
             return (self::$cliRunner)($command);
+        }
+        if (class_exists('AsteriskHelper', false) && method_exists('AsteriskHelper', 'execCLI')) {
+            $res = AsteriskHelper::execCLI($command, true);
+            if (empty($res['success'])) {
+                return null;
+            }
+            $out = (string) ($res['output'] ?? '');
+            return $out === '' ? [] : preg_split('/\r?\n/', rtrim($out, "\r\n"));
         }
         $lines = [];
         $exit = 1;

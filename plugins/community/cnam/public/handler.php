@@ -47,6 +47,15 @@ return static function (string $subPath, array $settings): void {
         return;
     }
 
+    if (class_exists('ApiRequestContext', false) && method_exists('ApiRequestContext', 'rateLimitClient')) {
+        if (!ApiRequestContext::rateLimitClient('cnam-lookup', 600, false)) {
+            http_response_code(429);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo '';
+            return;
+        }
+    }
+
     $rawNumber = (string) ($parts[1] ?? $_GET['num'] ?? $_GET['n'] ?? $_GET['number'] ?? '');
     $isJson = (isset($_GET['format']) && $_GET['format'] === 'json')
         || str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json');

@@ -75,6 +75,7 @@ foreach (glob($root . '/plugins/community/*/plugin.json') ?: [] as $manifestPath
         if (!$zip->setMtimeName($name, 946684800)) { // Keep the content hash stable across clean checkouts.
             throw new RuntimeException("Cannot set mtime for {$name} in {$zipPath}");
         }
+        $zip->setExternalAttributesName($name, ZipArchive::OPSYS_UNIX, 0100644 << 16);
     }
     if (!$zip->close()) {
         throw new RuntimeException("Cannot finalize zip archive {$zipPath}");
@@ -121,7 +122,9 @@ if (is_string($key) && strlen($key) === SODIUM_CRYPTO_SIGN_SECRETKEYBYTES) {
     if (file_put_contents("{$out}/catalog.signed.json", $signedJson) === false) {
         throw new RuntimeException("Cannot write {$out}/catalog.signed.json");
     }
-    echo "signed, public key " . base64_encode(sodium_crypto_sign_publickey_from_secretkey($key)) . "\n";
+    $pubKeyB64 = base64_encode(sodium_crypto_sign_publickey_from_secretkey($key));
+    sodium_memzero($key);
+    echo "signed, public key {$pubKeyB64}\n";
 } elseif (getenv('CATALOG_REQUIRE_SIGNATURE') === '1') {
     fwrite(STDERR, "CATALOG_SIGNING_KEY is missing or not an Ed25519 secret key: the catalog would be published unsigned\n");
     exit(1);

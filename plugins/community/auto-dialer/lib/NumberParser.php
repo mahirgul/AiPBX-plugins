@@ -36,8 +36,8 @@ final class AutoDialerNumberParser
                 continue;
             }
             $first = false;
-            $phone = preg_replace('/[^0-9+]/', '', $rawPhone) ?? '';
-            if (strlen($phone) < 3 || strlen($phone) > 40) {
+            $phone = self::normalizeDialablePhone($rawPhone);
+            if ($phone === '') {
                 continue;
             }
             if (count($rows) >= self::MAX_ROWS) {
@@ -50,5 +50,19 @@ final class AutoDialerNumberParser
             ];
         }
         return $rows;
+    }
+
+    /**
+     * Normalizes formatting separators and enforces a strict external dialable number
+     * (7-15 digits with an optional single leading '+'). Rejects short internal extensions,
+     * feature codes (*, #), and malformed strings.
+     */
+    public static function normalizeDialablePhone(string $raw): string
+    {
+        $clean = preg_replace('/[\s().-]+/', '', trim($raw)) ?? '';
+        if (preg_match('/^\+?[0-9]{7,15}$/D', $clean) !== 1) {
+            return '';
+        }
+        return $clean;
     }
 }

@@ -11,5 +11,8 @@ if (!class_exists('ClientFenceOrderService', false) && class_exists('PluginManag
 }
 
 return static function (array $settings): void {
+    if (!class_exists('ClientFenceOrderService', false)) {
+        throw new RuntimeException('ClientFenceOrderService is unavailable on this AiPBX installation.');
+    }
     ClientFenceOrderService::validateSettings($settings);
 };

@@ -273,8 +273,9 @@ final class AutoDialerService
      */
     public static function addNumber(int $campaignId, string $rawPhone, string $name = '', string $notes = '', string $externalId = ''): bool
     {
-        $phone = preg_replace('/[^0-9+]/', '', $rawPhone) ?? '';
-        if (strlen($phone) < 3 || strlen($phone) > 40) {
+        require_once __DIR__ . '/lib/NumberParser.php';
+        $phone = AutoDialerNumberParser::normalizeDialablePhone($rawPhone);
+        if ($phone === '') {
             return false;
         }
         $rawExternalId = trim($externalId);
@@ -473,7 +474,8 @@ final class AutoDialerService
 
             foreach ($dueNumbers as $numRow) {
                 $numId = (int)$numRow['id'];
-                $phone = preg_replace('/[^0-9+]/', '', (string)$numRow['phone_number']);
+                require_once __DIR__ . '/lib/NumberParser.php';
+                $phone = AutoDialerNumberParser::normalizeDialablePhone((string)$numRow['phone_number']);
                 if ($phone === '') {
                     $db->prepare("UPDATE plg_autodial_numbers SET status = 'failed', call_result = 'INVALID' WHERE id = ?")->execute([$numId]);
                     continue;
@@ -799,7 +801,9 @@ final class AutoDialerService
             'exten => _dial_X.,1,NoOp(AutoDialer Outbound Leg: ${EXTEN})',
             ' same => n,Set(__AUTODIAL_NUM_ID=${CUT(EXTEN,_,2)})',
             ' same => n,Set(__AUTODIAL_ATTEMPT=${CUT(EXTEN,_,5)})',
-            ' same => n,Set(__AUTODIAL_PHONE=${CUT(EXTEN,_,3)})',
+            ' same => n,Set(__AUTODIAL_PHONE=${FILTER(0-9+,${CUT(EXTEN,_,3)})})',
+            ' same => n,ExecIf($[${REGEX("^\\+?[0-9]{7,15}$" ${AUTODIAL_PHONE})} = 0]?Hangup())',
+            ' same => n,Set(__TRANSFER_CONTEXT=aipbx-transfer-denied)',
             ' same => n,Set(CHANNEL(hangup_handler_push)=aipbx-autodial-hangup,s,1(outbound))',
             ' same => n,Set(CDR(direction)=outbound)',
         ];

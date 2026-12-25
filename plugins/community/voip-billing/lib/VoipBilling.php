@@ -955,7 +955,24 @@ final class VoipBilling
         if ($s > $e) {
             throw new \InvalidArgumentException('Period start date cannot be after end date.');
         }
+        if ((int) $sd->diff($ed)->days > 93) {
+            throw new \InvalidArgumentException('Billing period cannot exceed 93 days; split longer ranges into quarterly or monthly runs.');
+        }
         return [$s, $e];
+    }
+
+    /** @param list<array<string, mixed>> $rates */
+    private static function ratesFingerprint(array $rates): string
+    {
+        $norm = [];
+        foreach ($rates as $r) {
+            $norm[] = [
+                'prefix' => self::normalizeNumber((string) ($r['prefix'] ?? '')),
+                'rate'   => self::scaled($r['rate_per_minute'] ?? 0),
+            ];
+        }
+        usort($norm, static fn(array $a, array $b): int => [$a['prefix'], $a['rate']] <=> [$b['prefix'], $b['rate']]);
+        return hash('sha256', (string) json_encode($norm));
     }
 
     /**
@@ -1037,6 +1054,7 @@ final class VoipBilling
         $cdrTable = self::cdrSource($db);
 
         // Fetch candidate linkedids with at least one answered billable leg in the period not yet billed.
+        $maxCandidates = 50000;
         $candStmt = $db->prepare(
             "SELECT DISTINCT COALESCE(NULLIF(c.linkedid, ''), c.uniqueid) AS lid
              FROM {$cdrTable} c
@@ -1046,10 +1064,14 @@ final class VoipBilling
              WHERE c.calldate >= ? AND c.calldate <= ?
                AND c.disposition = 'ANSWERED'
                AND c.billsec > 0
-               AND bc.linkedid IS NULL"
+               AND bc.linkedid IS NULL
+             LIMIT " . ($maxCandidates + 1)
         );
         $candStmt->execute([$providerId, $start . ' 00:00:00', $end . ' 23:59:59']);
         $candidateIds = array_values(array_filter(array_map('strval', $candStmt->fetchAll(PDO::FETCH_COLUMN) ?: [])));
+        if (count($candidateIds) > $maxCandidates) {
+            throw new \RuntimeException('Selected period contains more than 50,000 unbilled calls; split into a shorter date range.');
+        }
         if ($candidateIds === []) {
             return self::analyzeAndPriceCalls([], $customers, $rates, $settings);
         }
@@ -1101,6 +1123,7 @@ final class VoipBilling
             throw new \RuntimeException('Provider credentials are incomplete.');
         }
 
+        $previewRatesFingerprint = self::ratesFingerprint(self::listRates($providerId));
         $preview = self::previewUsage($providerId, $start, $end, $settings);
         $currency = $preview['currency'];
         $incrementSeconds = (int) $preview['increment_seconds'];
@@ -1139,15 +1162,24 @@ final class VoipBilling
                     throw new \RuntimeException('The provider account changed. Preview the period again.');
                 }
                 // Serialize billing for this customer row across concurrent workers/requests.
-                $lockStmt = $db->prepare("SELECT id, is_active, external_client_id FROM plg_billing_customers WHERE id = ? AND provider_id = ?{$forUpdate}");
+                $lockStmt = $db->prepare("SELECT id, is_active, external_client_id, extensions_csv, rate_per_minute, taxed FROM plg_billing_customers WHERE id = ? AND provider_id = ?{$forUpdate}");
                 $lockStmt->execute([(int) $customerId, $providerId]);
                 $custRow = $lockStmt->fetch(PDO::FETCH_ASSOC);
                 if (!$custRow || (int) $custRow['is_active'] !== 1) {
                     $db->rollBack();
                     continue;
                 }
-                if ((string) $custRow['external_client_id'] !== $externalClientId) {
-                    throw new \RuntimeException('The customer mapping changed. Preview the period again.');
+                $origCust = $group['customer'];
+                if ((string) $custRow['external_client_id'] !== $externalClientId
+                    || (string) ($custRow['extensions_csv'] ?? '') !== (string) ($origCust['extensions_csv'] ?? '')
+                    || (string) ($custRow['rate_per_minute'] ?? '') !== (string) ($origCust['rate_per_minute'] ?? '')
+                    || (string) ($custRow['taxed'] ?? '') !== (string) ($origCust['taxed'] ?? '')) {
+                    throw new \RuntimeException('The customer mapping or rate changed. Preview the period again.');
+                }
+                $rateLock = $db->prepare("SELECT r.prefix, r.rate_per_minute FROM plg_billing_rates r WHERE r.provider_id = ?{$forUpdate}");
+                $rateLock->execute([$providerId]);
+                if (self::ratesFingerprint($rateLock->fetchAll(PDO::FETCH_ASSOC) ?: []) !== $previewRatesFingerprint) {
+                    throw new \RuntimeException('Destination prefix rates changed. Preview the period again.');
                 }
 
                 // Re-check already billed linkedids while holding the customer lock.

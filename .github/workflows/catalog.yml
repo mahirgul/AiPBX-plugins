@@ -4,7 +4,10 @@ name: Community catalog
 # where AiPBX (1.72+) installs and updates them from when the administrator turns the catalog on.
 on:
   push:
-    branches: [main]
+    branches: [main, next]
+    paths: ['plugins/community/**', 'plugins/shared/**', 'examples/sample-plugin/**', 'templates/crm/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
+  pull_request:
+    branches: [main, next]
     paths: ['plugins/community/**', 'plugins/shared/**', 'examples/sample-plugin/**', 'templates/crm/**', 'scripts/build-catalog.php', 'scripts/tests/**', '.github/workflows/catalog.yml']
   workflow_dispatch:
 
@@ -12,7 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: community-catalog
+  group: community-catalog-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
@@ -97,6 +101,7 @@ jobs:
           node --check plugins/community/telegram/public/admin.js
           php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("TG_TEST_USER"), getenv("TG_TEST_PASSWORD")); $db->exec("CREATE DATABASE telegram_test CHARACTER SET utf8mb4");'
           php plugins/community/telegram/tests/database.php
+          php plugins/community/telegram/tests/webhook_test.php
           node --check plugins/community/whatsapp/public/inbox.js
           node --check plugins/community/whatsapp/public/inbox_core.js
           node --check plugins/community/whatsapp/public/admin.js
@@ -121,21 +126,27 @@ jobs:
           php plugins/community/sms/tests/receive.php
           php plugins/community/sms/tests/concurrent_receive.php
           php plugins/community/auto-dialer/tests/database.php
+          php plugins/community/auto-dialer/tests/parser_and_security_test.php
           node --check plugins/community/operator-panel/public/operator-panel.js
           php plugins/community/operator-panel/tests/parsers.php
           php plugins/community/operator-panel/tests/actions.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/operator-panel/tests/actions_flow.php
           php plugins/community/unify-provisioning/tests/wpi.php
+          php plugins/community/clientfence-orders/tests/validate_settings_test.php
           php scripts/tests/crm-templates.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/crm-integrations.php
+          php plugins/community/hubspot/tests/hubspot_test.php
+          php plugins/community/zendesk/tests/zendesk_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/zammad/tests/zammad_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/ai-engineer/tests/ai_engineer_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-isolation-runners.php
-          AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-upgrade-paths.php
+          php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("SMS_TEST_USER"), getenv("SMS_TEST_PASSWORD")); $db->exec("CREATE DATABASE upgrade_test CHARACTER SET utf8mb4");'
+          AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" PLUGIN_UPGRADE_DSN="mysql:host=127.0.0.1;dbname=upgrade_test;charset=utf8mb4" PLUGIN_UPGRADE_USER="$SMS_TEST_USER" PLUGIN_UPGRADE_PASSWORD="$SMS_TEST_PASSWORD" php scripts/tests/plugin-upgrade-paths.php
           python3 plugins/community/wss-voice-bridge/tests/bridge_test.py
   publish:
     needs: validate
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write

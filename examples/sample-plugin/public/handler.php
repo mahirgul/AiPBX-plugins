@@ -29,6 +29,15 @@ return static function (string $subPath, array $settings): void {
             echo json_encode(['ok' => false, 'error' => 'loopback only']);
             return;
         }
+        $expectedKey = trim((string)($settings['api_key'] ?? ''));
+        if ($expectedKey !== '') {
+            $provided = (string)($_SERVER['HTTP_X_SAMPLE_TOKEN'] ?? '');
+            if (!hash_equals($expectedKey, $provided)) {
+                http_response_code(403);
+                echo json_encode(['ok' => false, 'error' => 'invalid token']);
+                return;
+            }
+        }
         $last = PluginManager::kvGet($slug, 'state', 'last_tick');
         echo json_encode(['ok' => true, 'last_tick' => $last['value'] ?? null]);
         return;

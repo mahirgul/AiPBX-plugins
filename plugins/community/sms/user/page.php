@@ -15,7 +15,7 @@ $number = $numbers[$nid] ?? reset($numbers);
 $nid = (int) $number['id'];
 $peer = SmsProvider::e164((string) ($_GET['peer'] ?? ''));
 $threads = Sms::threads([$nid]);
-$messages = $peer !== '' ? Sms::thread($nid, $peer) : [];
+$messages = $peer !== '' ? Sms::thread($nid, $peer, false) : [];
 $link = static fn(int $n, string $p = ''): string => '/apps/sms?' . http_build_query(array_filter(['n' => $n, 'peer' => $p]));
 $numberName = static fn(array $n): string => $n['number'] . ($n['label'] !== '' ? ' · ' . $n['label'] : '');
 $contacts = Sms::contacts($nid);
@@ -76,14 +76,14 @@ echo uiPageHeader('fas fa-comment-sms', 'Messages');
                 <?php foreach ($messages as $m): ?>
                     <div class="sms-msg<?php echo $m['direction'] === 'out' ? ' sms-out' : ''; ?>">
                         <?php if ($m['body'] !== ''): ?><div><?php echo nl2br($h($m['body'])); ?></div><?php endif; ?>
-                        <?php foreach ($m['media'] as $media):
-                            $url = Sms::mediaUrl($media);
-                            if (str_starts_with((string) $media['content_type'], 'image/')): ?>
-                                <a href="<?php echo $h($url); ?>" target="_blank" rel="noopener"><img class="sms-img" src="<?php echo $h($url); ?>" alt=""></a>
-                            <?php else: ?>
-                                <a href="<?php echo $h($url); ?>" target="_blank" rel="noopener"><i class="fas fa-paperclip"></i> <?php echo $h($media['name'] ?: $media['content_type']); ?></a>
-                            <?php endif;
-                        endforeach; ?>
+                        <?php foreach ($m['media'] as $media): ?>
+                            <form method="post" class="u-inline">
+                                <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                                <input type="hidden" name="sms_action" value="media">
+                                <input type="hidden" name="media_id" value="<?php echo (int) $media['id']; ?>">
+                                <button type="submit" class="btn btn-secondary btn-sm"><i class="fas fa-paperclip"></i> <?php echo $h($media['name'] ?: $media['content_type']); ?></button>
+                            </form>
+                        <?php endforeach; ?>
                         <div class="sms-meta">
                             <?php echo $h($m['created_at']); ?>
                             <?php if ($m['direction'] === 'out'): ?> · <?php echo $h($m['status'] === 'unconfirmed' ? 'Delivery unconfirmed' : $m['status']); ?><?php endif; ?>

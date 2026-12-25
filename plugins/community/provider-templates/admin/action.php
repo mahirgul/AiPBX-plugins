@@ -36,6 +36,9 @@ return static function (string $slug, array $settings): array {
     if ($needsLogin && $data['auth_username'] === '') {
         return ['error' => 'This provider needs a user name.'];
     }
+    if (preg_match('/[\r\n\0]/', $data['auth_username']) || preg_match('/[\r\n\0]/', $data['auth_password'])) {
+        return ['error' => 'SIP credentials must not contain line breaks or control characters.'];
+    }
     if (!empty($template['login_is_number']) && !preg_match('/^\+?[0-9]{1,63}$/D', $data['from_user'])) {
         return ['error' => 'Enter your SIP account telephone number as the user name.'];
     }

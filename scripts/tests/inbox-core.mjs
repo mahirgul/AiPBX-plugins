@@ -55,6 +55,13 @@ assert.equal(entry.filename, 'voice.ogg');
 assert.equal(await media.attachment('42', () => assert.fail('cached response fetched again')), entry);
 browser.window.AiPBXInboxCore.saveAttachment(entry);
 assert.deepEqual(downloads, ['voice.ogg']);
+// Active HTML/SVG attachments must be neutralized to application/octet-stream, and non-blob URLs rejected.
+const activeEntry = await media.attachment('99', async () => new Response('<svg onload="alert(1)"/>', {
+    headers: {'Content-Type': 'image/svg+xml', 'Content-Disposition': 'attachment; filename="pic.svg"'},
+}));
+assert.equal(activeEntry.blob.type, 'application/octet-stream');
+browser.window.AiPBXInboxCore.saveAttachment({url: 'javascript:alert(1)', filename: 'x.html'});
+assert.deepEqual(downloads, ['voice.ogg']);
 media.clear();
 const events = new Map([[4, {id: 4, created_at: '2026-01-02 01:00:00'}]]);
 const messages = new Map([

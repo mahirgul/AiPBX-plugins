@@ -35,7 +35,8 @@
             "group": "integrations",
             "label": "LDAP / AD"
         },
-        "worker": true
+        "worker": true,
+        "settings_validate": true
     },
     "settings_schema": [
         {

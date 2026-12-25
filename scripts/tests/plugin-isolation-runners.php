@@ -25,6 +25,7 @@ function failIsolationCheck(string $msg): never
 }
 
 $isolatedSlugs = [
+    'auto-dialer'       => 'none',
     'hubspot'           => 'outbound_public',
     'zendesk'           => 'outbound_public',
     'zammad'            => 'outbound',
@@ -121,6 +122,21 @@ try {
         $checks++;
 
         switch ($slug) {
+            case 'auto-dialer':
+                $okParse = $client->callHook($slug, 'parseNumbers', [
+                    'raw_text' => "phone,name,notes\n+1 (555) 123-4567,Alice,VIP\n101,InternalExt,Skip\n*97,FeatureCode,Skip\n",
+                ]);
+                if (!$okParse['ok'] || empty($okParse['json']['ok'])
+                    || count($okParse['json']['rows'] ?? []) !== 1
+                    || ($okParse['json']['rows'][0]['phone'] ?? '') !== '+15551234567') {
+                    failIsolationCheck('auto-dialer runner parseNumbers failed strict filtering: ' . json_encode($okParse));
+                }
+                $oversized = $client->callHook($slug, 'parseNumbers', ['raw_text' => str_repeat('1', 4 * 1024 * 1024 + 8)]);
+                if ($oversized['ok']) {
+                    failIsolationCheck('auto-dialer runner accepted >4MB number list');
+                }
+                break;
+
             case 'hubspot':
                 $res = $client->callHook($slug, 'httpRequest', ['token' => 'valid-token-123456', 'path' => '//evil.example/steal']);
                 if ($res['ok'] || $res['status'] !== 500) {

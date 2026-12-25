@@ -1,0 +1,13 @@
+[
+  {
+    "version": 1,
+    "steps": [
+      {
+        "operation": "add_column",
+        "table": "plg_ai_engineer_turns",
+        "name": "user_id",
+        "type": "integer"
+      }
+    ]
+  }
+]

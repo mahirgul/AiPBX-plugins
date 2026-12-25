@@ -38,8 +38,6 @@ $providerWhere = [
     'vonage'    => 'Application → Messages → Inbound URL (POST)',
 ];
 $optionalKeys = [
-    'vonage_signature_secret' => true,
-    'telnyx_public_key'       => true,
     'openapi_sender'          => true,
     'sinch_region'            => true,
 ];

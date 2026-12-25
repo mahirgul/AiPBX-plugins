@@ -9,6 +9,10 @@ final class UnifyWpiProvisioning
 
     public static function allowsGateway(string $ip, string $allowed): bool
     {
+        $ip = trim($ip);
+        if (preg_match('/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/iD', $ip, $mapped)) {
+            $ip = $mapped[1];
+        }
         $address = @inet_pton($ip);
         if ($address === false) {
             return false;

@@ -165,20 +165,186 @@ final class LdapSync
 
     // ---- the directory ----
 
+    public static function isPrivateLanIp(string $ip): bool
+    {
+        $ip = trim($ip, '[]');
+        $packed = @inet_pton($ip);
+        if ($packed === false) {
+            return false;
+        }
+        if (strlen($packed) === 16) {
+            if ($packed === @inet_pton('fd00:ec2::254')) {
+                return false;
+            }
+            $prefix12 = substr($packed, 0, 12);
+            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
+                $packed = substr($packed, 12, 4);
+            } else {
+                return (ord($packed[0]) & 0xFE) === 0xFC;
+            }
+        }
+        if (strlen($packed) !== 4) {
+            return false;
+        }
+        $first = ord($packed[0]);
+        $second = ord($packed[1]);
+        return $first === 10
+            || ($first === 172 && $second >= 16 && $second <= 31)
+            || ($first === 192 && $second === 168);
+    }
+
+    public static function isBlockedIp(string $ip): bool
+    {
+        $ip = trim($ip, '[]');
+        $packed = @inet_pton($ip);
+        if ($packed === false) {
+            return true;
+        }
+        if (strlen($packed) === 16) {
+            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01") {
+                return true;
+            }
+            if ($packed === @inet_pton('fd00:ec2::254')) {
+                return true;
+            }
+            $b0 = ord($packed[0]);
+            $b1 = ord($packed[1]);
+            if ($b0 === 0xFE && ($b1 & 0xC0) === 0x80) {
+                return true;
+            }
+            if ($b0 === 0xFF) {
+                return true;
+            }
+            if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
+                || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01"
+                || substr($packed, 0, 2) === "\x20\x02"
+                || substr($packed, 0, 4) === "\x20\x01\x00\x00") {
+                return true;
+            }
+            $prefix12 = substr($packed, 0, 12);
+            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
+                $packed = substr($packed, 12, 4);
+            } else {
+                return false;
+            }
+        }
+        if (strlen($packed) !== 4) {
+            return true;
+        }
+        $first = ord($packed[0]);
+        $second = ord($packed[1]);
+        if ($first === 0 || $first === 127) {
+            return true;
+        }
+        if ($first === 100 && ($second & 0xC0) === 64) {
+            return true;
+        }
+        if ($first === 169 && $second === 254) {
+            return true;
+        }
+        if ($first >= 224) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Validates directory host, security mode, port, and DNS targets before opening a connection.
+     *
+     * @return array{host: string, security: string, port: int, skip_cert: bool}
+     */
+    public static function validateTarget(array $s, ?Closure $resolver = null, bool $resolveDns = true): array
+    {
+        $rawHost = trim((string) ($s['host'] ?? ''));
+        $host = trim($rawHost, '[]');
+        if ($host === '' || strlen($host) > 255 || preg_match('/^[A-Za-z0-9.\-:]+$/D', $host) !== 1) {
+            throw new RuntimeException('Enter the directory server address.');
+        }
+        $normHost = strtolower(rtrim($host, '.'));
+        if ($normHost === 'localhost' || str_ends_with($normHost, '.localhost')) {
+            throw new RuntimeException('Directory server cannot point to localhost.');
+        }
+
+        $security = strtolower(trim((string) ($s['security'] ?? 'ldaps')));
+        if (!in_array($security, ['ldaps', 'starttls', 'none'], true)) {
+            throw new RuntimeException('Invalid LDAP connection security mode.');
+        }
+        $rawPort = trim((string) ($s['port'] ?? ''));
+        if ($rawPort === '') {
+            $port = $security === 'ldaps' ? 636 : 389;
+        } elseif (ctype_digit($rawPort) && (int) $rawPort >= 1 && (int) $rawPort <= 65535) {
+            $port = (int) $rawPort;
+        } else {
+            throw new RuntimeException('Directory port must be between 1 and 65535.');
+        }
+
+        $skipCert = !empty($s['skip_cert_check']);
+        $isIp = filter_var($host, FILTER_VALIDATE_IP) !== false;
+        if ($isIp) {
+            if (self::isBlockedIp($host)) {
+                throw new RuntimeException('Blocked directory server address.');
+            }
+            if (($security === 'none' || $skipCert) && !self::isPrivateLanIp($host)) {
+                throw new RuntimeException('Unencrypted LDAP or disabled certificate verification is only allowed on private LAN addresses.');
+            }
+        } elseif (preg_match('/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i', $normHost) === 1) {
+            throw new RuntimeException('Blocked directory server address.');
+        } elseif ($resolveDns) {
+            if ($resolver !== null) {
+                $addresses = array_values(array_unique(array_map('strval', (array) $resolver($host))));
+            } else {
+                $addresses = [];
+                $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+                if (is_array($records)) {
+                    foreach ($records as $record) {
+                        if (isset($record['ip'])) {
+                            $addresses[] = (string) $record['ip'];
+                        }
+                        if (isset($record['ipv6'])) {
+                            $addresses[] = (string) $record['ipv6'];
+                        }
+                    }
+                }
+                $v4List = @gethostbynamel($host);
+                if (is_array($v4List)) {
+                    foreach ($v4List as $ip) {
+                        $addresses[] = (string) $ip;
+                    }
+                }
+                $addresses = array_values(array_unique($addresses));
+            }
+            if ($addresses === []) {
+                throw new RuntimeException('Directory server host could not be resolved.');
+            }
+            foreach ($addresses as $ip) {
+                if (self::isBlockedIp($ip)) {
+                    throw new RuntimeException('Blocked directory server address.');
+                }
+                if (($security === 'none' || $skipCert) && !self::isPrivateLanIp($ip)) {
+                    throw new RuntimeException('Unencrypted LDAP or disabled certificate verification is only allowed on private LAN addresses.');
+                }
+            }
+        }
+
+        $formattedHost = str_contains($host, ':') ? '[' . $host . ']' : $host;
+        return ['host' => $formattedHost, 'security' => $security, 'port' => $port, 'skip_cert' => $skipCert];
+    }
+
     /** @return \LDAP\Connection */
     public static function connect(array $s)
     {
         if (!function_exists('ldap_connect')) {
             throw new RuntimeException('PHP LDAP support (php-ldap) is not installed on this PBX.');
         }
-        $host = trim((string) ($s['host'] ?? ''));
-        if ($host === '' || !preg_match('/^[A-Za-z0-9.\-:\[\]]+$/', $host)) {
-            throw new RuntimeException('Enter the directory server address.');
+        $target = self::validateTarget($s);
+        $security = $target['security'];
+        $dn = trim((string) ($s['bind_dn'] ?? ''));
+        $pass = (string) ($s['bind_password'] ?? '');
+        if ($dn !== '' && $pass === '') {
+            throw new RuntimeException('A bind password is required when Bind DN is set.');
         }
-        $security = (string) ($s['security'] ?? 'ldaps');
-        $port = (int) ($s['port'] ?? 0) ?: ($security === 'ldaps' ? 636 : 389);
-        // Certificate check: on unless turned off for a test directory.
-        $conn = ldap_connect(($security === 'ldaps' ? 'ldaps://' : 'ldap://') . $host . ':' . $port);
+        // Certificate check: on unless turned off for a private LAN test directory.
+        $conn = ldap_connect(($security === 'ldaps' ? 'ldaps://' : 'ldap://') . $target['host'] . ':' . $target['port']);
         if (!$conn) {
             throw new RuntimeException('The directory address is not valid.');
         }
@@ -188,16 +354,18 @@ final class LdapSync
         ldap_set_option($conn, LDAP_OPT_TIMELIMIT, 60);
         try {
             if (in_array($security, ['ldaps', 'starttls'], true)) {
-                $verify = empty($s['skip_cert_check']) ? LDAP_OPT_X_TLS_DEMAND : LDAP_OPT_X_TLS_NEVER;
+                $verify = !$target['skip_cert'] ? LDAP_OPT_X_TLS_DEMAND : LDAP_OPT_X_TLS_NEVER;
                 if (!ldap_set_option($conn, LDAP_OPT_X_TLS_REQUIRE_CERT, $verify)) {
                     throw new RuntimeException('Could not set certificate verification for the directory connection.');
+                }
+                if (defined('LDAP_OPT_X_TLS_NEWCTX')) {
+                    @ldap_set_option($conn, LDAP_OPT_X_TLS_NEWCTX, 0);
                 }
             }
             if ($security === 'starttls' && !@ldap_start_tls($conn)) {
                 throw new RuntimeException('StartTLS failed: ' . ldap_error($conn));
             }
-            $dn = (string) ($s['bind_dn'] ?? '');
-            if (!@ldap_bind($conn, $dn !== '' ? $dn : null, $dn !== '' ? (string) ($s['bind_password'] ?? '') : null)) {
+            if (!@ldap_bind($conn, $dn !== '' ? $dn : null, $dn !== '' ? $pass : null)) {
                 throw new RuntimeException('Sign-in to the directory failed: ' . ldap_error($conn));
             }
         } catch (Throwable $e) {

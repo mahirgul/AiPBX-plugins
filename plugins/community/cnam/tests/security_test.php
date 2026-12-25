@@ -103,7 +103,14 @@ foreach ([
     'http://[::ffff:127.0.0.1]/test',
     'http://169.254.169.254/latest/meta-data/',
     'http://[fe80::1]/test',
+    'http://[fd00:ec2::254]/latest/meta-data/',
+    'http://[64:ff9b::169.254.169.254]/test',
+    'http://[2002:7f00:0001::1]/test',
+    'http://[2001:0000::1]/test',
     'http://100.100.100.200/latest/meta-data/',
+    'http://100.64.0.1/test',
+    'http://224.0.0.1/test',
+    'http://93.184.215.14/plain-public',
     'https://user:pass@cnam.bulkvs.com/',
     "https://cnam.bulkvs.com/\r\nX-Inject: 1",
     'file:///etc/passwd',
@@ -116,6 +123,12 @@ foreach ([
     }
     check($blocked, "curlLocal failed to reject unsafe URL: {$badUrl}");
 }
+check(CnamProvider::sanitizeName("Acme <Corp>\x00\x07;\"Inc") === 'Acme CorpInc', 'sanitizeName strips control chars, angle brackets, quotes, and semicolons');
+check(str_contains($conf, 'URIENCODE(${LOCAL(cnum)})'), 'Sync dialplan URL-encodes caller number');
+$cnamValidator = require dirname(__DIR__) . '/admin/validate-settings.php';
+check($cnamValidator('cnam', ['provider' => 'custom', 'custom_url' => 'http://93.184.215.14/cnam']) !== null, 'validate-settings rejects plain HTTP public custom URL');
+check($cnamValidator('cnam', ['provider' => 'custom', 'custom_url' => 'http://192.168.1.50/cnam?n={number}']) === null, 'validate-settings allows LAN HTTP custom URL');
+check($cnamValidator('cnam', ['provider' => 'custom', 'custom_url' => 'https://[fd00:ec2::254]/latest']) !== null, 'validate-settings rejects AWS IPv6 IMDS');
 foreach (['10.0.0.5', '172.16.0.10', '192.168.1.50', '93.184.215.14'] as $allowedIp) {
     check(!CnamProvider::isBlockedIp($allowedIp), "RFC1918/public IP unexpectedly blocked for Custom CNAM: {$allowedIp}");
 }

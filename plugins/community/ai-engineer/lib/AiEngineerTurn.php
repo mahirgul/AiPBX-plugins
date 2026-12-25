@@ -21,28 +21,13 @@ final class AiEngineerTurn
     private static bool $schemaChecked = false;
 
     /**
-     * Installs that started on plugin 1.0.0 have a `plg_ai_engineer_turns`
-     * table without `user_id`; CREATE TABLE IF NOT EXISTS does not add a
-     * column on upgrade. Add it once when it is missing, so an update never
-     * locks chat.
+     * Schema evolution is handled declaratively by migrations/versions.json via
+     * PluginManager::applyPluginSchema() (which runs under the dedicated schema role).
+     * Never execute runtime ALTER TABLE DDL from web requests.
      */
     public static function ensureSchema(): void
     {
-        if (self::$schemaChecked) {
-            return;
-        }
         self::$schemaChecked = true;
-        try {
-            $db = getDB();
-            $st = $db->prepare('SHOW COLUMNS FROM ' . self::TABLE . " LIKE 'user_id'");
-            $st->execute();
-            if ($st->fetch(\PDO::FETCH_ASSOC) === false) {
-                $db->exec('ALTER TABLE ' . self::TABLE . ' ADD COLUMN user_id INT UNSIGNED NOT NULL DEFAULT 0 AFTER id');
-            }
-        } catch (\Throwable $e) {
-            // Another request may add it first, or the DB user may not alter;
-            // the insert below reports the real error if the column is still missing.
-        }
     }
 
     public static function newKey(): string

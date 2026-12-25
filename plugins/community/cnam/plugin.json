@@ -36,6 +36,7 @@
     "hooks": {
         "public_endpoints": true,
         "sync_domain": "general_dialplan",
+        "settings_validate": true,
         "admin_page": {
             "group": "integrations",
             "label": "CNAM"

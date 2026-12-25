@@ -21,6 +21,9 @@ return static function (string $slug, array $settings, array $user): array {
     }
 
     if ($action !== 'state') {
+        if (class_exists('ApiRequestContext', false) && method_exists('ApiRequestContext', 'rateLimitClient')) {
+            ApiRequestContext::rateLimitClient('operator-panel-action:' . (int) ($user['id'] ?? 0), 30, false);
+        }
         try {
             return ['json' => OperatorPanelActions::run($action, $_POST, $user, $settings)];
         } catch (\Throwable $e) {
@@ -30,7 +33,7 @@ return static function (string $slug, array $settings, array $user): array {
         }
     }
 
-    $state = OperatorPanel::state($settings);
+    $state = OperatorPanel::scopeStateForUser(OperatorPanel::state($settings), $user);
     foreach (['queues' => 'show_queues', 'parking' => 'show_parking', 'conferences' => 'show_conferences', 'trunks' => 'show_trunks'] as $part => $key) {
         if (($settings[$key] ?? '1') !== '1') {
             $state[$part] = null;

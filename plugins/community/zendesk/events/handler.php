@@ -19,8 +19,11 @@ return static function (string $name, array $envelope, array $settings): void {
         $request = static fn(string $path, ?array $body = null, ?string $key = null): array =>
             ZendeskCalls::request($subdomain, $token, $path, $body, $key);
         $result = ZendeskCalls::deliver(getDB(), $request, $call);
+    } catch (ZendeskRateLimited $error) {
+        // Never rethrow 429s: five consecutive exceptions would trip core Safe Mode and disable the plugin.
+        $result = ['status' => 'rate_limited', 'message' => $error->getMessage()];
     } catch (InvalidArgumentException | RuntimeException $error) {
-        if ($error instanceof PDOException || $error instanceof ZendeskRateLimited) {
+        if ($error instanceof PDOException) {
             throw $error;
         }
         $result = ['status' => 'error', 'message' => $error->getMessage()];

@@ -23,6 +23,34 @@ final class CardDavSync
         'email'        => 191,
     ];
 
+    public static function isPrivateLanIp(string $ip): bool
+    {
+        $ip = trim($ip, '[]');
+        $packed = @inet_pton($ip);
+        if ($packed === false) {
+            return false;
+        }
+        if (strlen($packed) === 16) {
+            if ($packed === @inet_pton('fd00:ec2::254')) {
+                return false;
+            }
+            $prefix12 = substr($packed, 0, 12);
+            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
+                $packed = substr($packed, 12, 4);
+            } else {
+                return (ord($packed[0]) & 0xFE) === 0xFC;
+            }
+        }
+        if (strlen($packed) !== 4) {
+            return false;
+        }
+        $first = ord($packed[0]);
+        $second = ord($packed[1]);
+        return $first === 10
+            || ($first === 172 && $second >= 16 && $second <= 31)
+            || ($first === 192 && $second === 168);
+    }
+
     public static function isBlockedIp(string $ip): bool
     {
         $ip = trim($ip, '[]');
@@ -31,8 +59,9 @@ final class CardDavSync
             return true;
         }
         if (strlen($packed) === 16) {
-            // ::/128 (unspecified) and ::1/128 (loopback)
-            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01") {
+            // ::/128 (unspecified), ::1/128 (loopback), AWS IPv6 IMDS (fd00:ec2::254)
+            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01"
+                || $packed === @inet_pton('fd00:ec2::254')) {
                 return true;
             }
             $b0 = ord($packed[0]);
@@ -43,6 +72,13 @@ final class CardDavSync
             }
             // ff00::/8 (multicast)
             if ($b0 === 0xFF) {
+                return true;
+            }
+            // NAT64 (64:ff9b::/96, 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001:0000::/32)
+            if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
+                || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01"
+                || substr($packed, 0, 2) === "\x20\x02"
+                || substr($packed, 0, 4) === "\x20\x01\x00\x00") {
                 return true;
             }
             // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::0.0.0.0/96)
@@ -62,12 +98,12 @@ final class CardDavSync
         if ($first === 0 || $first === 127) {
             return true;
         }
-        // 169.254.0.0/16 (link-local / cloud metadata IMDS)
-        if ($first === 169 && $second === 254) {
+        // 100.64.0.0/10 (CGNAT, includes Alibaba Cloud IMDS 100.100.100.200)
+        if ($first === 100 && ($second & 0xC0) === 64) {
             return true;
         }
-        // 100.100.100.200 (Alibaba Cloud IMDS)
-        if ($packed === "\x64\x64\x64\xc8") {
+        // 169.254.0.0/16 (link-local / cloud metadata IMDS)
+        if ($first === 169 && $second === 254) {
             return true;
         }
         // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved/broadcast)
@@ -541,6 +577,10 @@ final class CardDavSync
 
         $transport = $http ?? static function (string $method, string $targetUrl, array $reqHeaders, string $body, string $user, string $pass, bool $insecure): array {
             $target = self::resolveSafeTarget($targetUrl);
+            $scheme = strtolower((string) (parse_url($targetUrl, PHP_URL_SCHEME) ?? 'https'));
+            if (($scheme === 'http' || $insecure) && !self::isPrivateLanIp($target['ip'])) {
+                throw new RuntimeException('Plain HTTP or disabled TLS verification for CardDAV is only allowed on private LAN servers.');
+            }
             $ch = curl_init($targetUrl);
             if ($ch === false) {
                 throw new RuntimeException('Failed to initialize HTTP client.');

@@ -4,8 +4,9 @@
  * Handles CSV export downloads and campaign management POST actions.
  */
 require_once dirname(__DIR__) . '/AutoDialerService.php';
+require_once dirname(__DIR__) . '/lib/NumberParser.php';
 
-return static function (string $slug, array $settings): array {
+return static function (string $slug, array $settings, bool $fromUserApp = false): array {
     $isTr = (function_exists('getUserLanguage') && getUserLanguage() === 'tr');
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
@@ -19,6 +20,16 @@ return static function (string $slug, array $settings): array {
     $action = (string)($_POST['autodial_action'] ?? '');
     if ($action === '') {
         return [];
+    }
+
+    if (!$fromUserApp && function_exists('hasModulePermission')) {
+        if ($action === 'delete_campaign' || $action === 'reset_numbers') {
+            if (!hasModulePermission('plugins', 'delete')) {
+                return ['error' => t('auth.forbidden', 'Permission denied')];
+            }
+        } elseif ($action !== 'export_csv' && !hasModulePermission('plugins', 'edit')) {
+            return ['error' => t('auth.forbidden', 'Permission denied')];
+        }
     }
 
     try {
@@ -97,7 +108,17 @@ return static function (string $slug, array $settings): array {
         if ($action === 'add_numbers') {
             $campId = (int)($_POST['campaign_id'] ?? 0);
             $text = (string)($_POST['numbers_bulk'] ?? '');
+            if (strlen($text) > AutoDialerNumberParser::MAX_INPUT_BYTES) {
+                throw new \InvalidArgumentException('Number list exceeds maximum allowed size (4 MB).');
+            }
             if (!empty($_FILES['numbers_csv']['tmp_name']) && is_uploaded_file($_FILES['numbers_csv']['tmp_name'])) {
+                $uploadSize = (int) ($_FILES['numbers_csv']['size'] ?? 0);
+                $actualSize = @filesize($_FILES['numbers_csv']['tmp_name']);
+                if ($uploadSize > AutoDialerNumberParser::MAX_INPUT_BYTES
+                    || ($actualSize !== false && $actualSize > AutoDialerNumberParser::MAX_INPUT_BYTES)
+                    || ($actualSize !== false && (strlen($text) + $actualSize + 1) > AutoDialerNumberParser::MAX_INPUT_BYTES)) {
+                    throw new \InvalidArgumentException('Number list exceeds maximum allowed size (4 MB).');
+                }
                 $text .= "\n" . (string)file_get_contents($_FILES['numbers_csv']['tmp_name']);
             }
             $added = AutoDialerService::importNumbersFromText($campId, $text);
@@ -164,6 +185,9 @@ return static function (string $slug, array $settings): array {
         }
 
         if ($action === 'delete_campaign') {
+            if ($fromUserApp) {
+                return ['error' => t('auth.forbidden', 'Permission denied')];
+            }
             $campId = (int)($_POST['campaign_id'] ?? 0);
             AutoDialerService::deleteCampaign($campId);
             if (function_exists('writeAuditLog')) {

@@ -19,5 +19,9 @@ return static function (string $slug, array $settings, array $user) use ($adminA
     if (!AutoDialerService::canManage($campaignId, $user)) {
         return ['error' => t('auth.forbidden')];
     }
-    return $adminAction($slug, $settings);
+    $roles = function_exists('userRoles') ? userRoles() : [(string)($user['role'] ?? '')];
+    if ($action !== 'export_csv' && !in_array('admin', $roles, true) && in_array('read_only_admin', $roles, true) && count($roles) === 1) {
+        return ['error' => t('auth.forbidden')];
+    }
+    return $adminAction($slug, $settings, true);
 };

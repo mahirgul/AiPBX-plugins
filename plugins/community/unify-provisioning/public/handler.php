@@ -21,7 +21,10 @@ return static function (string $path, array $settings): void {
         return;
     }
     ApiRequestContext::rateLimitClient('unify-gateway:' . $gateway, 120, false);
-    $device = (string) ($_SERVER['HTTP_X_AIPBX_UNIFY_DEVICE_IP'] ?? '');
+    $device = trim((string) ($_SERVER['HTTP_X_AIPBX_UNIFY_DEVICE_IP'] ?? ''));
+    if ($device !== '') {
+        ApiRequestContext::rateLimitClient('unify-device:' . $device, 20, false);
+    }
     $provisionedExtension = null;
     $body = (string) file_get_contents('php://input', false, null, 0, UnifyWpiProvisioning::MAX_BODY + 1);
     [$status, $xml] = UnifyWpiProvisioning::handle(
@@ -42,7 +45,8 @@ return static function (string $path, array $settings): void {
                 return null;
             }
             $provisionedExtension = $extension;
-            return !empty($phone['sip_secret']) ? (string) $phone['sip_secret'] : (string) $phone['sip_password'];
+            $sipSecret = isset($phone['sip_secret']) ? (string) $phone['sip_secret'] : '';
+            return $sipSecret !== '' ? $sipSecret : (string) ($phone['sip_password'] ?? '');
         },
         static function (string $mac, string $category, array $metadata): void {
             try {

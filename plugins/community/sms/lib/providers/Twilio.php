@@ -25,7 +25,7 @@ final class SmsTwilio extends SmsProvider
             $form .= '&MediaUrl=' . rawurlencode($url);
         }
         $sid = $this->setting('twilio_account_sid');
-        $answer = $this->call('POST', "https://api.twilio.com/2010-04-01/Accounts/{$sid}/Messages.json",
+        $answer = $this->call('POST', 'https://api.twilio.com/2010-04-01/Accounts/' . rawurlencode($sid) . '/Messages.json',
             [self::basic($sid, $this->setting('twilio_auth_token')), 'Content-Type: application/x-www-form-urlencoded'], $form);
         return (string) ($answer['sid'] ?? '');
     }

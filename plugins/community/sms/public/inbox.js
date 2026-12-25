@@ -32,7 +32,8 @@
         const now = document.getElementById(id), fresh = doc.getElementById(id);
         if (now && fresh) { now.innerHTML = fresh.innerHTML; }
     };
-    setInterval(function () {
+    const timer = setInterval(function () {
+        if (!root.isConnected) { clearInterval(timer); return; }
         if (document.hidden) { return; }
         const body = new URLSearchParams({ csrf_token: root.dataset.csrf, sms_action: 'poll' });
         fetch(location.href, { method: 'POST', body: body, credentials: 'same-origin' })

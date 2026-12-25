@@ -42,7 +42,11 @@ async def read_http_request(
     max_body_bytes: int = 1048576,
     allow_body: bool = True,
 ) -> Optional[Tuple[str, str, dict[str, str], bytes]]:
-    """Read a single HTTP/1.1 request. Returns (method, path, headers_lower, body) or None on EOF."""
+    """Read a single HTTP/1.1 request. Returns (method, path, headers_lower, body) or None on EOF.
+
+    For upgrade requests (Content-Length == 0), any pipelined trailing bytes after CRLFCRLF
+    are returned in the 4th element so the WebSocket layer can consume them without data loss.
+    """
     raw = bytearray()
     while b'\r\n\r\n' not in raw:
         chunk = await reader.read(4096)
@@ -81,6 +85,9 @@ async def read_http_request(
     ):
         raise ValueError('Request body not allowed')
 
+    if content_len == 0 and headers.get('upgrade', '').lower() == 'websocket':
+        return method, path, headers, rest
+
     body = bytearray(rest)
     while len(body) < content_len:
         chunk = await reader.read(min(65536, content_len - len(body)))
@@ -106,6 +113,17 @@ async def send_http_json(
     ).encode('ascii') + body
     writer.write(resp)
     await writer.drain()
+
+
+def is_valid_ws_key(sec_ws_key: str) -> bool:
+    key = sec_ws_key.strip()
+    if not key or len(key) > 64:
+        return False
+    try:
+        raw = base64.b64decode(key.encode('ascii'), validate=True)
+    except Exception:
+        return False
+    return len(raw) == 16
 
 
 def ws_accept_key(sec_ws_key: str) -> str:
@@ -137,6 +155,7 @@ class WebSocketConnection:
         writer: asyncio.StreamWriter,
         max_pings_per_window: int = DEFAULT_MAX_PINGS_PER_WINDOW,
         ping_window_secs: float = DEFAULT_PING_WINDOW_SECS,
+        initial_buf: bytes = b'',
     ) -> None:
         self.reader = reader
         self.writer = writer
@@ -146,6 +165,7 @@ class WebSocketConnection:
         self._ping_window_secs = ping_window_secs
         self._ping_window_start = 0.0
         self._ping_count = 0
+        self._initial_buf = bytearray(initial_buf)
 
     async def accept(self, sec_ws_key: str) -> None:
         accept = ws_accept_key(sec_ws_key)
@@ -213,6 +233,20 @@ class WebSocketConnection:
                 pass
 
     async def _read_exact(self, n: int) -> Optional[bytes]:
+        if self._initial_buf:
+            if len(self._initial_buf) >= n:
+                out = bytes(self._initial_buf[:n])
+                del self._initial_buf[:n]
+                return out
+            prefix = bytes(self._initial_buf)
+            self._initial_buf.clear()
+            need = n - len(prefix)
+            try:
+                tail = await self.reader.readexactly(need)
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                self.closed = True
+                return None
+            return prefix + tail
         try:
             return await self.reader.readexactly(n)
         except (asyncio.IncompleteReadError, ConnectionError, OSError):
@@ -227,10 +261,11 @@ class WebSocketConnection:
         self._ping_count += 1
         return self._ping_count <= self._max_pings_per_window
 
-    async def recv(self, max_frame_bytes: int = 65536) -> Optional[Tuple[int, bytes]]:
+    async def recv(self, max_frame_bytes: int = 65536, max_fragments: int = 16) -> Optional[Tuple[int, bytes]]:
         """Read next complete WebSocket message (handling fragmentation & control frames)."""
         frag_opcode: Optional[int] = None
         frag_buf = bytearray()
+        frag_count = 0
 
         while True:
             hdr = await self._read_exact(2)
@@ -294,6 +329,9 @@ class WebSocketConnection:
                 await self.send_pong(payload)
                 continue
             if opcode == OP_PONG:
+                if not self._allow_ping():
+                    await self.close(1008, 'Control frame rate limit exceeded')
+                    return None
                 continue
             if opcode == OP_CLOSE:
                 await self.close(1000)
@@ -302,6 +340,10 @@ class WebSocketConnection:
             if opcode == OP_CONT:
                 if frag_opcode is None:
                     await self.close(1002, 'Unexpected continuation')
+                    return None
+                frag_count += 1
+                if frag_count > max_fragments:
+                    await self.close(1009, 'Too many fragments')
                     return None
                 frag_buf.extend(payload)
                 if len(frag_buf) > max_frame_bytes:
@@ -312,6 +354,7 @@ class WebSocketConnection:
                     out_data = bytes(frag_buf)
                     frag_opcode = None
                     frag_buf.clear()
+                    frag_count = 0
                     return out_op, out_data
             else:
                 if frag_opcode is not None:
@@ -321,3 +364,4 @@ class WebSocketConnection:
                     return opcode, payload
                 frag_opcode = opcode
                 frag_buf = bytearray(payload)
+                frag_count = 1

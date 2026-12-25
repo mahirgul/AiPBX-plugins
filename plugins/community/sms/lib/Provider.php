@@ -133,6 +133,23 @@ abstract class SmsProvider
         return self::curlLocal($method, $url, $headers, $body);
     }
 
+    /** Allowed outbound SMS provider API hosts. */
+    private const ALLOWED_PROVIDER_HOSTS = [
+        'api.twilio.com'          => true,
+        'api.nexmo.com'           => true,
+        'api.plivo.com'           => true,
+        'api.telnyx.com'          => true,
+        'messaging.bandwidth.com' => true,
+        'us.sms.api.sinch.com'    => true,
+        'eu.sms.api.sinch.com'    => true,
+        'au.sms.api.sinch.com'    => true,
+        'br.sms.api.sinch.com'    => true,
+        'ca.sms.api.sinch.com'    => true,
+        'voip.ms'                 => true,
+        'portal.bulkvs.com'       => true,
+        'sms.openapi.com'         => true,
+    ];
+
     /**
      * Direct HTTPS cURL call executed locally or inside the isolated SMS service runner.
      *
@@ -140,33 +157,61 @@ abstract class SmsProvider
      */
     public static function curlLocal(string $method, string $url, array $headers, ?string $body): array
     {
-        if (!str_starts_with(strtolower($url), 'https://')) {
-            throw new \RuntimeException('SMS provider URL must use HTTPS.');
+        $method = strtoupper(trim($method));
+        if (!in_array($method, ['GET', 'POST'], true)) {
+            throw new \RuntimeException('Unsupported SMS provider HTTP method.');
         }
+        $parts = parse_url($url);
+        $host = is_array($parts) ? strtolower(trim((string) ($parts['host'] ?? ''), '[]')) : '';
+        if (!is_array($parts) || strtolower((string) ($parts['scheme'] ?? '')) !== 'https'
+            || !isset(self::ALLOWED_PROVIDER_HOSTS[$host])
+            || isset($parts['user']) || isset($parts['pass'])
+            || (isset($parts['port']) && (int) $parts['port'] !== 443)
+            || preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
+            throw new \RuntimeException('Refused non-allowlisted SMS provider URL.');
+        }
+        foreach ($headers as $hdr) {
+            if (!is_string($hdr) || preg_match('/[\r\n\0]/', $hdr)) {
+                throw new \RuntimeException('Invalid SMS provider HTTP header.');
+            }
+        }
+        [$resolvedHost, $ips] = SmsMedia::destination($url);
         $ch = curl_init($url);
         if ($ch === false) {
             throw new SmsDeliveryUnconfirmed('The SMS provider did not confirm delivery. Check the conversation before retrying.');
         }
+        $pinnedIp = str_contains($ips[0], ':') ? '[' . $ips[0] . ']' : $ips[0];
+        $maxBytes = 2 * 1024 * 1024;
+        $answer = '';
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_RETURNTRANSFER => false,
             CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROXY => '',
+            CURLOPT_RESOLVE => [$resolvedHost . ':443:' . $pinnedIp],
             CURLOPT_TIMEOUT => 15,
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$answer, $maxBytes): int {
+                if (strlen($answer) + strlen($chunk) > $maxBytes) {
+                    return 0;
+                }
+                $answer .= $chunk;
+                return strlen($chunk);
+            },
         ]);
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
-        $answer = curl_exec($ch);
+        $ok = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        if ($answer === false) {
+        if ($ok === false) {
             throw new SmsDeliveryUnconfirmed('The SMS provider did not confirm delivery. Check the conversation before retrying.');
         }
-        return [$code, (string) $answer];
+        return [$code, $answer];
     }
 
     protected static function basic(string $user, string $password): string

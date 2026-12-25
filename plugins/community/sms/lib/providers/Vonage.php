@@ -52,7 +52,8 @@ final class SmsVonage extends SmsProvider
     {
         $secret = $this->setting('vonage_signature_secret');
         if ($secret === '') {
-            return true;
+            // Fail closed: require Vonage signed webhook secret to authenticate inbound webhooks.
+            return false;
         }
         if (!preg_match('/^Bearer\s+([\w-]+)\.([\w-]+)\.([\w-]+)$/i', (string) ($request['headers']['authorization'] ?? ''), $jwt)) {
             return false;

@@ -116,7 +116,8 @@ foreach ($expectedTemplates as $file) {
                 $hasHmacVerifier = true;
             }
             if (str_contains($js, 'x-aipbx-delivery')
-                && str_contains($js, 'getWorkflowStaticData')) {
+                && str_contains($js, 'getWorkflowStaticData')
+                && str_contains($js, 'Object.hasOwn(seen,')) {
                 $hasDeliveryDedup = true;
             }
             if (str_contains($js, 'x-click2call-secret')

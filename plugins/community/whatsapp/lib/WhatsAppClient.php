@@ -30,15 +30,31 @@ final class WhatsAppClient
         return is_string($value) && preg_match('/^[0-9]{1,32}$/D', $value) === 1;
     }
 
-    public static function validMediaUrl(string $url): bool
+    public static function validGraphUrl(string $url): bool
     {
+        if (preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
+            return false;
+        }
         $parts = parse_url($url);
-        $host = strtolower($parts['host'] ?? '');
-        return ($parts['scheme'] ?? '') === 'https' 
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        return is_array($parts) && ($parts['scheme'] ?? '') === 'https'
             && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['fragment'])
             && (!isset($parts['port']) || $parts['port'] === 443)
-            && (in_array($host, ['lookaside.fbsbx.com', 'graph.facebook.com'], true)
-                || preg_match('/^[a-z0-9.-]+\.whatsapp\.net$/D', $host) === 1);
+            && $host === 'graph.facebook.com';
+    }
+
+    public static function validMediaUrl(string $url): bool
+    {
+        if (preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
+            return false;
+        }
+        $parts = parse_url($url);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        return is_array($parts) && ($parts['scheme'] ?? '') === 'https'
+            && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['fragment'])
+            && (!isset($parts['port']) || $parts['port'] === 443)
+            && ($host === 'lookaside.fbsbx.com'
+                || preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+whatsapp\.net$/D', $host) === 1);
     }
 
     private function graph(string $path, array $query = [], array|string|null $data = null): array
@@ -74,7 +90,7 @@ final class WhatsAppClient
         int $limit,
         ?array $directPost = null
     ): array {
-        if (!self::validMediaUrl($url)) {
+        if (!self::validGraphUrl($url) && !self::validMediaUrl($url)) {
             throw new WhatsAppError('Refused non-Meta WhatsApp URL.');
         }
         if ($token === '' || !preg_match('/^[A-Za-z0-9._|=-]{1,4096}$/D', $token)) {

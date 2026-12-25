@@ -21,14 +21,29 @@ return static function (string $slug, array $settings): array {
     try {
         switch ($action) {
             case 'clear_cache':
+                if (function_exists('hasModulePermission') && !hasModulePermission('plugins', 'delete')) {
+                    return ['error' => t('auth.forbidden', 'Permission denied')];
+                }
                 $count = Cnam::clearAllCache($db);
+                if (function_exists('writeAuditLog')) {
+                    writeAuditLog('plugins', 'cnam_cache', 0, "Cleared {$count} CNAM cache entries", 'delete', $_SESSION['user_id'] ?? null);
+                }
                 return ['message' => sprintf(t('cnam.cache_cleared', 'Cache cleared (%d entries removed).'), $count)];
 
             case 'purge_expired':
+                if (function_exists('hasModulePermission') && !hasModulePermission('plugins', 'delete')) {
+                    return ['error' => t('auth.forbidden', 'Permission denied')];
+                }
                 $count = Cnam::purgeExpired($db);
+                if (function_exists('writeAuditLog')) {
+                    writeAuditLog('plugins', 'cnam_cache', 0, "Purged {$count} expired CNAM cache entries", 'delete', $_SESSION['user_id'] ?? null);
+                }
                 return ['message' => sprintf(t('cnam.expired_purged', 'Expired cache entries purged (%d removed).'), $count)];
 
             case 'test_lookup':
+                if (function_exists('hasModulePermission') && !hasModulePermission('plugins', 'edit')) {
+                    return ['error' => t('auth.forbidden', 'Permission denied')];
+                }
                 $testNumber = trim((string) ($_POST['test_number'] ?? ''));
                 if ($testNumber === '') {
                     return ['error' => t('cnam.err_number_empty', 'Please enter a phone number to test.')];
@@ -38,9 +53,9 @@ return static function (string $slug, array $settings): array {
                     return [
                         'message' => sprintf(
                             t('cnam.lookup_success', 'Lookup result for "%s": "%s" (source: %s, latency: %d ms)'),
-                            htmlspecialchars($testNumber, ENT_QUOTES, 'UTF-8'),
-                            htmlspecialchars($res['name'], ENT_QUOTES, 'UTF-8'),
-                            htmlspecialchars($res['source'], ENT_QUOTES, 'UTF-8'),
+                            $testNumber,
+                            $res['name'],
+                            $res['source'],
                             $res['latency_ms']
                         ),
                     ];
@@ -58,8 +73,8 @@ return static function (string $slug, array $settings): array {
                 return [
                     'message' => sprintf(
                         t('cnam.lookup_empty', 'No caller name found for "%s" (source: %s, latency: %d ms).'),
-                        htmlspecialchars($testNumber, ENT_QUOTES, 'UTF-8'),
-                        htmlspecialchars($res['source'], ENT_QUOTES, 'UTF-8'),
+                        $testNumber,
+                        $res['source'],
                         $res['latency_ms']
                     ),
                 ];

@@ -46,15 +46,31 @@ final class MessengerClient
         return is_string($id) && preg_match('/^[A-Za-z0-9_.$=:+\/-]{1,240}$/D', $id) === 1;
     }
 
-    public static function validMediaUrl(string $url): bool
+    public static function validGraphUrl(string $url): bool
     {
+        if (preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
+            return false;
+        }
         $parts = parse_url($url);
-        $host = strtolower($parts['host'] ?? '');
-        return ($parts['scheme'] ?? '') === 'https'
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        return is_array($parts) && ($parts['scheme'] ?? '') === 'https'
             && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['fragment'])
             && (!isset($parts['port']) || $parts['port'] === 443)
-            && (in_array($host, ['graph.facebook.com', 'lookaside.fbsbx.com', 'cdn.fbsbx.com'], true)
-                || preg_match('/^[a-z0-9.-]+\.(?:fbsbx\.com|fbcdn\.net)$/D', $host) === 1);
+            && $host === 'graph.facebook.com';
+    }
+
+    public static function validMediaUrl(string $url): bool
+    {
+        if (preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
+            return false;
+        }
+        $parts = parse_url($url);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        return is_array($parts) && ($parts['scheme'] ?? '') === 'https'
+            && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['fragment'])
+            && (!isset($parts['port']) || $parts['port'] === 443)
+            && (in_array($host, ['lookaside.fbsbx.com', 'cdn.fbsbx.com'], true)
+                || preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:fbsbx\.com|fbcdn\.net)$/D', $host) === 1);
     }
 
     private function graph(string $path, array $query = [], array|string|null $data = null): array
@@ -90,7 +106,7 @@ final class MessengerClient
         int $limit,
         ?array $directPost = null
     ): array {
-        if (!self::validMediaUrl($url)) {
+        if (!self::validGraphUrl($url) && !self::validMediaUrl($url)) {
             throw new MessengerError('Refused non-Meta Messenger URL.');
         }
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));

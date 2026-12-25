@@ -18,7 +18,8 @@ return static function (string $slug, array $settings): void {
         $every = max(5, (int) ($settings['interval_minutes'] ?? 60)) * 60;
         $state = PluginManager::kvGet($slug, 'state', 'last_run')['value'] ?? [];
         $request = PluginManager::kvGet($slug, 'state', 'run_now')['value'] ?? null;
-        if (!$request && time() - (int) ($state['at'] ?? 0) < $every) {
+        $requestArr = is_array($request) ? $request : null;
+        if ($requestArr === null && time() - (int) ($state['at'] ?? 0) < $every) {
             return;
         }
         PluginManager::kvDelete($slug, 'state', 'run_now');
@@ -29,10 +30,10 @@ return static function (string $slug, array $settings): void {
             if ($currentSource !== LdapSync::sourceFingerprint(PluginManager::getAllSettings($slug))) {
                 throw new RuntimeException('Directory settings changed during the read. Preview or read again.');
             }
-            $approval = $request['approval'] ?? null;
-            $expired = $approval !== null && (int) ($request['expires'] ?? 0) <= time();
+            $approval = $requestArr['approval'] ?? null;
+            $expired = $approval !== null && (int) ($requestArr['expires'] ?? 0) <= time();
             $result = LdapSync::reconcile($db, $incoming, $currentSource, is_string($source) ? $source : null,
-                !$expired && is_string($approval) ? $approval : null, !empty($request['preview']) || $expired);
+                !$expired && is_string($approval) ? $approval : null, !empty($requestArr['preview']) || $expired);
             if (isset($result['source_fingerprint'])) {
                 PluginManager::kvSet($slug, 'state', 'source_fingerprint', $result['source_fingerprint']);
                 unset($result['source_fingerprint']);

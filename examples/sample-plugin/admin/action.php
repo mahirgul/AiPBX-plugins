@@ -16,10 +16,16 @@ return static function (string $slug, array $settings): array {
     }
 
     if ($_POST['sample_action'] === 'clear_events') {
+        if (function_exists('hasModulePermission') && !hasModulePermission('plugins', 'delete')) {
+            return ['error' => t('auth.forbidden', 'Permission denied')];
+        }
         $deleted = getDB()->exec('DELETE FROM plg_sample_events');
         return ['message' => sprintf('%d recorded event(s) deleted.', (int)$deleted)];
     }
     if ($_POST['sample_action'] === 'reset_tick') {
+        if (function_exists('hasModulePermission') && !hasModulePermission('plugins', 'edit')) {
+            return ['error' => t('auth.forbidden', 'Permission denied')];
+        }
         PluginManager::kvDelete($slug, 'state', 'last_tick');
         return ['message' => 'Worker counter reset.'];
     }

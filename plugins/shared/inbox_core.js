@@ -115,9 +115,11 @@ window.AiPBXInboxCore = {
 
     /** Save an already loaded attachment using its cached object URL. */
     saveAttachment(entry, filename = entry.filename || 'attachment') {
+        const url = String(entry?.url || '');
+        if (!url.startsWith('blob:')) return;
         const link = document.createElement('a');
-        link.href = entry.url;
-        link.download = filename;
+        link.href = url;
+        link.download = String(filename || 'attachment').replace(/[^\w.-]+/g, '_');
         document.body.append(link);
         link.click();
         link.remove();
@@ -178,8 +180,14 @@ window.AiPBXInboxCore = {
                 const generation = this.generation;
                 load = (async () => {
                     const response = await fetcher();
-                    const blob = await response.blob();
+                    const rawBlob = await response.blob();
                     if (generation !== this.generation) throw new DOMException('Conversation changed', 'AbortError');
+                    const rawType = String(rawBlob.type || '').toLowerCase().split(';')[0].trim();
+                    const safeInlineTypes = new Set([
+                        'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+                        'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4', 'application/pdf',
+                    ]);
+                    const blob = safeInlineTypes.has(rawType) ? rawBlob : rawBlob.slice(0, rawBlob.size, 'application/octet-stream');
                     const filename = response.headers.get('Content-Disposition')?.match(/filename="([A-Za-z0-9._-]+)"/)?.[1];
                     const entry = {url: URL.createObjectURL(blob), blob, filename};
                     this.entries.set(id, entry);
@@ -213,6 +221,7 @@ window.AiPBXInboxCore = {
      * to the window, the rest of the page dims, a click anywhere or Esc closes it again.
      */
     lightbox(url) {
+        if (typeof url !== 'string' || !url.startsWith('blob:')) return;
         const backdrop = document.createElement('div');
         backdrop.className = 'inbox-lightbox';
         const image = document.createElement('img');

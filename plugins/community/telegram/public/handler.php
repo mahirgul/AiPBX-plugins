@@ -26,16 +26,21 @@ return static function (string $path, array $settings): void {
         header('Allow: POST');
         return;
     }
+    $secret = (string) ($settings['webhook_secret'] ?? '');
+    $actualHeader = (string) ($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? '');
+    if (!TelegramClient::acceptsWebhook($secret, $actualHeader)) {
+        http_response_code(403);
+        return;
+    }
     $limit = TelegramClient::MAX_WEBHOOK_BYTES;
     $raw = file_get_contents('php://input', false, null, 0, $limit + 1);
     if (!is_string($raw) || strlen($raw) > $limit) {
         http_response_code(413);
         return;
     }
-    $secret = (string) ($settings['webhook_secret'] ?? '');
     $ipcPayload = [
         'method'         => $method,
-        'secret_header'  => (string) ($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? ''),
+        'secret_header'  => $actualHeader,
         'webhook_secret' => $secret,
         'body_b64'       => base64_encode($raw),
     ];

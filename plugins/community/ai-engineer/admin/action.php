@@ -78,6 +78,9 @@ return static function (string $slug, array $settings): array {
             return ['message' => 'Onboarding is ready. Open the chat page to answer the questions.'];
         }
         if ($action === 'sync_docs') {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
             $res = \AiEngineerAsteriskDocs::sync();
             $msg = sprintf('Asterisk docs cached: %d saved, %d kept.', $res['saved'], $res['kept']);
             if ($res['failed'] !== []) {

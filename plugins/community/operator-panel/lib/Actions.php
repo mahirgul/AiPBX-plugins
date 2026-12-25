@@ -53,8 +53,27 @@ final class OperatorPanelActions
 
     public static function may(array $user, array $settings, string $kind): bool
     {
-        return OperatorPanel::userMayView($user, $settings)
-            && array_intersect(OperatorPanel::rolesOf($user), self::rolesFor($settings, $kind)) !== [];
+        if (!OperatorPanel::userMayView($user, $settings)) {
+            return false;
+        }
+        $roles = OperatorPanel::rolesOf($user);
+        // A user holding read_only_admin never executes live call control unless also full admin.
+        if (in_array('read_only_admin', $roles, true) && !in_array('admin', $roles, true)) {
+            return false;
+        }
+        if (array_intersect($roles, self::rolesFor($settings, $kind)) === []) {
+            return false;
+        }
+        if (!in_array('admin', $roles, true) && function_exists('hasNonReadOnlyModulePermission')) {
+            if (!hasNonReadOnlyModulePermission('queue_monitor', 'access') && !in_array('cc_manager', $roles, true)) {
+                // Non-admin custom roles must hold write-capable permission when core RBAC is active.
+                return hasNonReadOnlyModulePermission('extensions', 'access');
+            }
+            if (in_array('cc_manager', $roles, true) && !hasNonReadOnlyModulePermission('queue_monitor', 'access')) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ input
@@ -168,6 +187,10 @@ final class OperatorPanelActions
         }
         if (!self::loadCore()) {
             return ['ok' => false, 'error' => 'unavailable'];
+        }
+        $allowedExts = OperatorPanel::scopedExtensionsFor($user);
+        if ($allowedExts !== null && !isset($allowedExts[$ext])) {
+            return ['ok' => false, 'error' => 'forbidden'];
         }
 
         $lines = OperatorPanel::freshChannels();

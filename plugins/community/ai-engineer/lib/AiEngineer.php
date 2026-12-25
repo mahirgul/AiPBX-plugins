@@ -617,12 +617,15 @@ TXT;
             return null;
         }
 
-        $plan = $res['plan'] ?? null;
-        if ($plan === null) {
-            // A weaker or free opencode model may answer a clear change request
-            // without a change block. Ask the plugin's validated planner so the
-            // request still becomes a checked proposal, not just prose.
-            $plan = AiEngineerActions::plan($q, $duty);
+        $plan = null;
+        if (AiEngineerActions::looksLikeChange($q)) {
+            $plan = $res['plan'] ?? null;
+            if ($plan === null) {
+                // A weaker or free opencode model may answer a clear change request
+                // without a change block. Ask the plugin's validated planner so the
+                // request still becomes a checked proposal, not just prose.
+                $plan = AiEngineerActions::plan($q, $duty);
+            }
         }
         $replyText = trim((string) ($res['reply'] ?? ''));
         if ($plan !== null) {
@@ -712,8 +715,9 @@ TXT;
         $liveMessage = 'I suggest this change: ' . $desc . '. Nothing has changed yet. Say "apply the last change" in chat, or click Apply on the plugin page (AI -> AI Engineer -> Engineer).'
             . "\nChange #" . $rec['id'] . '.' . $freeNote;
         $safeMessage = $liveMessage;
-        if ($mode === 'automatic') {
-            $apply = AiEngineerChanges::apply($rec['id']);
+        $isDestructive = ((string) ($plan['action'] ?? '')) === 'extension.delete';
+        if ($mode === 'automatic' && !$isDestructive) {
+            $apply = AiEngineerChanges::apply($rec['id'], null, $q);
             if (!empty($apply['success'])) {
                 $changeStatus = 'applied';
                 $liveMessage = 'Applied: ' . $desc . '. ' . (string) ($apply['message'] ?? '')
@@ -958,10 +962,21 @@ TXT;
     {
         try {
             require_once self::coreSrc('services/MailTemplateService.php');
-            $admins = getDB()->query(
-                "SELECT id, email FROM sys_users
-                 WHERE role = 'admin' AND email IS NOT NULL AND email != '' AND is_active = 1"
-            )->fetchAll(PDO::FETCH_ASSOC);
+            $db = getDB();
+            try {
+                $admins = $db->query(
+                    "SELECT DISTINCT u.id, u.email FROM sys_users u
+                     LEFT JOIN sys_user_roles ur ON ur.user_id = u.id
+                     WHERE (u.role = 'admin' OR ur.role_key = 'admin')
+                       AND u.email IS NOT NULL AND u.email != '' AND u.is_active = 1
+                       AND COALESCE(u.is_device, 0) = 0"
+                )->fetchAll(PDO::FETCH_ASSOC);
+            } catch (\Throwable $e) {
+                $admins = $db->query(
+                    "SELECT id, email FROM sys_users
+                     WHERE role = 'admin' AND email IS NOT NULL AND email != '' AND is_active = 1"
+                )->fetchAll(PDO::FETCH_ASSOC);
+            }
             $name = self::settings()['name'];
             $ok = false;
             foreach ($admins as $a) {

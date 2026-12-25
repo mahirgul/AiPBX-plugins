@@ -106,6 +106,10 @@ final class ProviderTemplates
                 $errors[] = "trunk field is not allowed: {$field}";
             } elseif (!is_string($value) || !preg_match($rule, $value)) {
                 $errors[] = "trunk field has a bad value: {$field}";
+            } elseif ($field === 'codecs' && strlen($value) > 120) {
+                $errors[] = 'codecs list must be at most 120 characters';
+            } elseif ($field === 'match_hosts' && !self::validMatchHosts($value)) {
+                $errors[] = 'match_hosts must contain valid IPv4 addresses or CIDRs';
             } elseif ($field === 'port' && (int) $value > 65535) {
                 $errors[] = 'SIP port must be between 1 and 65535';
             } elseif ($field === 'registration_expiration' && ((int) $value < 30 || (int) $value > 86400)) {
@@ -113,6 +117,31 @@ final class ProviderTemplates
             }
         }
         return $errors;
+    }
+
+    public static function validMatchHosts(string $value): bool
+    {
+        $items = explode(',', $value);
+        if ($items === [] || count($items) > 10) {
+            return false;
+        }
+        foreach ($items as $item) {
+            if (!str_contains($item, '/')) {
+                if (filter_var($item, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                    return false;
+                }
+                continue;
+            }
+            $parts = explode('/', $item, 3);
+            if (count($parts) !== 2 || !ctype_digit($parts[1])) {
+                return false;
+            }
+            $prefix = (int) $parts[1];
+            if ($prefix < 1 || $prefix > 32 || filter_var($parts[0], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static function isHost(string $host): bool

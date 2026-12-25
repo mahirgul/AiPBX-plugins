@@ -78,7 +78,12 @@ if (($argv[1] ?? '') === '--curl-child') {
     {
         global $captured;
         $captured = $ch;
-        return '{"result":{"list":[]},"error":null}';
+        $payload = '{"result":{"list":[]},"error":null}';
+        if (isset($ch->options[CURLOPT_WRITEFUNCTION]) && is_callable($ch->options[CURLOPT_WRITEFUNCTION])) {
+            $written = ($ch->options[CURLOPT_WRITEFUNCTION])($ch, $payload);
+            return $written === strlen($payload);
+        }
+        return $payload;
     }
     function curl_getinfo(object $ch, ?int $option = null): mixed
     {
@@ -92,6 +97,7 @@ if (($argv[1] ?? '') === '--curl-child') {
     [$code, $body] = BillingProvider::curl('POST', 'https://billing.example.com/api/admin/invoice/get_list', ['Accept: application/json'], '{"per_page":1}');
     $o = $captured->options ?? [];
     $ok = $code === 200
+        && $body === '{"result":{"list":[]},"error":null}'
         && ($o[CURLOPT_FOLLOWLOCATION] ?? true) === false
         && ($o[CURLOPT_SSL_VERIFYPEER] ?? false) === true
         && ($o[CURLOPT_SSL_VERIFYHOST] ?? 0) === 2
@@ -99,9 +105,27 @@ if (($argv[1] ?? '') === '--curl-child') {
         && ($o[CURLOPT_TIMEOUT] ?? 0) === 15
         && ($o[CURLOPT_PROXY] ?? null) === ''
         && ($o[CURLOPT_PROTOCOLS] ?? 0) === CURLPROTO_HTTPS
+        && ($o[CURLOPT_RETURNTRANSFER] ?? true) === false
+        && is_callable($o[CURLOPT_WRITEFUNCTION] ?? null)
         && ($o[CURLOPT_RESOLVE] ?? []) === ['billing.example.com:443:93.184.215.14'];
     if (!$ok) {
         fwrite(STDERR, "FAIL (curl-child): unsafe or missing curl options\n");
+        exit(1);
+    }
+    $badMethodRejected = false;
+    try {
+        BillingProvider::curlLocal('TRACE', 'https://billing.example.com/api', [], null);
+    } catch (\RuntimeException) {
+        $badMethodRejected = true;
+    }
+    $crlfHeaderRejected = false;
+    try {
+        BillingProvider::curlLocal('POST', 'https://billing.example.com/api', ["X-Test: 1\r\nEvil: 2"], null);
+    } catch (\RuntimeException) {
+        $crlfHeaderRejected = true;
+    }
+    if (!$badMethodRejected || !$crlfHeaderRejected) {
+        fwrite(STDERR, "FAIL (curl-child): method or header injection not rejected\n");
         exit(1);
     }
     exit(0);
@@ -619,7 +643,10 @@ $check($r3['prefix'] === '' && abs($r3['rate'] - 0.08) < 1e-6, 'Customer rate ov
 $r4 = VoipBilling::resolveRate('+442071234567', $rates, null, 0.05);
 $check($r4['prefix'] === '' && abs($r4['rate'] - 0.05) < 1e-6, 'Global default rate used when no prefix and no customer rate');
 
-// 4. Billing increments: 60/60 vs 1/1
+// 4. Billing increments: 60/60 vs 1/1 and period span cap
+$check(VoipBilling::validatePeriod('2026-01-01', '2026-03-31') === ['2026-01-01', '2026-03-31'], '90-day billing period accepted');
+$throws(static fn() => VoipBilling::validatePeriod('2026-01-01', '2026-12-31'), 'Billing period exceeding 93 days rejected');
+
 $b60 = VoipBilling::calculateCallBilling(65, 0.12, 60);
 $check($b60['billed_seconds'] === 120 && $b60['billed_units'] === 2 && abs($b60['amount'] - 0.24) < 1e-6, '60/60 billing rounds 65s up to 2 min');
 

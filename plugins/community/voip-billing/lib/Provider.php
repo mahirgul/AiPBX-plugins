@@ -261,16 +261,30 @@ abstract class BillingProvider
      */
     public static function curlLocal(string $method, string $url, array $headers, ?string $body): array
     {
+        $method = strtoupper(trim($method));
+        if (!in_array($method, ['GET', 'POST', 'PUT', 'PATCH'], true)) {
+            throw new \RuntimeException('Unsupported HTTP method.');
+        }
+        $cleanHeaders = [];
+        foreach ($headers as $h) {
+            $hs = (string) $h;
+            if (preg_match('/[\r\n\0]/', $hs) === 1) {
+                throw new \RuntimeException('Invalid HTTP header.');
+            }
+            $cleanHeaders[] = $hs;
+        }
         $resolve = self::validatedResolve($url);
         $ch = curl_init($url);
         if ($ch === false) {
             throw new \RuntimeException('Failed to initialize HTTP client.');
         }
 
+        $maxBytes = 1024 * 1024;
+        $answer = '';
         $opts = [
             CURLOPT_CUSTOMREQUEST => $method,
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => $cleanHeaders,
+            CURLOPT_RETURNTRANSFER => false,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_PROXY => '',
@@ -278,6 +292,13 @@ abstract class BillingProvider
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_TIMEOUT => 15,
+            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$answer, $maxBytes): int {
+                if (strlen($answer) + strlen($chunk) > $maxBytes) {
+                    return 0;
+                }
+                $answer .= $chunk;
+                return strlen($chunk);
+            },
         ];
         if ($resolve !== []) {
             $opts[CURLOPT_RESOLVE] = $resolve;
@@ -287,14 +308,14 @@ abstract class BillingProvider
         }
         curl_setopt_array($ch, $opts);
 
-        $answer = curl_exec($ch);
+        $ok = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $err = curl_error($ch);
-        if ($answer === false) {
+        if ($ok === false) {
             $providerLabel = static::class !== self::class ? static::label() : 'Billing provider';
             throw new \RuntimeException($providerLabel . ' connection failed: ' . $err);
         }
-        return [$code, (string) $answer];
+        return [$code, $answer];
     }
 
     protected static function basicAuthHeader(string $user, string $secret): string

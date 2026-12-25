@@ -23,10 +23,12 @@ return static function (string $slug, array $settings, array $user): array {
     $action = (string) ($_POST['action'] ?? '');
     try {
         if ($action === 'chat') {
-            $res = \AiEngineer::chatSend(
-                (string) ($_POST['message'] ?? ''),
-                (string) ($_POST['turn_id'] ?? '')
-            );
+            if (class_exists('ApiRequestContext', false) && method_exists('ApiRequestContext', 'rateLimitClient')) {
+                \ApiRequestContext::rateLimitClient('ai-engineer-chat:' . (int) ($user['id'] ?? 0), 20, false);
+            }
+            $message = is_string($_POST['message'] ?? null) ? $_POST['message'] : '';
+            $turnId = is_string($_POST['turn_id'] ?? null) ? $_POST['turn_id'] : '';
+            $res = \AiEngineer::chatSend($message, $turnId);
             return ['json' => $res];
         }
         if ($action === 'mark_read') {

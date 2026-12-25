@@ -41,6 +41,7 @@ from ws_proto import (
     OP_BINARY,
     OP_TEXT,
     WebSocketConnection,
+    is_valid_ws_key,
     read_http_request,
     send_http_json,
 )
@@ -49,14 +50,19 @@ SIP_HOST = '127.0.0.1'
 SIP_PORT = 5060
 REGISTER_EXPIRES = 120
 REGISTER_REFRESH_SECS = 60
-AUTH_TIMEOUT_SECS = 15.0
+AUTH_TIMEOUT_SECS = 5.0
+AUTH_MAX_FRAME_BYTES = 2048
 WS_IDLE_TIMEOUT_SECS = 90.0
 CANCEL_FALLBACK_TIMEOUT_SECS = 5.0
 MAX_CONNECTIONS = 128
 MAX_PREAUTH = 32
+MAX_PREAUTH_PER_IP = 8
+MAX_DIALS_PER_MIN = 10
+MAX_APP_PINGS_PER_MIN = 30
 PCMA_FRAME_BYTES = 160
 MAX_WS_AUDIO_BYTES = 1280
 EXT_RE = re.compile(r'^[A-Za-z0-9_+*#.-]{1,48}$')
+TOKEN_HASH_RE = re.compile(r'^[0-9a-f]{64}$')
 
 
 def log(msg: str) -> None:
@@ -123,19 +129,29 @@ class DeviceStore:
             th = str(d.get('token_hash', '')).strip().lower()
             if not th and d.get('token'):
                 th = sha256_hex(str(d['token']))
+            if not th or not TOKEN_HASH_RE.fullmatch(th):
+                continue
             ext = str(d.get('ext', '')).strip()
             sip_user = str(d.get('sip_user', ext)).strip()
             sip_pass = str(d.get('sip_pass', ''))
-            if not th or not ext or not sip_user or not sip_pass:
+            sip_host = str(d.get('sip_host', SIP_HOST)).strip() or SIP_HOST
+            try:
+                sip_port = int(d.get('sip_port', SIP_PORT) or SIP_PORT)
+            except (TypeError, ValueError):
+                continue
+            if (not ext or not EXT_RE.fullmatch(ext)
+                    or not sip_user or not EXT_RE.fullmatch(sip_user)
+                    or not sip_pass or '\r' in sip_pass or '\n' in sip_pass
+                    or sip_host != SIP_HOST or not (1 <= sip_port <= 65535)):
                 continue
             new_map[th] = {
                 'token_hash': th,
                 'ext': ext,
                 'sip_user': sip_user,
                 'sip_pass': sip_pass,
-                'sip_host': str(d.get('sip_host', SIP_HOST)) or SIP_HOST,
-                'sip_port': int(d.get('sip_port', SIP_PORT) or SIP_PORT),
-                'label': str(d.get('label', '')),
+                'sip_host': sip_host,
+                'sip_port': sip_port,
+                'label': str(d.get('label', ''))[:64],
             }
         removed = set(self._by_hash.keys()) - set(new_map.keys())
         self._by_hash = new_map
@@ -210,9 +226,11 @@ class DeviceSession:
         self._reg_auth_attempts = 0
         self._reg_task: Optional[asyncio.Task] = None
         self._cancel_timer: Optional[asyncio.TimerHandle] = None
-        self._send_queue: deque[dict] = deque()
+        self._send_queue: deque[dict] = deque(maxlen=64)
         self._send_task: Optional[asyncio.Task] = None
         self._reg_fail_task: Optional[asyncio.Task] = None
+        self._dial_times: deque[float] = deque()
+        self._app_ping_times: deque[float] = deque()
 
         # Active call dialog state
         self.call_id = ''
@@ -257,9 +275,21 @@ class DeviceSession:
             await asyncio.wait_for(self.reg_ready.wait(), timeout=8.0)
         except asyncio.TimeoutError:
             self.reg_error = 'SIP REGISTER timeout'
+            if self.sip_transport:
+                try:
+                    self.sip_transport.close()
+                except Exception:
+                    pass
+                self.sip_transport = None
             return False
 
         if self.state == 'closed' or not self.reg_ok:
+            if self.sip_transport:
+                try:
+                    self.sip_transport.close()
+                except Exception:
+                    pass
+                self.sip_transport = None
             return False
 
         self.state = 'idle'
@@ -402,8 +432,12 @@ class DeviceSession:
     def on_rtp_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         if self.state != 'connected':
             return
+        if addr[0] != SIP_HOST:
+            return
         if self.remote_rtp_addr is None:
             self.remote_rtp_addr = addr
+        elif addr != self.remote_rtp_addr:
+            return
         payload = extract_rtp_pcma(data)
         if payload:
             self.ws.send_binary_nowait(payload)
@@ -425,14 +459,30 @@ class DeviceSession:
             except OSError:
                 break
 
+    @staticmethod
+    def _allow_rate(bucket: deque[float], limit: int, window_secs: float = 60.0) -> bool:
+        now = time.monotonic()
+        while bucket and now - bucket[0] >= window_secs:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            return False
+        bucket.append(now)
+        return True
+
     async def handle_ws_json(self, msg: dict) -> None:
         mtype = str(msg.get('type', '')).strip().lower()
         if mtype == 'ping':
+            if not self._allow_rate(self._app_ping_times, MAX_APP_PINGS_PER_MIN):
+                await self.ws.close(1008, 'Rate limit exceeded')
+                return
             self.last_ping = int(time.time())
             await self.ws.send_json({'type': 'pong'})
             return
 
         if mtype == 'dial':
+            if not self._allow_rate(self._dial_times, MAX_DIALS_PER_MIN):
+                await self.ws.send_json({'type': 'error', 'code': 'rate_limited', 'message': 'Too many dial requests'})
+                return
             target = str(msg.get('to', '')).strip()
             if not target or not EXT_RE.fullmatch(target):
                 await self.ws.send_json({'type': 'error', 'code': 'dial_failed', 'message': 'Invalid destination'})
@@ -623,7 +673,9 @@ class DeviceSession:
         if self.state == 'cancelling':
             self._reset_call()
 
-    def on_sip_datagram(self, data: bytes, _addr: Tuple[str, int]) -> None:
+    def on_sip_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
+        if addr != (self.sip_host, self.sip_port):
+            return
         msg = parse_sip_message(data)
         if not msg:
             return
@@ -873,6 +925,7 @@ class BridgeServer:
         self.max_preauth = max_preauth
         self._active_connections = 0
         self._preauth_connections = 0
+        self._preauth_by_ip: Dict[str, int] = {}
         self.server: Optional[asyncio.AbstractServer] = None
 
     def _ext_lock(self, ext: str) -> asyncio.Lock:
@@ -923,15 +976,30 @@ class BridgeServer:
                 return
 
             is_public = headers.get('x-aipbx-public-proxy') == '1'
+            conn_tokens = [tok.strip().lower() for tok in headers.get('connection', '').split(',')]
+            ws_key = headers.get('sec-websocket-key', '')
+            ws_ver = headers.get('sec-websocket-version', '').strip()
             is_ws_upgrade = (
                 method == 'GET'
                 and path in ('/ws', '/ws/esp')
                 and headers.get('upgrade', '').lower() == 'websocket'
-                and bool(headers.get('sec-websocket-key'))
+                and 'upgrade' in conn_tokens
+                and ws_ver == '13'
+                and is_valid_ws_key(ws_key)
             )
 
             if is_ws_upgrade:
-                await self._handle_ws_session(reader, writer, headers)
+                # Reject cross-origin browser WebSocket attempts (CSWSH defense).
+                origin = headers.get('origin', '').strip()
+                host_hdr = headers.get('host', '').strip().lower()
+                if origin:
+                    m_orig = re.match(r'^https?://([^/\s]+)', origin, re.I)
+                    orig_host = m_orig.group(1).lower() if m_orig else ''
+                    if not orig_host or (host_hdr and orig_host != host_hdr):
+                        await send_http_json(writer, 403, {'ok': False, 'error': 'origin_not_allowed'}, 'Forbidden')
+                        writer.close()
+                        return
+                await self._handle_ws_session(reader, writer, headers, initial_buf=body)
                 return
 
             if is_public:
@@ -960,7 +1028,16 @@ class BridgeServer:
                 return
 
             if method == 'POST' and path == '/internal/sync-devices':
-                payload = json.loads(body.decode('utf-8') or '{}')
+                try:
+                    payload = json.loads(body.decode('utf-8') or '{}')
+                except Exception:
+                    await send_http_json(writer, 400, {'ok': False, 'error': 'invalid_json'}, 'Bad Request')
+                    writer.close()
+                    return
+                if not isinstance(payload, dict):
+                    await send_http_json(writer, 400, {'ok': False, 'error': 'payload must be a JSON object'}, 'Bad Request')
+                    writer.close()
+                    return
                 devices = payload.get('devices', [])
                 if not isinstance(devices, list):
                     await send_http_json(writer, 400, {'ok': False, 'error': 'devices must be a list'}, 'Bad Request')
@@ -995,8 +1072,14 @@ class BridgeServer:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         headers: dict[str, str],
+        initial_buf: bytes = b'',
     ) -> None:
-        if self._preauth_connections >= self.max_preauth:
+        client_ip = (
+            headers.get('x-real-ip')
+            or headers.get('x-forwarded-for', '').split(',')[-1]
+            or 'unknown'
+        ).strip() or 'unknown'
+        if self._preauth_connections >= self.max_preauth or self._preauth_by_ip.get(client_ip, 0) >= MAX_PREAUTH_PER_IP:
             try:
                 await send_http_json(writer, 503, {'ok': False, 'error': 'too_many_preauth'}, 'Service Unavailable')
             except Exception:
@@ -1005,8 +1088,9 @@ class BridgeServer:
             return
 
         self._preauth_connections += 1
+        self._preauth_by_ip[client_ip] = self._preauth_by_ip.get(client_ip, 0) + 1
         preauth_counted = True
-        ws = WebSocketConnection(reader, writer)
+        ws = WebSocketConnection(reader, writer, initial_buf=initial_buf)
         session: Optional[DeviceSession] = None
         try:
             await ws.accept(headers['sec-websocket-key'])
@@ -1017,7 +1101,7 @@ class BridgeServer:
                 header_bearer = auth_h[7:].strip()
 
             # 1. Wait for mandatory first text frame: {"type":"auth","token":...}
-            frame = await asyncio.wait_for(ws.recv(), timeout=AUTH_TIMEOUT_SECS)
+            frame = await asyncio.wait_for(ws.recv(max_frame_bytes=AUTH_MAX_FRAME_BYTES), timeout=AUTH_TIMEOUT_SECS)
             if not frame or frame[0] != OP_TEXT:
                 await ws.send_json({'type': 'error', 'code': 'auth_failed', 'message': 'Auth frame required'})
                 await ws.close(4001, 'Auth required')
@@ -1046,6 +1130,10 @@ class BridgeServer:
 
             # Authenticated: release pre-auth slot before entering per-extension lock / SIP registration
             self._preauth_connections -= 1
+            if self._preauth_by_ip.get(client_ip, 0) <= 1:
+                self._preauth_by_ip.pop(client_ip, None)
+            else:
+                self._preauth_by_ip[client_ip] -= 1
             preauth_counted = False
 
             locked_ext = device['ext']
@@ -1103,6 +1191,10 @@ class BridgeServer:
         finally:
             if preauth_counted:
                 self._preauth_connections -= 1
+                if self._preauth_by_ip.get(client_ip, 0) <= 1:
+                    self._preauth_by_ip.pop(client_ip, None)
+                else:
+                    self._preauth_by_ip[client_ip] -= 1
             if session is not None:
                 async with self._ext_lock(session.ext):
                     if self.sessions_by_ext.get(session.ext) is session:
@@ -1117,7 +1209,11 @@ class BridgeServer:
         if self.socket_path.exists():
             self.socket_path.unlink()
 
-        self.server = await asyncio.start_unix_server(self.handle_client, path=str(self.socket_path))
+        old_umask = os.umask(0o117)
+        try:
+            self.server = await asyncio.start_unix_server(self.handle_client, path=str(self.socket_path))
+        finally:
+            os.umask(old_umask)
         os.chmod(self.socket_path, 0o660)
         log(f'Listening on unix:{self.socket_path} (configured_devices={self.store.count()})')
 

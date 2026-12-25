@@ -12,6 +12,10 @@ return static function (string $slug, array $settings, array $user): array {
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_write_close();
     }
+    $isViewerOnly = static function (array $u): bool {
+        $roles = function_exists('userRoles') ? userRoles() : [(string) ($u['role'] ?? '')];
+        return in_array('read_only_admin', $roles, true) && !in_array('admin', $roles, true);
+    };
     try {
         $bot = $inbox->activeBot($token, (string) ($settings['webhook_secret'] ?? ''));
         if (!$bot) {
@@ -27,6 +31,10 @@ return static function (string $slug, array $settings, array $user): array {
             return ['json' => ['success' => true, 'bot' => $bot['id']] + $data];
         }
         if (in_array($action, ['claim','transfer','release','resolve'], true)) {
+            if ($isViewerOnly($user)) {
+                http_response_code(403);
+                return ['json' => ['success' => false, 'error' => 'Read-only accounts cannot modify threads.']];
+            }
             $note = $_POST['note'] ?? '';
             if (!is_string($note)) {
                 throw new TelegramError('Enter a valid team note.');
@@ -46,6 +54,10 @@ return static function (string $slug, array $settings, array $user): array {
             exit;
         }
         if ($action === 'send') {
+            if ($isViewerOnly($user)) {
+                http_response_code(403);
+                return ['json' => ['success' => false, 'error' => 'Read-only accounts cannot send messages.']];
+            }
             $nonce = $_POST['request_id'] ?? '';
             $text = $_POST['text'] ?? '';
             if (!is_string($nonce) || !is_string($text)) {

@@ -28,11 +28,25 @@ return static function (string $path, array $settings): void {
         return;
     }
     $body = '';
+    if ($method === 'GET') {
+        $challenge = MessengerWebhook::challenge($_GET, (string) ($settings['verify_token'] ?? ''));
+        if ($challenge === null) {
+            http_response_code(403);
+            return;
+        }
+        echo $challenge;
+        return;
+    }
     if ($method === 'POST') {
         $limit = MessengerWebhook::MAX_WEBHOOK_BYTES;
         $raw = file_get_contents('php://input', false, null, 0, $limit + 1);
         if (!is_string($raw) || strlen($raw) > $limit) {
             http_response_code(413);
+            return;
+        }
+        $sig = (string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? '');
+        if (!MessengerWebhook::verifies($raw, $sig, (string) ($settings['app_secret'] ?? ''))) {
+            http_response_code(403);
             return;
         }
         $body = $raw;

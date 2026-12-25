@@ -116,7 +116,7 @@ final class AiEngineerActions
         return null;
     }
 
-    private static function looksLikeChange(string $request): bool
+    public static function looksLikeChange(string $request): bool
     {
         if (preg_match('/\?\s*$/', $request) || self::hasNegationOrCondition($request)) {
             return false;
@@ -306,8 +306,8 @@ TXT;
             $res = match ($action) {
                 'extension.create' => self::createExtension($args, $csrf),
                 'extension.delete' => ['message' => self::deleteExtension($args, $csrf)],
-                'ivr.create' => ['message' => self::createIvr($args, $csrf)],
-                'oncall.schedule' => ['message' => self::createOncall($args, $csrf)],
+                'ivr.create' => self::createIvr($args, $csrf),
+                'oncall.schedule' => self::createOncall($args, $csrf),
                 default => throw new \RuntimeException('Unknown action.'),
             };
             $message = (string) $res['message'];
@@ -317,7 +317,11 @@ TXT;
                     mb_substr('Engineer action: ' . $action . ' - ' . $safeMessage, 0, 255),
                     'update', $_SESSION['user_id'] ?? null);
             }
-            return ['success' => true, 'message' => $message, 'safe_message' => $safeMessage, 'action' => $action];
+            $out = ['success' => true, 'message' => $message, 'safe_message' => $safeMessage, 'action' => $action];
+            if (isset($res['created']) && is_array($res['created'])) {
+                $out['created'] = $res['created'];
+            }
+            return $out;
         } catch (\Throwable $e) {
             return ['success' => false, 'error' => $e->getMessage(), 'action' => $action];
         }
@@ -370,8 +374,11 @@ TXT;
         return $msg . ' Changes wait for Apply.';
     }
 
-    /** @param array<string, mixed> $a */
-    private static function createIvr(array $a, string $csrf): string
+    /**
+     * @param array<string, mixed> $a
+     * @return array{message: string, created: array{ivr_id: int}}
+     */
+    private static function createIvr(array $a, string $csrf): array
     {
         if (!class_exists('IVRService', false)) {
             require_once AiEngineer::coreSrc('services/IVRService.php');
@@ -421,11 +428,17 @@ TXT;
             $parts[] = 'press ' . $digit . ' -> extension ' . $ext;
         }
         $on = $number !== '' ? ' on number ' . $number : '';
-        return 'Created IVR "' . $title . '"' . $on . ': ' . implode(', ', $parts) . '. Changes wait for Apply.';
+        return [
+            'message' => 'Created IVR "' . $title . '"' . $on . ': ' . implode(', ', $parts) . '. Changes wait for Apply.',
+            'created' => ['ivr_id' => $id],
+        ];
     }
 
-    /** @param array<string, mixed> $a */
-    private static function createOncall(array $a, string $csrf): string
+    /**
+     * @param array<string, mixed> $a
+     * @return array{message: string, created: array{tc_id: int, tg_id: int}}
+     */
+    private static function createOncall(array $a, string $csrf): array
     {
         if (!class_exists('TimeConditionService', false)) {
             require_once AiEngineer::coreSrc('services/TimeConditionService.php');
@@ -476,17 +489,20 @@ TXT;
         $st->execute([$title]);
         $tcId = (int) $st->fetchColumn();
 
-        return sprintf(
-            'Created on-call schedule "%s" (time condition #%d): %s %s-%s goes to %s; outside those hours goes to %s.%s Changes wait for Apply.',
-            $title,
-            $tcId,
-            implode(', ', (array) $a['days']),
-            $open,
-            $close,
-            self::destLabel($business),
-            self::destLabel($oncall),
-            $number !== '' ? ' Dial ' . $number . ' to reach it.' : ''
-        );
+        return [
+            'message' => sprintf(
+                'Created on-call schedule "%s" (time condition #%d): %s %s-%s goes to %s; outside those hours goes to %s.%s Changes wait for Apply.',
+                $title,
+                $tcId,
+                implode(', ', (array) $a['days']),
+                $open,
+                $close,
+                self::destLabel($business),
+                self::destLabel($oncall),
+                $number !== '' ? ' Dial ' . $number . ' to reach it.' : ''
+            ),
+            'created' => ['tc_id' => $tcId, 'tg_id' => $tgId],
+        ];
     }
 
     // ---------------------------------------------------------------- helpers

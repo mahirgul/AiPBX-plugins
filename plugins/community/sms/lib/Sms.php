@@ -85,6 +85,40 @@ final class Sms
         return false;
     }
 
+    /** Strict allowlist of safe MMS/SMS attachment MIME types verified from magic bytes. */
+    private const ALLOWED_MEDIA_MIMES = [
+        'image/png'       => true,
+        'image/jpeg'      => true,
+        'image/gif'       => true,
+        'image/webp'      => true,
+        'audio/mpeg'      => true,
+        'audio/ogg'       => true,
+        'audio/mp4'       => true,
+        'video/mp4'       => true,
+        'application/pdf' => true,
+    ];
+
+    /** Inspect raw bytes via finfo magic detection; returns allowlisted MIME or null. */
+    public static function inspectMediaBytes(string $bytes): ?string
+    {
+        if ($bytes === '' || strlen($bytes) > self::MAX_MEDIA_BYTES) {
+            return null;
+        }
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        $mime = is_string($mime) ? strtolower(trim(explode(';', $mime)[0])) : '';
+        return isset(self::ALLOWED_MEDIA_MIMES[$mime]) ? $mime : null;
+    }
+
+    /** https://<PORTAL_DOMAIN> for outbound links in emails (never trusts HTTP_HOST). */
+    public static function portalDomainUrl(): string
+    {
+        $host = function_exists('portalEnv') ? trim((string) portalEnv('PORTAL_DOMAIN', '')) : '';
+        if ($host !== '' && self::isValidHostHeader($host)) {
+            return 'https://' . $host;
+        }
+        return '';
+    }
+
     /** https://<portal> as providers reach it: the portal's domain, else the sanitized Host header. */
     public static function baseUrl(): string
     {
@@ -361,22 +395,31 @@ final class Sms
             $num = $db->prepare('SELECT number, label FROM plg_sms_numbers WHERE id = ?');
             $num->execute([$numberId]);
             $n = $num->fetch(PDO::FETCH_ASSOC) ?: ['number' => '', 'label' => ''];
-            $users = $db->prepare("SELECT u.email FROM plg_sms_access a JOIN sys_users u ON u.id = a.user_id WHERE a.number_id = ? AND u.email <> ''");
+            $users = $db->prepare(
+                "SELECT u.email FROM plg_sms_access a
+                 JOIN sys_users u ON u.id = a.user_id
+                 WHERE a.number_id = ? AND u.email <> '' AND u.is_active = 1 AND COALESCE(u.is_device, 0) = 0"
+            );
             $users->execute([$numberId]);
             $name = self::contacts($numberId)[$from] ?? '';
+            $portalBase = self::portalDomainUrl();
             $vars = [
                 'peer' => $name !== '' ? "{$name} ({$from})" : $from,
                 'number' => trim($n['number'] . ($n['label'] !== '' ? ' · ' . $n['label'] : '')),
                 'text' => mb_strimwidth($text, 0, 500, '…') . ($media > 0 ? " [{$media} picture(s)]" : ''),
-                'link' => self::baseUrl() . '/apps/sms?' . http_build_query(['n' => $numberId, 'peer' => $from]),
+                'link' => ($portalBase !== '' ? $portalBase : '') . '/apps/sms?' . http_build_query(['n' => $numberId, 'peer' => $from]),
             ];
             $template = ['subject' => 'New message from {peer}',
                 'body' => '<p><strong>{peer}</strong> wrote to {number}:</p><blockquote>{text}</blockquote><p><a href="{link}">Open the conversation</a></p>'];
             [$fromAddress, $fromName] = MailTemplateService::sender('portal');
             foreach ($users->fetchAll(PDO::FETCH_COLUMN) as $to) {
+                $to = trim((string) $to);
+                if ($to === '' || preg_match('/[\r\n]/', $to) || filter_var($to, FILTER_VALIDATE_EMAIL) === false) {
+                    continue;
+                }
                 $mail = MailTemplateService::render('sms', 'en', $vars, [], $template);
                 [$headers, $body] = MailTemplateService::buildMime($mail, $fromAddress, $fromName);
-                if (!@mail((string) $to, mb_encode_mimeheader($mail['subject'], 'UTF-8'), $body, $headers, '-f ' . $fromAddress)) {
+                if (!@mail($to, mb_encode_mimeheader($mail['subject'], 'UTF-8'), $body, $headers, '-f ' . $fromAddress)) {
                     error_log("sms plugin: mail to {$to} failed");
                 }
             }
@@ -416,8 +459,10 @@ final class Sms
     private static function fetchMedia(SmsProvider $provider, int $messageId, string $url): void
     {
         try {
-            [$type, $data] = SmsMedia::download($provider, $url, self::MAX_MEDIA_BYTES);
-            self::storeMedia($messageId, $type ?: 'application/octet-stream', basename((string) parse_url($url, PHP_URL_PATH)), $data);
+            [, $data] = SmsMedia::download($provider, $url, self::MAX_MEDIA_BYTES);
+            // Never trust remote provider Content-Type header; inspect actual magic bytes.
+            $detected = self::inspectMediaBytes($data) ?? 'application/octet-stream';
+            self::storeMedia($messageId, $detected, basename((string) parse_url($url, PHP_URL_PATH)), $data);
         } catch (\Throwable $e) {
             getDB()->prepare("UPDATE plg_sms_messages SET error = ? WHERE id = ?")->execute([mb_substr('Attachment not fetched: ' . $e->getMessage(), 0, 255), $messageId]);
         }
@@ -461,18 +506,27 @@ final class Sms
         if ($provider === null || !$provider->configured()) {
             throw new \InvalidArgumentException('The provider of this number is not set up on the plugin page.');
         }
+        $validatedFiles = [];
         foreach ($files as $f) {
             if ((int) $f['size'] > self::MAX_MEDIA_BYTES || !is_uploaded_file((string) $f['tmp_name'])) {
                 throw new \InvalidArgumentException('A picture is larger than 5 MB.');
             }
+            $bytes = file_get_contents((string) $f['tmp_name'], false, null, 0, self::MAX_MEDIA_BYTES + 1);
+            if (!is_string($bytes) || strlen($bytes) > self::MAX_MEDIA_BYTES) {
+                throw new \InvalidArgumentException('A picture is larger than 5 MB.');
+            }
+            $mime = self::inspectMediaBytes($bytes);
+            if ($mime === null) {
+                throw new \InvalidArgumentException('Unsupported attachment format. Allowed: PNG, JPEG, GIF, WebP, MP3, OGG, MP4, or PDF.');
+            }
+            $validatedFiles[] = ['mime' => $mime, 'name' => basename((string) $f['name']), 'bytes' => $bytes];
         }
         $db = getDB();
         $db->prepare("INSERT INTO plg_sms_messages (number_id, peer, direction, body, status, user_id, is_read) VALUES (?, ?, 'out', ?, 'sending', ?, 1)")
             ->execute([(int) $number['id'], $peer, $text, $userId]);
         $messageId = (int) $db->lastInsertId();
-        foreach ($files as $f) {
-            $type = (new \finfo(FILEINFO_MIME_TYPE))->file((string) $f['tmp_name']) ?: 'application/octet-stream';
-            self::storeMedia($messageId, $type, basename((string) $f['name']), (string) file_get_contents((string) $f['tmp_name']));
+        foreach ($validatedFiles as $vf) {
+            self::storeMedia($messageId, $vf['mime'], $vf['name'], $vf['bytes']);
         }
         $media = self::media([$messageId])[$messageId] ?? [];
         try {
@@ -505,8 +559,8 @@ final class Sms
             JOIN plg_sms_messages m ON m.id = t.last_id ORDER BY m.id DESC LIMIT 200")->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    /** The messages of one conversation, oldest first, with their pictures; marks them read. */
-    public static function thread(int $numberId, string $peer): array
+    /** The messages of one conversation, oldest first, with their pictures. */
+    public static function thread(int $numberId, string $peer, bool $markRead = true): array
     {
         $db = getDB();
         $q = $db->prepare('SELECT * FROM (SELECT * FROM plg_sms_messages WHERE number_id = ? AND peer = ? ORDER BY id DESC LIMIT 300) x ORDER BY id');
@@ -516,8 +570,35 @@ final class Sms
         foreach ($rows as &$r) {
             $r['media'] = $media[(int) $r['id']] ?? [];
         }
-        $db->prepare("UPDATE plg_sms_messages SET is_read = 1 WHERE number_id = ? AND peer = ? AND direction = 'in' AND is_read = 0")->execute([$numberId, $peer]);
+        if ($markRead) {
+            $db->prepare("UPDATE plg_sms_messages SET is_read = 1 WHERE number_id = ? AND peer = ? AND direction = 'in' AND is_read = 0")->execute([$numberId, $peer]);
+        }
         return $rows;
+    }
+
+    public static function markThreadRead(int $numberId, string $peer): void
+    {
+        getDB()->prepare("UPDATE plg_sms_messages SET is_read = 1 WHERE number_id = ? AND peer = ? AND direction = 'in' AND is_read = 0")
+            ->execute([$numberId, $peer]);
+    }
+
+    /** Load one stored attachment strictly scoped to numbers the signed-in user can access. */
+    public static function mediaForUser(int $mediaId, array $numberIds): ?array
+    {
+        if ($mediaId <= 0 || $numberIds === []) {
+            return null;
+        }
+        $in = implode(',', array_map('intval', $numberIds));
+        $st = getDB()->prepare(
+            "SELECT m.id, m.content_type, m.name, m.data
+             FROM plg_sms_media m
+             JOIN plg_sms_messages s ON s.id = m.message_id
+             WHERE m.id = ? AND s.number_id IN ({$in})
+             LIMIT 1"
+        );
+        $st->execute([$mediaId]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return is_array($row) ? $row : null;
     }
 
     /** @return array<int, list<array<string, mixed>>> message id => its pictures (without the data) */

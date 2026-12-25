@@ -91,7 +91,24 @@ same(true, UnifyWpiProvisioning::allowsGateway('192.168.50.31', '192.168.50.0/24
 same(false, UnifyWpiProvisioning::allowsGateway('192.168.51.31', '192.168.50.0/24'), 'outside IPv4 CIDR');
 same(true, UnifyWpiProvisioning::allowsGateway('fd00:10::5', 'fd00:10::/64'), 'trusted IPv6 CIDR');
 same(false, UnifyWpiProvisioning::allowsGateway('fd00:11::5', 'fd00:10::/64'), 'outside IPv6 CIDR');
+same(true, UnifyWpiProvisioning::allowsGateway('::ffff:192.168.50.31', '192.168.50.0/24'), 'IPv4-mapped IPv6 gateway matches IPv4 CIDR');
 same(false, UnifyWpiProvisioning::allowsGateway('192.168.50.31', '0.0.0.0/0, 192.168.50.0/33, 192.168.50.0/bad'), '/0 and malformed CIDRs denied');
+
+$validateSettings = require dirname(__DIR__) . '/admin/validate-settings.php';
+$validateSettings($settings + ['gateway_ips' => '127.0.0.1, 192.168.50.0/24']);
+foreach ([
+    'bad key' => ['gateway_key' => 'short'],
+    'broad cidr' => ['gateway_ips' => '10.0.0.0/4'],
+    'bad port' => ['sip_port' => '70000'],
+] as $case => $badCfg) {
+    $threw = false;
+    try {
+        $validateSettings($badCfg + $settings);
+    } catch (InvalidArgumentException) {
+        $threw = true;
+    }
+    same(true, $threw, 'validate-settings rejects ' . $case);
+}
 $someInvalid = array_replace($settings, ['gateway_key' => strtoupper($key), 'devices' => $settings['devices'] . "\nbad entry"]);
 [$status] = UnifyWpiProvisioning::handle($someInvalid, $key, $ip, $startup, $lookup);
 same(200, $status, 'uppercase key and an unrelated invalid device row');

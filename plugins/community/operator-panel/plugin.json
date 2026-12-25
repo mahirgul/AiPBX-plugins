@@ -27,6 +27,7 @@
             "group": "call_center"
         },
         "public_endpoints": true,
+        "settings_validate": true,
         "user_page": {
             "label": "Operator Panel",
             "label_i18n": {

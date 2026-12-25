@@ -9,6 +9,13 @@ require_once dirname(__DIR__) . '/AutoDialerService.php';
 return static function (string $subPath, array $settings): void {
     header('Content-Type: application/json; charset=utf-8');
 
+    $normalizedPath = trim($subPath, '/');
+    if ($normalizedPath !== '' && $normalizedPath !== 'callback') {
+        http_response_code(404);
+        echo json_encode(['success' => false, 'error' => 'Not found']);
+        return;
+    }
+
     $remoteAddr = (string)($_SERVER['REMOTE_ADDR'] ?? '');
     if (!in_array($remoteAddr, ['127.0.0.1', '::1'], true)) {
         http_response_code(403);

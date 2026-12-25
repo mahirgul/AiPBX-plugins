@@ -7,6 +7,8 @@
   "settings.password.label": "Parola",
   "settings.auth_type.label": "Kimlik doğrulama",
   "settings.mailbox_email.label": "Paylaşılan / hedef posta kutusu SMTP adresi (isteğe bağlı)",
+  "settings.mailbox_access.label": "Posta kutusu erişimi",
+  "settings.mailbox_access.help": "Hedef SMTP adresi girildiğinde posta kutusunun nasıl açılacağını belirler. Otomatik mod önce yetkili (Delegate) klasör erişimini dener, gerekirse EWS ApplicationImpersonation başlığına geçer.",
   "settings.skip_cert_check.label": "Sunucu sertifikasını doğrulama (yalnızca kendinden imzalı yerel ağ sunucuları)",
   "settings.interval_minutes.label": "Eşitleme aralığı (dakika)"
 }

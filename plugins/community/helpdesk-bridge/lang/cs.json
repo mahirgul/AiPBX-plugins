@@ -141,5 +141,6 @@
   "msg.address_parts": "Adresa helpdesku nesmí obsahovat přihlašovací údaje, ? ani #.",
   "msg.request_invalid": "Adresa požadavku není platná.",
   "msg.request_scheme": "Adresa požadavku musí začínat $1.",
-  "msg.request_parts": "Adresa požadavku nesmí obsahovat přihlašovací údaje ani #."
+  "msg.request_parts": "Adresa požadavku nesmí obsahovat přihlašovací údaje ani #.",
+  "msg.read_only": "Účty jen pro čtení nemohou zakládat požadavky."
 }

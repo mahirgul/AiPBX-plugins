@@ -141,5 +141,6 @@
   "msg.address_parts": "Adresa helpdeska ne smije sadržavati vjerodajnice, ? ili #.",
   "msg.request_invalid": "Adresa zahtjeva nije valjana.",
   "msg.request_scheme": "Adresa zahtjeva mora počinjati s $1.",
-  "msg.request_parts": "Adresa zahtjeva ne smije sadržavati vjerodajnice ili #."
+  "msg.request_parts": "Adresa zahtjeva ne smije sadržavati vjerodajnice ili #.",
+  "msg.read_only": "Računi samo za čitanje ne mogu otvarati zahtjeve."
 }

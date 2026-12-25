@@ -54,6 +54,7 @@ return static function (string $lang): Closure {
         'request_invalid' => '/^The request address is not valid\.$/',
         'request_scheme' => '/^The request address must start with (.*)\.$/',
         'request_parts' => '/^The request address must not contain credentials or #\.$/',
+        'read_only' => '/^Read-only accounts cannot open tickets\.$/',
     ];
     $strings = (require __DIR__ . '/lang.php')($lang);
     return static function (string $message) use ($patterns, $strings): string {

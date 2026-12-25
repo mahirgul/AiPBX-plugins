@@ -251,6 +251,7 @@ $it = (require dirname(__DIR__) . '/lib/messages.php')('it');
 $en = (require dirname(__DIR__) . '/lib/messages.php')('en');
 check($it('The helpdesk answered HTTP 200.') === "L'helpdesk ha risposto HTTP 200.", 'IT: test result');
 check($it('Zammad accepted the token (user agent@example.com).') === 'Zammad ha accettato il token (utente agent@example.com).', 'IT: placeholder kept');
+check($it('Read-only accounts cannot open tickets.') === 'Gli account in sola lettura non possono aprire ticket.', 'IT: read-only message translated');
 check($it('GLPI: The helpdesk server refused the connection.') === 'GLPI: il server helpdesk ha rifiutato la connessione.', 'IT: transport error with prefix');
 check($it('Something new') === 'Something new' && $en('The helpdesk answered HTTP 200.') === 'The helpdesk answered HTTP 200.', 'untranslated kept, English unchanged');
 $w = (require dirname(__DIR__) . '/lib/i18n.php')('it');

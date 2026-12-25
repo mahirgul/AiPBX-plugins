@@ -40,7 +40,6 @@
     },
     "hooks": {
         "public_endpoints": true,
-        "mobile_inbox": true,
         "admin_page": {
             "group": "integrations"
         },

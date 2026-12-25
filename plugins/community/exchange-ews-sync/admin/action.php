@@ -14,10 +14,19 @@ return static function (string $slug, array $settings): array {
     $action = (string) $_POST['exchange_ews_sync_action'];
     if ($action === 'test') {
         try {
-            $found = ExchangeEwsSync::fetch($settings, 500, true);
+            $res = ExchangeEwsSync::fetchWithMeta($settings, 500, true);
+            $found = $res['rows'];
+            $totalItems = (int) $res['total_items'];
+            $modeLabel = match ($res['access_mode']) {
+                'impersonation' => 'impersonation',
+                'delegate'      => 'delegate',
+                default         => 'own mailbox',
+            };
             $first = array_slice(array_column($found, 'display_name'), 0, 5);
-            return ['message' => sprintf('Connected. %s contact(s) with a number found%s.',
+            return ['message' => sprintf('Connected (%s). %s contact(s) with a number found out of %d item(s) in Contacts%s.',
+                $modeLabel,
                 (count($found) >= 500 ? 'at least ' : '') . count($found),
+                $totalItems,
                 $first ? ', e.g. ' . implode(', ', $first) : '')];
         } catch (Throwable $e) {
             return ['error' => $e->getMessage()];

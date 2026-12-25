@@ -401,4 +401,37 @@ try {
 assertSame(200, $pageIdx, 'ran all 200 pages before throwing on has_more=true');
 assertSame(true, str_contains($pageErr, '200 pages'), 'throws clear 200-page truncation error');
 
+// 14. fetchLocalWithMeta reports total FindItem items and effective access mode (own / delegate / impersonation)
+$metaRes = ExchangeEwsSync::fetchLocalWithMeta(
+    ['ews_url' => 'https://mail.example.local/EWS/Exchange.asmx', 'username' => 'u', 'password' => 'p'],
+    500,
+    true,
+    $twoHandler
+);
+assertSame(2, count($metaRes['rows']), 'fetchLocalWithMeta returns hydrated rows');
+assertSame(2, $metaRes['total_items'], 'fetchLocalWithMeta reports FindItem total item count');
+assertSame('own', $metaRes['access_mode'], 'fetchLocalWithMeta reports own mailbox when mailbox_email is empty');
+
+$metaImpCalls = 0;
+$metaImp = ExchangeEwsSync::fetchLocalWithMeta(
+    [
+        'ews_url'        => 'https://mail.example.local/EWS/Exchange.asmx',
+        'username'       => 'svc@example.local',
+        'password'       => 'p',
+        'mailbox_email'  => 'shared@example.local',
+        'mailbox_access' => 'auto',
+    ],
+    500,
+    true,
+    static function (string $u, string $b, string $us, string $p, int $a, bool $i, string $op = 'FindItem') use (&$metaImpCalls, $twoFindXml, $twoGetXml): array {
+        $metaImpCalls++;
+        if ($op === 'FindItem' && !str_contains($b, 'ExchangeImpersonation')) {
+            return [200, '<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages"><s:Body><m:FindItemResponse><m:ResponseMessages><m:FindItemResponseMessage ResponseClass="Error"><m:MessageText>The specified folder could not be found in the store.</m:MessageText><m:ResponseCode>ErrorFolderNotFound</m:ResponseCode></m:FindItemResponseMessage></m:ResponseMessages></m:FindItemResponse></s:Body></s:Envelope>'];
+        }
+        return [200, $op === 'FindItem' ? $twoFindXml : $twoGetXml];
+    }
+);
+assertSame('impersonation', $metaImp['access_mode'], 'fetchLocalWithMeta reports impersonation after auto fallback');
+assertSame(3, $metaImpCalls, 'auto fallback executed delegate FindItem -> impersonation FindItem -> impersonation GetItem');
+
 echo "exchange-ews-sync: ALL TESTS PASSED\n";

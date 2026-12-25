@@ -678,26 +678,52 @@ final class ExchangeEwsSync
     /** @return array<string, array<string, string>> */
     public static function fetch(array $cfg, int $max = 20000, bool $preview = false): array
     {
+        return self::fetchWithMeta($cfg, $max, $preview)['rows'];
+    }
+
+    /**
+     * Fetches contacts together with diagnostic metadata (total Contact items
+     * discovered by FindItem and effective mailbox access mode).
+     *
+     * @return array{rows: array<string, array<string, string>>, total_items: int, access_mode: string}
+     */
+    public static function fetchWithMeta(array $cfg, int $max = 20000, bool $preview = false): array
+    {
         if (class_exists('PluginManager', false)
             && method_exists('PluginManager', 'isServiceEnforced')
             && method_exists('PluginManager', 'callServiceHook')
             && PluginManager::isServiceEnforced('exchange-ews-sync')
         ) {
             $res = PluginManager::callServiceHook('exchange-ews-sync', 'ewsFetch', [
-                'config'  => $cfg,
-                'max'     => $max,
-                'preview' => $preview,
+                'config'    => $cfg,
+                'max'       => $max,
+                'preview'   => $preview,
+                'with_meta' => true,
             ], 65000);
             if (empty($res['ok'])) {
                 throw new RuntimeException((string) ($res['error'] ?? 'Exchange EWS contact read failed.'));
             }
-            return is_array($res['rows'] ?? null) ? $res['rows'] : [];
+            $rows = is_array($res['rows'] ?? null) ? $res['rows'] : [];
+            $meta = is_array($res['meta'] ?? null) ? $res['meta'] : [];
+            return [
+                'rows'        => $rows,
+                'total_items' => (int) ($meta['total_items'] ?? count($rows)),
+                'access_mode' => (string) ($meta['access_mode'] ?? 'own'),
+            ];
         }
-        return self::fetchLocal($cfg, $max, $preview);
+        return self::fetchLocalWithMeta($cfg, $max, $preview);
     }
 
     /** @return array<string, array<string, string>> */
     public static function fetchLocal(array $cfg, int $max = 20000, bool $preview = false, ?Closure $http = null): array
+    {
+        return self::fetchLocalWithMeta($cfg, $max, $preview, $http)['rows'];
+    }
+
+    /**
+     * @return array{rows: array<string, array<string, string>>, total_items: int, access_mode: string}
+     */
+    public static function fetchLocalWithMeta(array $cfg, int $max = 20000, bool $preview = false, ?Closure $http = null): array
     {
         $url = self::validateUrl((string) ($cfg['ews_url'] ?? ''));
         $username = trim((string) ($cfg['username'] ?? ''));
@@ -745,6 +771,7 @@ final class ExchangeEwsSync
                 ],
                 CURLOPT_POSTFIELDS     => $soapBody,
                 CURLOPT_HTTPAUTH       => $authMask,
+                CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1,
                 CURLOPT_USERPWD        => $user . ':' . $pass,
                 CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,
                 CURLOPT_FOLLOWLOCATION => false,
@@ -798,10 +825,17 @@ final class ExchangeEwsSync
         };
 
         $out = [];
+        $totalItems = 0;
         $offset = 0;
         $pageSize = 250;
         $lastHasMore = false;
         $impersonate = ($mailbox !== '' && $mailboxAccess === 'impersonation');
+        $effectiveMode = static function () use ($mailbox, &$impersonate): string {
+            if ($mailbox === '') {
+                return 'own';
+            }
+            return $impersonate ? 'impersonation' : 'delegate';
+        };
 
         for ($page = 0; $page < 200; $page++) {
             $findSoap = self::buildFindItemSoap($offset, $pageSize, $mailbox, $impersonate);
@@ -835,6 +869,7 @@ final class ExchangeEwsSync
             $truncatedInPage = false;
 
             $itemIds = $parsed['item_ids'];
+            $totalItems += count($itemIds);
             if ($itemIds !== []) {
                 foreach (array_chunk($itemIds, self::GET_ITEM_BATCH_SIZE) as $batch) {
                     $getSoap = self::buildGetItemSoap($batch, $impersonate ? $mailbox : '');
@@ -847,7 +882,7 @@ final class ExchangeEwsSync
                         $out[$extId] = $row;
                     }
                     if ($preview && count($out) >= $max) {
-                        return $out;
+                        return ['rows' => $out, 'total_items' => $totalItems, 'access_mode' => $effectiveMode()];
                     }
                 }
             }
@@ -856,23 +891,23 @@ final class ExchangeEwsSync
                 if (!$preview) {
                     throw new RuntimeException("The Exchange mailbox has more than {$max} contacts with a number. Nothing was changed.");
                 }
-                return $out;
+                return ['rows' => $out, 'total_items' => $totalItems, 'access_mode' => $effectiveMode()];
             }
             if (count($out) >= $max) {
-                return $out;
+                return ['rows' => $out, 'total_items' => $totalItems, 'access_mode' => $effectiveMode()];
             }
             if (!$lastHasMore || $parsed['next_offset'] <= $offset) {
                 if ($lastHasMore && !$preview) {
                     throw new RuntimeException('Exchange EWS pagination stalled before reading all contacts. Nothing was changed.');
                 }
-                return $out;
+                return ['rows' => $out, 'total_items' => $totalItems, 'access_mode' => $effectiveMode()];
             }
             $offset = $parsed['next_offset'];
         }
         if ($lastHasMore && !$preview) {
             throw new RuntimeException('The Exchange mailbox exceeds the maximum supported pagination depth (200 pages). Nothing was changed.');
         }
-        return $out;
+        return ['rows' => $out, 'total_items' => $totalItems, 'access_mode' => $effectiveMode()];
     }
 
     public static function sourceFingerprint(array $cfg): string

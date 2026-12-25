@@ -35,7 +35,7 @@ return static function (string $slug, array $settings, array $user): array {
             ? ['json' => ['success' => true, 'existing' => $res['existing'], 'message' => $text, 'ticket' => $res['ticket']]]
             : ['message' => $text];
     } catch (Throwable $e) {
-        $msg = mb_substr($e->getMessage(), 0, 300);
+        $msg = mb_substr((require dirname(__DIR__) . '/lib/messages.php')($lang)($e->getMessage()), 0, 300);
         return $json ? ['json' => ['success' => false, 'error' => $msg]] : ['error' => $msg];
     }
 };

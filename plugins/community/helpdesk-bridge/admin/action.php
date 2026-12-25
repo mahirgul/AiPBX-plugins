@@ -11,9 +11,10 @@ return static function (string $slug, array $settings): array {
     if (!is_string($_POST['csrf_token'] ?? null) || !verifyCSRFToken($_POST['csrf_token'])) {
         return ['error' => t('common.invalid_csrf')];
     }
+    $say = (require dirname(__DIR__) . '/lib/messages.php')(function_exists('getUserLanguage') ? (string) getUserLanguage() : 'en');
     try {
-        return ['message' => HelpdeskBridge::test($settings)];
+        return ['message' => $say(HelpdeskBridge::test($settings))];
     } catch (Throwable $error) {
-        return ['error' => mb_substr($error->getMessage(), 0, 300)];
+        return ['error' => mb_substr($say($error->getMessage()), 0, 300)];
     }
 };

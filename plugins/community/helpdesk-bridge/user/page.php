@@ -71,7 +71,7 @@ echo uiPageHeader('fas fa-ticket u-info', $w['page_title']);
                     <?php else: ?>#<?= $escape($t['number']) ?><?php endif; ?></td>
                     <td><?= $escape($t['title']) ?></td>
                     <td><?= $escape($w['src_' . ($t['source'] ?? 'manual')] ?? '') ?></td>
-                    <td><?= $escape($t['state'] ?? '') ?><?= !empty($t['closed']) && ($t['state'] ?? '') !== 'closed' ? ' (' . $escape($w['closed']) . ')' : '' ?></td>
+                    <td><?php $state = (string) ($t['state'] ?? ''); $shown = $w['st_' . strtolower($state)] ?? $state; ?><?= $escape($shown) ?><?= !empty($t['closed']) && $shown !== $w['closed'] ? ' (' . $escape($w['closed']) . ')' : '' ?></td>
                     <td><?= $escape(date('Y-m-d H:i', (int) ($t['created_at'] ?? 0))) ?></td>
                     <td>
                         <form method="post" class="u-m-0">

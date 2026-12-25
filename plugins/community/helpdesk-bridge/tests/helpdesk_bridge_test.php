@@ -1,0 +1,281 @@
+<?php
+
+declare(strict_types=1);
+
+// php plugins/community/helpdesk-bridge/tests/helpdesk_bridge_test.php
+// Each helpdesk is a fake that answers like its documented API; the tests check the
+// requests the connectors send and how they read the answers.
+
+/** The plugin key-value store, in memory. */
+final class PluginManager
+{
+    /** @var array<string, mixed> */
+    public static array $kv = [];
+
+    public static function kvGet(string $slug, string $collection, string $key): ?array
+    {
+        $k = "{$slug}/{$collection}/{$key}";
+        return array_key_exists($k, self::$kv) ? ['key' => $key, 'value' => self::$kv[$k]] : null;
+    }
+
+    public static function kvSet(string $slug, string $collection, string $key, mixed $value): void
+    {
+        self::$kv["{$slug}/{$collection}/{$key}"] = json_decode((string) json_encode($value), true);
+    }
+
+    /** @return list<array{key: string, value: mixed}> */
+    public static function kvList(string $slug, string $collection, int $limit = 100): array
+    {
+        $out = [];
+        foreach (self::$kv as $k => $v) {
+            if (str_starts_with($k, "{$slug}/{$collection}/")) {
+                $out[] = ['key' => substr($k, strlen("{$slug}/{$collection}/")), 'value' => $v];
+            }
+        }
+        return array_slice($out, 0, $limit);
+    }
+
+    public static function isServiceEnforced(string $slug): bool
+    {
+        return false;
+    }
+}
+
+require_once dirname(__DIR__) . '/lib/HelpdeskBridge.php';
+
+$failures = 0;
+$count = 0;
+function check(bool $ok, string $what): void
+{
+    global $failures, $count;
+    $count++;
+    if (!$ok) {
+        $failures++;
+        fwrite(STDERR, "FAIL: {$what}\n");
+    }
+}
+function throws(callable $fn, string $needle, string $what): void
+{
+    try {
+        $fn();
+        check(false, $what . ' (no exception)');
+    } catch (Throwable $e) {
+        check(str_contains($e->getMessage(), $needle), $what . ' (got: ' . $e->getMessage() . ')');
+    }
+}
+/** A fake helpdesk: $routes maps "METHOD path-prefix" to a response; requests are recorded. */
+function fake(array $routes, array &$seen): Closure
+{
+    return static function (array $req) use ($routes, &$seen): array {
+        $req = HelpdeskHttp::normalize($req);
+        $seen[] = $req;
+        $path = (string) parse_url($req['url'], PHP_URL_PATH);
+        $query = (string) parse_url($req['url'], PHP_URL_QUERY);
+        foreach ($routes as $route => $res) {
+            [$m, $p] = explode(' ', $route, 2);
+            if ($m === $req['method'] && str_starts_with($path . ($query !== '' ? '?' . $query : ''), $p)) {
+                return ['complete' => true, 'status' => $res[0], 'body' => is_string($res[1]) ? $res[1] : json_encode($res[1])];
+            }
+        }
+        return ['complete' => true, 'status' => 404, 'body' => '{"error":"not found"}'];
+    };
+}
+function header_of(array $req, string $name): ?string
+{
+    foreach ($req['headers'] as $h) {
+        if (stripos($h, $name . ':') === 0) {
+            return trim(substr($h, strlen($name) + 1));
+        }
+    }
+    return null;
+}
+
+$user = ['id' => 7, 'username' => 'mrossi', 'full_name' => 'Mario Rossi', 'email' => 'mario.rossi@example.com', 'extension' => '1002'];
+$input = ['title' => 'Printer on floor 2', 'description' => "It prints blank pages.\nSince this morning \"urgent\".", 'priority' => 'high', 'source' => 'chat', 'reference' => 'msg:42'];
+
+// --- SSRF guard and addresses ---------------------------------------------------------
+check(HelpdeskHttp::isBlockedIp('127.0.0.1') && HelpdeskHttp::isBlockedIp('169.254.169.254') && HelpdeskHttp::isBlockedIp('::1')
+    && HelpdeskHttp::isBlockedIp('::ffff:127.0.0.1') && HelpdeskHttp::isBlockedIp('0.0.0.0'), 'loopback/IMDS/unspecified blocked');
+check(!HelpdeskHttp::isBlockedIp('10.1.2.3') && !HelpdeskHttp::isBlockedIp('192.168.1.10') && !HelpdeskHttp::isBlockedIp('8.8.8.8'), 'LAN and public allowed');
+throws(static fn() => HelpdeskHttp::resolveSafeTarget('https://intranet.example/x', false, static fn() => ['127.0.0.1']), 'Blocked', 'host resolving to loopback refused');
+throws(static fn() => HelpdeskHttp::baseUrl('http://glpi.lan'), 'https://', 'plain HTTP refused by default');
+check(HelpdeskHttp::baseUrl('http://glpi.lan/glpi/', true) === 'http://glpi.lan/glpi', 'plain HTTP allowed when switched on, trailing slash removed');
+throws(static fn() => HelpdeskHttp::baseUrl('https://u:p@glpi.lan'), 'credentials', 'credentials in the address refused');
+throws(static fn() => HelpdeskHttp::normalize(['method' => 'DELETE', 'url' => 'https://x']), 'method', 'DELETE not allowed');
+throws(static fn() => HelpdeskHttp::normalize(['method' => 'GET', 'url' => 'https://x', 'headers' => ["X: a\r\nInjected: b"]]), 'header', 'header injection refused');
+
+// --- ticket building ------------------------------------------------------------------
+$t = HelpdeskBridge::buildTicket($user, ['description' => "First line is the title\nmore"]);
+check($t['title'] === 'First line is the title' && $t['priority'] === 'normal' && $t['source'] === 'manual', 'title from the first line, defaults');
+check($t['requester']['email'] === 'mario.rossi@example.com' && $t['requester']['extension'] === '1002', 'requester from the PBX user');
+throws(static fn() => HelpdeskBridge::buildTicket($user, ['title' => ' ']), 'title', 'empty ticket refused');
+throws(static fn() => HelpdeskBridge::buildTicket($user, ['title' => 'x', 'reference' => 'a b']), 'reference', 'bad reference refused');
+
+// --- GLPI -----------------------------------------------------------------------------
+$seen = [];
+$glpi = ['enabled' => '1', 'connector' => 'glpi', 'base_url' => 'https://glpi.example.com/glpi', 'api_token' => 'usertok', 'app_token' => 'apptok'];
+$send = fake([
+    'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['2' => 15]]]],
+    'POST /glpi/apirest.php/Ticket' => [201, ['id' => 321, 'message' => '']],
+    'GET /glpi/apirest.php/Ticket/321' => [200, ['id' => 321, 'status' => 5]],
+    'GET /glpi/apirest.php/killSession' => [200, []],
+], $seen);
+$r = HelpdeskBridge::open($user, $input, $glpi, $send);
+check($r['ticket']['number'] === '321' && $r['ticket']['url'] === 'https://glpi.example.com/glpi/front/ticket.form.php?id=321', 'GLPI ticket number and link');
+check(header_of($seen[0], 'Authorization') === 'user_token usertok' && header_of($seen[0], 'App-Token') === 'apptok', 'GLPI initSession headers');
+$create = array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'))[0];
+$body = json_decode($create['body'], true);
+check(header_of($create, 'Session-Token') === 'abc123SESSION', 'GLPI uses the session');
+check($body['input']['_users_id_requester'] === 15 && $body['input']['urgency'] === 4, 'GLPI requester found by e-mail, high = urgency 4');
+check(str_contains($body['input']['content'], '&quot;urgent&quot;') && str_contains($body['input']['content'], '<br>'), 'GLPI content escaped HTML');
+check(end($seen)['url'] === 'https://glpi.example.com/glpi/apirest.php/killSession', 'GLPI session closed');
+$again = HelpdeskBridge::open($user, $input, $glpi, $send);
+check($again['existing'] === true && $again['ticket']['number'] === '321', 'same chat message opens one ticket only');
+$st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $glpi, $send);
+check($st['state'] === 'solved' && $st['closed'] === true, 'GLPI status 5 = solved, closed');
+throws(static fn() => HelpdeskBridge::refresh(8, $r['ticket']['key'], $glpi, $send), 'not found', 'another user cannot read the ticket');
+check(count(HelpdeskBridge::ticketsOf(7)) === 1 && HelpdeskBridge::ticketsOf(8) === [], 'tickets listed per owner');
+$seen = [];
+$noUser = fake([
+    'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 0]],
+    'POST /glpi/apirest.php/Ticket' => [201, ['id' => 322]],
+    'GET /glpi/apirest.php/killSession' => [200, []],
+], $seen);
+HelpdeskBridge::open($user, ['title' => 'Unknown user', 'reference' => ''] + $input, $glpi, $noUser);
+$body = json_decode(array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'))[0]['body'], true);
+check(($body['input']['_users_id_requester_notif']['alternative_email'][0] ?? '') === 'mario.rossi@example.com', 'GLPI unknown user: e-mail as alternative requester');
+$seen = [];
+throws(static fn() => HelpdeskBridge::test($glpi, fake(['GET /glpi/apirest.php/initSession' => [401, ['ERROR_LOGIN_PARAMETERS_MISSING', 'bad']]], $seen)), 'refused', 'GLPI wrong token reported');
+
+// --- Zammad ---------------------------------------------------------------------------
+$seen = [];
+$zammad = ['enabled' => '1', 'connector' => 'zammad', 'base_url' => 'https://zammad.example.com', 'api_token' => 'ztok', 'zammad_group' => 'IT'];
+$send = fake([
+    'POST /api/v1/tickets' => [201, ['id' => 55, 'number' => '31055']],
+    'GET /api/v1/tickets/55' => [200, ['id' => 55, 'state' => 'pending reminder']],
+    'GET /api/v1/users/me' => [200, ['login' => 'agent@example.com']],
+], $seen);
+$r = HelpdeskBridge::open($user, ['reference' => 'msg:z1'] + $input, $zammad, $send);
+$body = json_decode($seen[0]['body'], true);
+check($r['ticket']['number'] === '31055' && $r['ticket']['url'] === 'https://zammad.example.com/#ticket/zoom/55', 'Zammad number and link');
+check(header_of($seen[0], 'Authorization') === 'Token token=ztok' && $body['group'] === 'IT' && $body['customer_id'] === 'guess:mario.rossi@example.com', 'Zammad token, group, customer');
+check($body['priority_id'] === 3 && $body['article']['content_type'] === 'text/plain' && str_contains($body['article']['body'], '"urgent"'), 'Zammad priority and plain text body');
+$st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $zammad, $send);
+check($st['state'] === 'pending reminder' && $st['closed'] === false, 'Zammad state');
+check(str_contains(HelpdeskBridge::test($zammad, $send), 'agent@example.com'), 'Zammad test shows the login');
+
+// --- osTicket -------------------------------------------------------------------------
+$seen = [];
+$ost = ['enabled' => '1', 'connector' => 'osticket', 'base_url' => 'https://support.example.com', 'api_token' => 'KEY1', 'osticket_topic_id' => '2'];
+$send = fake(['POST /api/tickets.json' => [201, '458812']], $seen);
+$r = HelpdeskBridge::open($user, ['reference' => 'call:1700000000.12'] + $input, $ost, $send);
+$body = json_decode($seen[0]['body'], true);
+check($r['ticket']['number'] === '458812' && str_contains($r['ticket']['url'], 'query=458812'), 'osTicket number');
+check(header_of($seen[0], 'X-API-Key') === 'KEY1' && $body['email'] === 'mario.rossi@example.com' && $body['topicId'] === 2 && $body['phone'] === '1002', 'osTicket key, requester, topic, phone');
+check(str_starts_with($body['message'], 'data:text/plain;charset=utf-8,') && rawurldecode(substr($body['message'], 30)) === $input['description'], 'osTicket message as data URL');
+check(HelpdeskBridge::refresh(7, $r['ticket']['key'], $ost, $send)['state'] === 'new', 'osTicket has no status: unchanged');
+$seen = [];
+check(str_contains(HelpdeskBridge::test($ost, fake(['POST /api/tickets.json' => [400, 'Required field missing']], $seen)), 'accepted'), 'osTicket test: 400 = key accepted');
+throws(static fn() => HelpdeskBridge::test($ost, fake(['POST /api/tickets.json' => [401, 'API key not authorized']], $seen)), 'IP address', 'osTicket 401 explained');
+throws(static fn() => HelpdeskBridge::open(['email' => ''] + $user, ['reference' => ''] + $input, $ost, $send), 'e-mail', 'osTicket needs an e-mail');
+
+// --- Redmine --------------------------------------------------------------------------
+$seen = [];
+$rm = ['enabled' => '1', 'connector' => 'redmine', 'base_url' => 'https://redmine.example.com', 'api_token' => 'RK', 'redmine_project' => 'helpdesk', 'redmine_tracker_id' => '3', 'redmine_switch_user' => '1'];
+$send = fake([
+    'POST /issues.json' => [201, ['issue' => ['id' => 901]]],
+    'GET /issues/901.json' => [200, ['issue' => ['id' => 901, 'status' => ['id' => 5, 'name' => 'Closed', 'is_closed' => true]]]],
+    'GET /users/current.json' => [200, ['user' => ['login' => 'admin']]],
+], $seen);
+$r = HelpdeskBridge::open($user, ['reference' => 'msg:r1'] + $input, $rm, $send);
+$body = json_decode($seen[0]['body'], true);
+check($r['ticket']['url'] === 'https://redmine.example.com/issues/901' && $body['issue']['project_id'] === 'helpdesk' && $body['issue']['tracker_id'] === 3, 'Redmine issue');
+check(header_of($seen[0], 'X-Redmine-API-Key') === 'RK' && header_of($seen[0], 'X-Redmine-Switch-User') === 'mrossi', 'Redmine key and act-as user');
+$st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $rm, $send);
+check($st['state'] === 'Closed' && $st['closed'] === true, 'Redmine closed status');
+throws(static fn() => HelpdeskBridge::validateSettings(['redmine_project' => ''] + $rm), 'project', 'Redmine needs a project');
+
+// --- Custom HTTP (in-house helpdesk) --------------------------------------------------
+$seen = [];
+$custom = ['enabled' => '1', 'connector' => 'custom', 'api_token' => 'S3CRET',
+    'custom_url' => 'https://helpdesk.lan/api/ticket.php?src=pbx', 'custom_headers' => "Authorization: Bearer {token}\nX-Origin: AiPBX",
+    'custom_body' => '{"oggetto": "{title}", "testo": "{description}", "utente": "{requester_email}", "interno": "{requester_extension}", "urgente": "{priority}"}',
+    'custom_id_path' => 'result.ticket_id', 'custom_number_path' => 'result.code', 'custom_link' => 'https://helpdesk.lan/view.php?id={id}',
+    'custom_status_url' => 'https://helpdesk.lan/api/ticket.php?id={id}', 'custom_status_path' => 'result.stato', 'custom_closed_values' => 'chiuso, risolto'];
+$send = fake([
+    'POST /api/ticket.php?src=pbx' => [200, ['result' => ['ticket_id' => 77, 'code' => 'GEV-2026-77']]],
+    'GET /api/ticket.php?id=77' => [200, ['result' => ['stato' => 'Risolto']]],
+], $seen);
+$r = HelpdeskBridge::open($user, ['reference' => 'msg:c1'] + $input, $custom, $send);
+$body = json_decode($seen[0]['body'], true);
+check($r['ticket']['number'] === 'GEV-2026-77' && $r['ticket']['url'] === 'https://helpdesk.lan/view.php?id=77', 'Custom: id, number and link');
+check($body['testo'] === $input['description'] && $body['utente'] === 'mario.rossi@example.com' && $body['urgente'] === 'high', 'Custom: JSON template filled and escaped');
+check(header_of($seen[0], 'Authorization') === 'Bearer S3CRET' && header_of($seen[0], 'Content-Type') === 'application/json', 'Custom: headers with {token}');
+$st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $custom, $send);
+check($st['state'] === 'Risolto' && $st['closed'] === true, 'Custom: status path and closed values');
+$seen = [];
+$form = ['custom_format' => 'form', 'custom_body' => 'oggetto={title}&testo={description}', 'custom_id_path' => '', 'custom_link' => ''] + $custom;
+$r = HelpdeskBridge::open($user, ['reference' => 'msg:c2'] + $input, $form, fake(['POST /api/ticket.php' => [201, " 1234\n"]], $seen));
+parse_str($seen[0]['body'], $fields);
+check($r['ticket']['number'] === '1234' && $fields['testo'] === $input['description'] && header_of($seen[0], 'Content-Type') === 'application/x-www-form-urlencoded', 'Custom: form body, plain-text id');
+throws(static fn() => HelpdeskBridge::validateSettings(['custom_body' => '{"a": "{titel}"}'] + $custom), 'placeholder', 'Custom: unknown placeholder refused');
+throws(static fn() => HelpdeskBridge::validateSettings(['custom_body' => '{"a": {title}}'] + $custom), 'JSON', 'Custom: invalid JSON template refused');
+throws(static fn() => HelpdeskBridge::validateSettings(['custom_headers' => 'Host: evil'] + $custom), 'Host', 'Custom: Host header refused');
+check(str_contains(HelpdeskBridge::test($custom, $send), 'valid'), 'Custom: test without test address checks templates');
+
+// --- E-mail ---------------------------------------------------------------------------
+$mails = [];
+HelpdeskEmail::$mailer = static function (string $to, string $subject, string $body, array $headers) use (&$mails): bool {
+    $mails[] = compact('to', 'subject', 'body', 'headers');
+    return true;
+};
+$mail = ['enabled' => '1', 'connector' => 'email', 'email_to' => 'helpdesk@example.com'];
+$r = HelpdeskBridge::open($user, ['reference' => 'msg:e1'] + $input, $mail, static fn(array $q): array => []);
+check(count($mails) === 1 && $mails[0]['to'] === 'helpdesk@example.com' && str_contains($mails[0]['body'], 'Extension: 1002'), 'E-mail sent to the mailbox');
+check(in_array('Reply-To: Mario Rossi <mario.rossi@example.com>', $mails[0]['headers'], true) && str_starts_with($r['ticket']['number'], 'AiPBX-'), 'E-mail Reply-To and reference');
+throws(static fn() => HelpdeskBridge::validateSettings(['email_to' => 'nope'] + $mail), 'not valid', 'E-mail: bad mailbox refused');
+
+// --- switched off, log ------------------------------------------------------------------
+throws(static fn() => HelpdeskBridge::open($user, $input, ['enabled' => '0'] + $glpi, $send), 'switched off', 'switched off');
+$log = PluginManager::kvList('helpdesk-bridge', 'log', 100);
+check(count(array_filter($log, static fn(array $r): bool => ($r['value']['result'] ?? '') === 'created')) >= 7, 'attempts logged');
+
+// --- translated messages ----------------------------------------------------------------
+$it = (require dirname(__DIR__) . '/lib/messages.php')('it');
+$en = (require dirname(__DIR__) . '/lib/messages.php')('en');
+check($it('The helpdesk answered HTTP 200.') === "L'helpdesk ha risposto HTTP 200.", 'IT: test result');
+check($it('Zammad accepted the token (user agent@example.com).') === 'Zammad ha accettato il token (utente agent@example.com).', 'IT: placeholder kept');
+check($it('GLPI: The helpdesk server refused the connection.') === 'GLPI: il server helpdesk ha rifiutato la connessione.', 'IT: transport error with prefix');
+check($it('Something new') === 'Something new' && $en('The helpdesk answered HTTP 200.') === 'The helpdesk answered HTTP 200.', 'untranslated kept, English unchanged');
+$w = (require dirname(__DIR__) . '/lib/i18n.php')('it');
+$wen = (require dirname(__DIR__) . '/lib/i18n.php')('en');
+check($w['st_new'] === 'nuovo' && $w['r_created'] === 'creato' && array_diff_key($wen, $w) === [], 'IT: page words complete');
+
+// --- every language has every English text, with the same placeholders ---------------------
+$enLang = json_decode((string) file_get_contents(dirname(__DIR__) . '/lang/en.json'), true);
+$marks = static function (string $s): array {
+    preg_match_all('/\{[a-z_]+\}|\$\d|%s/', $s, $m);
+    sort($m[0]);
+    return $m[0];
+};
+$langFiles = glob(dirname(__DIR__) . '/lang/*.json') ?: [];
+check(count($langFiles) === 24, '24 languages (got ' . count($langFiles) . ')');
+foreach ($langFiles as $file) {
+    $data = json_decode((string) file_get_contents($file), true);
+    $code = basename($file, '.json');
+    check(is_array($data) && array_diff_key($enLang, $data) === [], "lang/{$code}.json has every key");
+    foreach ($enLang as $key => $text) {
+        if (is_array($data) && isset($data[$key]) && $marks($text) !== $marks((string) $data[$key])) {
+            check(false, "lang/{$code}.json {$key}: placeholders differ");
+        }
+    }
+}
+foreach (['de', 'fr', 'zh', 'ru'] as $code) {
+    $say = (require dirname(__DIR__) . '/lib/messages.php')($code);
+    check($say('The helpdesk answered HTTP 200.') !== 'The helpdesk answered HTTP 200.' && str_contains($say('The helpdesk answered HTTP 200.'), '200'), "{$code}: messages translated");
+}
+
+echo ($failures === 0 ? 'OK' : 'FAILED') . " — {$count} checks, {$failures} failures\n";
+exit($failures === 0 ? 0 : 1);

@@ -1,0 +1,246 @@
+{
+    "slug": "helpdesk-bridge",
+    "name": "Helpdesk Bridge",
+    "version": "0.1.0",
+    "requires_aipbx": "1.85.0",
+    "type": "community",
+    "category": "integration",
+    "author": "hackywacky2",
+    "icon": "fas fa-ticket u-info",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/helpdesk-bridge",
+    "description": "Lets PBX users open tickets on an open-source helpdesk (GLPI, Zammad, osTicket, Redmine), an in-house helpdesk over HTTP, or a helpdesk mailbox, and follow them from the PBX.",
+    "scopes": [],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "outbound",
+        "memory_max": "96M",
+        "cpu_quota": "25%",
+        "public_http": false,
+        "hooks": [
+            "httpRequest"
+        ]
+    },
+    "hooks": {
+        "admin_page": {
+            "group": "integrations",
+            "label": "Helpdesk Bridge"
+        },
+        "user_page": {
+            "label": "Helpdesk",
+            "icon": "fas fa-ticket u-info"
+        },
+        "settings_validate": true
+    },
+    "settings_schema": [
+        {
+            "key": "connector",
+            "type": "select",
+            "default": "",
+            "label": "Helpdesk",
+            "help": "Choose first: the page then shows only the settings of that helpdesk.",
+            "options": {
+                "": "—",
+                "glpi": "GLPI",
+                "zammad": "Zammad",
+                "osticket": "osTicket",
+                "redmine": "Redmine",
+                "custom": "Custom HTTP (in-house helpdesk)",
+                "email": "E-mail to a helpdesk mailbox"
+            }
+        },
+        {
+            "key": "enabled",
+            "type": "boolean",
+            "default": "0",
+            "label": "Open tickets",
+            "help": "Users can open tickets from the PBX (Apps → Helpdesk)."
+        },
+        {
+            "key": "base_url",
+            "type": "text",
+            "default": "",
+            "label": "Helpdesk address",
+            "help": "GLPI, Zammad, osTicket, Redmine: e.g. https://helpdesk.example.com (GLPI: the folder that contains apirest.php).",
+            "placeholder": "https://helpdesk.example.com"
+        },
+        {
+            "key": "api_token",
+            "type": "password",
+            "default": "",
+            "label": "API token",
+            "help": "GLPI: user API token. Zammad: agent access token. osTicket: API key (for the PBX's IP). Redmine: API key. Custom HTTP: available as {token}.",
+            "secret": true
+        },
+        {
+            "key": "app_token",
+            "type": "password",
+            "default": "",
+            "label": "GLPI App-Token",
+            "help": "GLPI only: Setup → General → API → API client token (empty if the client has none).",
+            "secret": true
+        },
+        {
+            "key": "allow_http",
+            "type": "boolean",
+            "default": "0",
+            "label": "Plain HTTP",
+            "help": "Test systems only: tokens travel in clear. Use HTTPS in production."
+        },
+        {
+            "key": "glpi_category_id",
+            "type": "text",
+            "default": "",
+            "label": "GLPI category ID",
+            "help": "Optional: ITIL category ID for new tickets.",
+            "placeholder": "12"
+        },
+        {
+            "key": "zammad_group",
+            "type": "text",
+            "default": "",
+            "label": "Zammad group",
+            "help": "Group for new tickets (default Users).",
+            "placeholder": "Users"
+        },
+        {
+            "key": "osticket_topic_id",
+            "type": "text",
+            "default": "",
+            "label": "osTicket topic ID",
+            "help": "Optional: help topic ID for new tickets.",
+            "placeholder": "1"
+        },
+        {
+            "key": "redmine_project",
+            "type": "text",
+            "default": "",
+            "label": "Redmine project",
+            "help": "Project identifier or ID.",
+            "placeholder": "helpdesk"
+        },
+        {
+            "key": "redmine_tracker_id",
+            "type": "text",
+            "default": "",
+            "label": "Redmine tracker ID",
+            "help": "Optional: tracker ID for new issues.",
+            "placeholder": "1"
+        },
+        {
+            "key": "redmine_switch_user",
+            "type": "boolean",
+            "default": "0",
+            "label": "Act as requester",
+            "help": "Redmine: create the issue as the user whose login is the PBX login (needs an administrator's API key)."
+        },
+        {
+            "key": "custom_url",
+            "type": "text",
+            "default": "",
+            "label": "Request address",
+            "help": "Custom HTTP: e.g. https://helpdesk.lan/api/tickets. Placeholders allowed.",
+            "placeholder": "https://helpdesk.lan/api/tickets"
+        },
+        {
+            "key": "custom_method",
+            "type": "select",
+            "default": "POST",
+            "label": "Method",
+            "options": {
+                "POST": "POST",
+                "PUT": "PUT"
+            }
+        },
+        {
+            "key": "custom_format",
+            "type": "select",
+            "default": "json",
+            "label": "Body format",
+            "options": {
+                "json": "JSON",
+                "form": "Form (x-www-form-urlencoded)"
+            }
+        },
+        {
+            "key": "custom_headers",
+            "type": "textarea",
+            "default": "",
+            "label": "Headers",
+            "help": "One \"Name: value\" per line, e.g. Authorization: Bearer {token}.",
+            "placeholder": "Authorization: Bearer {token}"
+        },
+        {
+            "key": "custom_body",
+            "type": "textarea",
+            "default": "",
+            "label": "Body template",
+            "help": "Placeholders: {title} {description} {priority} {requester_name} {requester_email} {requester_login} {requester_extension} {source} {reference}.",
+            "placeholder": "{\"subject\": \"{title}\", \"text\": \"{description}\", \"email\": \"{requester_email}\"}"
+        },
+        {
+            "key": "custom_id_path",
+            "type": "text",
+            "default": "",
+            "label": "Ticket ID path",
+            "help": "Dotted path in the JSON answer, e.g. data.id. Empty: the whole answer is the ID.",
+            "placeholder": "data.id"
+        },
+        {
+            "key": "custom_number_path",
+            "type": "text",
+            "default": "",
+            "label": "Ticket number path",
+            "help": "Optional, if the number shown to users differs from the ID.",
+            "placeholder": "data.number"
+        },
+        {
+            "key": "custom_link",
+            "type": "text",
+            "default": "",
+            "label": "Ticket link",
+            "help": "Optional, {id} is the ticket ID.",
+            "placeholder": "https://helpdesk.lan/ticket.php?id={id}"
+        },
+        {
+            "key": "custom_status_url",
+            "type": "text",
+            "default": "",
+            "label": "Status address",
+            "help": "Optional GET address returning the ticket as JSON, {id} is the ticket ID.",
+            "placeholder": "https://helpdesk.lan/api/tickets/{id}"
+        },
+        {
+            "key": "custom_status_path",
+            "type": "text",
+            "default": "status",
+            "label": "Status path",
+            "help": "Dotted path of the state in the status answer.",
+            "placeholder": "status"
+        },
+        {
+            "key": "custom_closed_values",
+            "type": "text",
+            "default": "closed",
+            "label": "Closed states",
+            "help": "Comma-separated states that mean closed.",
+            "placeholder": "closed,solved"
+        },
+        {
+            "key": "custom_test_url",
+            "type": "text",
+            "default": "",
+            "label": "Test address",
+            "help": "Optional GET address checked by Test connection.",
+            "placeholder": "https://helpdesk.lan/api/ping"
+        },
+        {
+            "key": "email_to",
+            "type": "email",
+            "default": "",
+            "label": "Helpdesk mailbox",
+            "help": "E-mail: the address that opens tickets.",
+            "placeholder": "helpdesk@example.com"
+        }
+    ]
+}

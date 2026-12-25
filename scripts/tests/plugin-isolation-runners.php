@@ -39,6 +39,7 @@ $isolatedSlugs = [
     'telegram'          => 'outbound_public',
     'messenger'         => 'outbound_public',
     'voip-billing'      => 'outbound_public',
+    'helpdesk-bridge'   => 'outbound',
 ];
 
 $tmpRoot = sys_get_temp_dir() . '/aipbx-community-iso-' . bin2hex(random_bytes(6));
@@ -180,6 +181,28 @@ try {
                         'params' => ['event' => 'newCall', 'direction' => 'aipbx-test', 'from' => '0', 'to' => '0', 'callId' => 'aipbx-isolation-test']]);
                     if (!$res['ok'] || ($res['json']['status'] ?? 0) !== 422 || !str_contains((string) ($res['json']['body'] ?? ''), 'direction')) {
                         failIsolationCheck('zammad runner did not reach the test Zammad: ' . json_encode($res));
+                    }
+                }
+                break;
+
+            case 'helpdesk-bridge':
+                $badHelpdesk = [
+                    ['method' => 'GET', 'url' => 'file:///etc/passwd', 'allow_http' => true],
+                    ['method' => 'GET', 'url' => 'http://helpdesk.example/api', 'allow_http' => false],
+                    ['method' => 'GET', 'url' => 'https://localhost/api', 'allow_http' => true],
+                    ['method' => 'GET', 'url' => 'https://127.0.0.1/api', 'allow_http' => true],
+                    ['method' => 'GET', 'url' => 'https://169.254.169.254/latest/meta-data/', 'allow_http' => true],
+                    ['method' => 'GET', 'url' => 'https://[::1]/api', 'allow_http' => true],
+                    ['method' => 'DELETE', 'url' => 'https://helpdesk.example/api', 'allow_http' => false],
+                ];
+                foreach ($badHelpdesk as $req) {
+                    $res = $client->callHook($slug, 'httpRequest', ['request' => $req]);
+                    $refused = $res['ok']
+                        ? (($res['json']['complete'] ?? null) === false && ($res['json']['status'] ?? null) === 0
+                            && is_string($res['json']['error'] ?? null) && $res['json']['error'] !== '')
+                        : $res['status'] === 500;
+                    if (!$refused) {
+                        failIsolationCheck('helpdesk-bridge runner accepted ' . $req['method'] . ' ' . $req['url'] . ': ' . json_encode($res));
                     }
                 }
                 break;

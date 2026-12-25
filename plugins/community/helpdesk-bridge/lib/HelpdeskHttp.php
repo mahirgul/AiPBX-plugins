@@ -64,7 +64,7 @@ final class HelpdeskHttp
         if ($parts === false || !in_array($scheme, $allowHttp ? ['https', 'http'] : ['https'], true) || empty($parts['host'])) {
             throw new InvalidArgumentException($allowHttp
                 ? 'The helpdesk address must start with https:// or http://.'
-                : 'The helpdesk address must start with https:// (plain HTTP only with "Allow plain HTTP").');
+                : 'The helpdesk address must start with https:// (plain HTTP only with "Plain HTTP" ticked).');
         }
         if (isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
             throw new InvalidArgumentException('The helpdesk address must not contain credentials, ? or #.');

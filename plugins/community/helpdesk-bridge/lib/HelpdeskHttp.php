@@ -14,7 +14,7 @@ final class HelpdeskHttp
     private const MAX_BODY = 262144;
     private const METHODS = ['GET', 'POST', 'PUT', 'PATCH'];
 
-    /** Return true for loopback, link-local, cloud metadata (IMDS), unspecified, or multicast IPs. */
+    /** Return true for loopback, link-local, cloud metadata (IMDS), CGNAT, tunneling, unspecified, or multicast IPs. */
     public static function isBlockedIp(string $ip): bool
     {
         $ip = trim($ip, '[]');
@@ -23,12 +23,25 @@ final class HelpdeskHttp
             return true;
         }
         if (strlen($packed) === 16) {
-            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01") {
+            // ::/128 (unspecified), ::1/128 (loopback), AWS IPv6 IMDS (fd00:ec2::254)
+            if ($packed === str_repeat("\x00", 16)
+                || $packed === str_repeat("\x00", 15) . "\x01"
+                || $packed === @inet_pton('fd00:ec2::254')
+            ) {
                 return true;
             }
             $b0 = ord($packed[0]);
             $b1 = ord($packed[1]);
+            // fe80::/10 (link-local), ff00::/8 (multicast)
             if (($b0 === 0xFE && ($b1 & 0xC0) === 0x80) || $b0 === 0xFF) {
+                return true;
+            }
+            // NAT64 (64:ff9b::/96, 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001:0000::/32)
+            if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
+                || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01"
+                || substr($packed, 0, 2) === "\x20\x02"
+                || substr($packed, 0, 4) === "\x20\x01\x00\x00"
+            ) {
                 return true;
             }
             $prefix12 = substr($packed, 0, 12);
@@ -43,10 +56,15 @@ final class HelpdeskHttp
         }
         $first = ord($packed[0]);
         $second = ord($packed[1]);
-        if ($first === 0 || $first === 127 || ($first === 169 && $second === 254) || $first >= 224) {
+        // 0.0.0.0/8, 127.0.0.0/8, 100.64.0.0/10 (CGNAT + Alibaba IMDS), 169.254.0.0/16 (IMDS), 224.0.0.0/4+
+        if ($first === 0 || $first === 127
+            || ($first === 100 && ($second & 0xC0) === 64)
+            || ($first === 169 && $second === 254)
+            || $first >= 224
+        ) {
             return true;
         }
-        return $packed === "\x64\x64\x64\xc8";
+        return false;
     }
 
     /** A base address such as https://glpi.example.com/glpi (no query, no fragment, no credentials). */
@@ -91,7 +109,7 @@ final class HelpdeskHttp
     }
 
     /**
-     * @return array{url: string, host: string, port: int, ip: string}
+     * @return array{url: string, host: string, port: int, ip: string, is_ip: bool}
      */
     public static function resolveSafeTarget(string $url, bool $allowHttp = false, ?Closure $resolver = null): array
     {
@@ -102,11 +120,18 @@ final class HelpdeskHttp
         }
         $host = strtolower(trim((string) $parts['host'], '[]'));
         $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+        if ($host === 'localhost' || str_ends_with($host, '.localhost')) {
+            throw new RuntimeException('Blocked helpdesk server address.');
+        }
         if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
             if (self::isBlockedIp($host)) {
                 throw new RuntimeException('Blocked helpdesk server address.');
             }
-            return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $host];
+            return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $host, 'is_ip' => true];
+        }
+        // Reject non-standard integer / hex / octal IPv4 host encodings (e.g. 0x7f000001, 2130706433).
+        if (preg_match('/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i', $host)) {
+            throw new RuntimeException('Blocked helpdesk server address.');
         }
         if ($resolver !== null) {
             $addresses = array_values(array_unique(array_map('strval', (array) $resolver($host))));
@@ -136,7 +161,7 @@ final class HelpdeskHttp
                 throw new RuntimeException('Blocked helpdesk server address.');
             }
         }
-        return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $addresses[0]];
+        return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $addresses[0], 'is_ip' => false];
     }
 
     /**
@@ -201,8 +226,10 @@ final class HelpdeskHttp
                 $body .= $chunk;
                 return strlen($chunk);
             },
-            CURLOPT_RESOLVE => [$target['host'] . ':' . $target['port'] . ':' . (str_contains($target['ip'], ':') ? '[' . $target['ip'] . ']' : $target['ip'])],
         ];
+        if (!$target['is_ip']) {
+            $opts[CURLOPT_RESOLVE] = [$target['host'] . ':' . $target['port'] . ':' . (str_contains($target['ip'], ':') ? '[' . $target['ip'] . ']' : $target['ip'])];
+        }
         if ($req['method'] !== 'GET') {
             $opts[CURLOPT_POSTFIELDS] = $req['body'];
         }

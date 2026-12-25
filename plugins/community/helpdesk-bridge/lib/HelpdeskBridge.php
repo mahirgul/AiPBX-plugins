@@ -117,6 +117,11 @@ final class HelpdeskBridge
         ];
     }
 
+    private static function ticketCollection(int $uid): string
+    {
+        return 'tickets_' . max(0, $uid);
+    }
+
     /**
      * Open a ticket for a user. The same reference (chat message, call) opens one ticket only.
      *
@@ -131,10 +136,15 @@ final class HelpdeskBridge
         $cfg = self::config($settings);
         $ticket = self::buildTicket($user, $input);
         $uid = (int) ($user['id'] ?? 0);
+        $userCol = self::ticketCollection($uid);
         $refKey = $ticket['reference'] !== '' ? hash('sha256', $class::key() . '|' . $uid . '|' . $ticket['reference']) : '';
         if ($refKey !== '') {
             $known = PluginManager::kvGet(self::SLUG, 'refs', $refKey)['value'] ?? null;
-            $stored = is_string($known) ? (PluginManager::kvGet(self::SLUG, 'tickets', $known)['value'] ?? null) : null;
+            $stored = is_string($known)
+                ? (PluginManager::kvGet(self::SLUG, $userCol, $known)['value']
+                    ?? PluginManager::kvGet(self::SLUG, 'tickets', $known)['value']
+                    ?? null)
+                : null;
             if (is_array($stored)) {
                 return ['ticket' => $stored, 'existing' => true];
             }
@@ -155,7 +165,7 @@ final class HelpdeskBridge
             'source' => $ticket['source'], 'reference' => $ticket['reference'], 'created_at' => time(),
             'state' => 'new', 'closed' => false, 'checked_at' => 0,
         ];
-        PluginManager::kvSet(self::SLUG, 'tickets', $key, $stored);
+        PluginManager::kvSet(self::SLUG, $userCol, $key, $stored);
         if ($refKey !== '') {
             PluginManager::kvSet(self::SLUG, 'refs', $refKey, $key);
         }
@@ -170,13 +180,22 @@ final class HelpdeskBridge
      */
     public static function ticketsOf(int $uid, int $limit = 50): array
     {
-        $out = [];
-        foreach (PluginManager::kvList(self::SLUG, 'tickets', 1000) as $row) {
+        $byKey = [];
+        foreach (PluginManager::kvList(self::SLUG, self::ticketCollection($uid), max(50, $limit)) as $row) {
             $v = $row['value'] ?? null;
             if (is_array($v) && (int) ($v['owner'] ?? 0) === $uid) {
-                $out[] = $v;
+                $byKey[(string) ($v['key'] ?? $row['key'] ?? '')] = $v;
             }
         }
+        // Fallback for any legacy tickets stored in the shared collection.
+        foreach (PluginManager::kvList(self::SLUG, 'tickets', 500) as $row) {
+            $v = $row['value'] ?? null;
+            if (is_array($v) && (int) ($v['owner'] ?? 0) === $uid) {
+                $k = (string) ($v['key'] ?? $row['key'] ?? '');
+                $byKey[$k] ??= $v;
+            }
+        }
+        $out = array_values($byKey);
         usort($out, static fn(array $a, array $b): int => (int) $b['created_at'] <=> (int) $a['created_at']);
         return array_slice($out, 0, $limit);
     }
@@ -188,7 +207,13 @@ final class HelpdeskBridge
      */
     public static function refresh(int $uid, string $key, array $settings, ?callable $send = null): array
     {
-        $t = PluginManager::kvGet(self::SLUG, 'tickets', $key)['value'] ?? null;
+        $userCol = self::ticketCollection($uid);
+        $col = $userCol;
+        $t = PluginManager::kvGet(self::SLUG, $userCol, $key)['value'] ?? null;
+        if (!is_array($t)) {
+            $t = PluginManager::kvGet(self::SLUG, 'tickets', $key)['value'] ?? null;
+            $col = 'tickets';
+        }
         if (!is_array($t) || (int) ($t['owner'] ?? 0) !== $uid) {
             throw new InvalidArgumentException('Ticket not found.');
         }
@@ -203,7 +228,7 @@ final class HelpdeskBridge
             $t['closed'] = $st['closed'];
         }
         $t['checked_at'] = time();
-        PluginManager::kvSet(self::SLUG, 'tickets', $key, $t);
+        PluginManager::kvSet(self::SLUG, $col, $key, $t);
         return $t;
     }
 

@@ -7,7 +7,7 @@
         "tr": "Operatör Paneli",
         "de": "Operator-Panel"
     },
-    "version": "0.3.0",
+    "version": "0.3.1",
     "requires_aipbx": "1.84.0",
     "author": "soymgomez",
     "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/operator-panel",

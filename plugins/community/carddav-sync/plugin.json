@@ -5,7 +5,7 @@
         "en": "CardDAV contacts",
         "tr": "CardDAV kişileri"
     },
-    "version": "0.1.1",
+    "version": "0.1.2",
     "requires_aipbx": "1.82.39",
     "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/carddav-sync",

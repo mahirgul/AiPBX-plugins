@@ -383,6 +383,24 @@ final class ExchangeEwsSync
         return $xpath;
     }
 
+    /**
+     * Deterministically hashes an EWS ItemId into a lowercase hex external_id
+     * (`ews-<sha256>`, 68 chars). Exchange ItemIds are case-sensitive Base64
+     * strings (~152 chars) that can collide under MariaDB's case-insensitive
+     * `utf8mb4_general_ci` UNIQUE(source, external_id) index when contacts are
+     * copied in the same folder; hashing eliminates both case collisions and
+     * length truncation.
+     */
+    public static function externalIdFor(string $rawId): string
+    {
+        return 'ews-' . hash('sha256', trim($rawId));
+    }
+
+    private static function isCanonicalExternalId(string $externalId): bool
+    {
+        return preg_match('/^ews-[0-9a-f]{64}$/', $externalId) === 1;
+    }
+
     /** @return array<string, string>|null */
     private static function extractContactRow(DOMXPath $xpath, DOMNode $node): ?array
     {
@@ -393,8 +411,7 @@ final class ExchangeEwsSync
         if ($rawId === '') {
             return null;
         }
-        // EWS ItemId can exceed 191 chars; hash when needed for deterministic UNIQUE(source, external_id).
-        $extId = strlen($rawId) <= 191 ? $rawId : ('ews-' . hash('sha256', $rawId));
+        $extId = self::externalIdFor($rawId);
 
         $textOf = static function (string $local) use ($xpath, $node): string {
             $q = $xpath->query('.//*[local-name()="' . $local . '"]', $node);
@@ -614,17 +631,29 @@ final class ExchangeEwsSync
     public static function plan(array $existing, array $incoming): array
     {
         $plan = ['insert' => [], 'update' => [], 'delete' => []];
+        $seenInsertKeys = [];
         foreach ($incoming as $ext => $row) {
             $old = $existing[$ext] ?? null;
             if ($old === null) {
+                $dedupKey = strtolower((string) ($row['external_id'] ?? $ext));
+                if (isset($seenInsertKeys[$dedupKey])) {
+                    continue;
+                }
+                $seenInsertKeys[$dedupKey] = true;
                 $plan['insert'][] = $row;
                 continue;
             }
-            foreach (self::FIELDS as $f) {
-                if ((string) ($old[$f] ?? '') !== $row[$f]) {
-                    $plan['update'][] = $row + ['id' => (int) $old['id']];
-                    break;
+            $needsUpdate = (string) ($old['external_id'] ?? '') !== (string) ($row['external_id'] ?? '');
+            if (!$needsUpdate) {
+                foreach (self::FIELDS as $f) {
+                    if ((string) ($old[$f] ?? '') !== $row[$f]) {
+                        $needsUpdate = true;
+                        break;
+                    }
                 }
+            }
+            if ($needsUpdate) {
+                $plan['update'][] = $row + ['id' => (int) $old['id']];
             }
         }
         foreach ($existing as $ext => $old) {
@@ -639,9 +668,19 @@ final class ExchangeEwsSync
     public static function apply(PDO $db, array $plan): array
     {
         $cols = self::FIELDS;
-        $ins = $db->prepare('INSERT INTO phonebook_contacts (source, external_id, ' . implode(', ', $cols) . ') VALUES (?, ?'
-            . str_repeat(', ?', count($cols)) . ')');
-        $upd = $db->prepare('UPDATE phonebook_contacts SET ' . implode(', ', array_map(static fn (string $c): string => "$c = ?", $cols))
+        $driver = strtolower((string) $db->getAttribute(PDO::ATTR_DRIVER_NAME));
+        $insertSql = 'INSERT INTO phonebook_contacts (source, external_id, ' . implode(', ', $cols) . ') VALUES (?, ?'
+            . str_repeat(', ?', count($cols)) . ')';
+        if ($driver === 'sqlite') {
+            $insertSql .= ' ON CONFLICT(source, external_id) DO UPDATE SET '
+                . implode(', ', array_map(static fn (string $c): string => "$c = excluded.$c", $cols));
+        } else {
+            $insertSql .= ' ON DUPLICATE KEY UPDATE '
+                . implode(', ', array_map(static fn (string $c): string => "$c = VALUES($c)", $cols));
+        }
+        $ins = $db->prepare($insertSql);
+        $upd = $db->prepare('UPDATE phonebook_contacts SET external_id = ?, '
+            . implode(', ', array_map(static fn (string $c): string => "$c = ?", $cols))
             . ' WHERE id = ? AND source = ?');
         $del = $db->prepare('DELETE FROM phonebook_contacts WHERE id = ? AND source = ?');
         $db->beginTransaction();
@@ -650,7 +689,12 @@ final class ExchangeEwsSync
                 $del->execute([$id, self::SOURCE]);
             }
             foreach ($plan['update'] as $r) {
-                $upd->execute([...array_map(static fn (string $c): string => (string) $r[$c], $cols), $r['id'], self::SOURCE]);
+                $upd->execute([
+                    (string) $r['external_id'],
+                    ...array_map(static fn (string $c): string => (string) $r[$c], $cols),
+                    $r['id'],
+                    self::SOURCE,
+                ]);
             }
             foreach ($plan['insert'] as $r) {
                 $ins->execute([self::SOURCE, $r['external_id'], ...array_map(static fn (string $c): string => (string) $r[$c], $cols)]);
@@ -670,7 +714,12 @@ final class ExchangeEwsSync
         $st->execute([self::SOURCE]);
         $out = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $out[(string) $r['external_id']] = $r;
+            $rawExt = (string) ($r['external_id'] ?? '');
+            $isCanonical = self::isCanonicalExternalId($rawExt);
+            $canonKey = $isCanonical ? $rawExt : self::externalIdFor($rawExt);
+            if (!isset($out[$canonKey]) || $isCanonical) {
+                $out[$canonKey] = $r;
+            }
         }
         return $out;
     }

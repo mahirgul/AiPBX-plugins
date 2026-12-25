@@ -130,15 +130,17 @@ $fetched = ExchangeEwsSync::fetchLocal(
     }
 );
 
+$id1 = ExchangeEwsSync::externalIdFor('AAMkAGE1');
+$id2 = ExchangeEwsSync::externalIdFor('AAMkAGE2');
 assertSame(['FindItem', 'GetItem', 'FindItem', 'GetItem'], $ops, 'executes FindItem + GetItem across 2 pages');
 assertSame(2, count($fetched), 'parsed 2 contacts with phone numbers, skipped no-phone and deleted items');
-assertSame('Grace Hopper', $fetched['AAMkAGE1']['display_name'] ?? null, 'page 1 contact display name');
-assertSame('+1 202 555 0101', $fetched['AAMkAGE1']['phone_work'] ?? null, 'page 1 BusinessPhone punctuation cleaned');
-assertSame('+1 202 555 0199', $fetched['AAMkAGE1']['phone_mobile'] ?? null, 'page 1 MobilePhone');
-assertSame('', $fetched['AAMkAGE1']['phone_other'] ?? null, 'BusinessFax ignored');
-assertSame('grace@example.local', $fetched['AAMkAGE1']['email'] ?? null, 'page 1 email');
-assertSame('Turing, Alan', $fetched['AAMkAGE2']['display_name'] ?? null, 'page 2 falls back to FileAs when DisplayName missing');
-assertSame('+44 1908 640404', $fetched['AAMkAGE2']['phone_work'] ?? null, 'page 2 PrimaryPhone');
+assertSame('Grace Hopper', $fetched[$id1]['display_name'] ?? null, 'page 1 contact display name');
+assertSame('+1 202 555 0101', $fetched[$id1]['phone_work'] ?? null, 'page 1 BusinessPhone punctuation cleaned');
+assertSame('+1 202 555 0199', $fetched[$id1]['phone_mobile'] ?? null, 'page 1 MobilePhone');
+assertSame('', $fetched[$id1]['phone_other'] ?? null, 'BusinessFax ignored');
+assertSame('grace@example.local', $fetched[$id1]['email'] ?? null, 'page 1 email');
+assertSame('Turing, Alan', $fetched[$id2]['display_name'] ?? null, 'page 2 falls back to FileAs when DisplayName missing');
+assertSame('+44 1908 640404', $fetched[$id2]['phone_work'] ?? null, 'page 2 PrimaryPhone');
 
 // 4. Auto Delegate -> EWS Impersonation fallback on ErrorFolderNotFound (and explicit modes)
 $folderNotFoundXml = '<?xml version="1.0" encoding="utf-8"?>'
@@ -188,7 +190,7 @@ $impFetched = ExchangeEwsSync::fetchLocal(
     }
 );
 assertSame(['FindItem:delegate', 'FindItem:impersonation', 'GetItem:impersonation'], $autoTrace, 'auto mode falls back from delegate to impersonation and keeps it for GetItem');
-assertSame('+49 170 1234567', $impFetched['AAMkIMP1']['phone_mobile'] ?? null, 'auto impersonation hydrated contact phone');
+assertSame('+49 170 1234567', $impFetched[ExchangeEwsSync::externalIdFor('AAMkIMP1')]['phone_mobile'] ?? null, 'auto impersonation hydrated contact phone');
 
 $explicitImpTrace = [];
 ExchangeEwsSync::fetchLocal(
@@ -433,5 +435,86 @@ $metaImp = ExchangeEwsSync::fetchLocalWithMeta(
 );
 assertSame('impersonation', $metaImp['access_mode'], 'fetchLocalWithMeta reports impersonation after auto fallback');
 assertSame(3, $metaImpCalls, 'auto fallback executed delegate FindItem -> impersonation FindItem -> impersonation GetItem');
+
+// 15. Case-only differing Base64 EWS ItemIds (copied contacts in same folder) do not collide in utf8mb4_general_ci
+$caseA = 'AAMkAGFjMTE1OTUwLTA2NjgtNDk5ZS05MGMwLWM1MDk1NTU1NTU1NQBGAAAAAABBBBBCCCCCAbCd';
+$caseB = 'AAMkAGFjMTE1OTUwLTA2NjgtNDk5ZS05MGMwLWM1MDk1NTU1NTU1NQBGAAAAAABBBBBCCCCCaBcD';
+$caseGetXml = '<?xml version="1.0" encoding="utf-8"?>'
+    . '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types">'
+    . '<s:Body><m:GetItemResponse><m:ResponseMessages>'
+    . '<m:GetItemResponseMessage ResponseClass="Success"><m:Items><t:Contact>'
+    . '<t:ItemId Id="' . $caseA . '"/><t:DisplayName>Original Contact</t:DisplayName>'
+    . '<t:PhoneNumbers><t:Entry Key="MobilePhone">+49 170 1111111</t:Entry></t:PhoneNumbers>'
+    . '</t:Contact></m:Items></m:GetItemResponseMessage>'
+    . '<m:GetItemResponseMessage ResponseClass="Success"><m:Items><t:Contact>'
+    . '<t:ItemId Id="' . $caseB . '"/><t:DisplayName>Copied Contact</t:DisplayName>'
+    . '<t:PhoneNumbers><t:Entry Key="MobilePhone">+49 170 2222222</t:Entry></t:PhoneNumbers>'
+    . '</t:Contact></m:Items></m:GetItemResponseMessage>'
+    . '</m:ResponseMessages></m:GetItemResponse></s:Body></s:Envelope>';
+$caseRows = ExchangeEwsSync::parseGetItemResponse($caseGetXml)['rows'];
+$hashA = ExchangeEwsSync::externalIdFor($caseA);
+$hashB = ExchangeEwsSync::externalIdFor($caseB);
+assertSame(2, count($caseRows), 'case-only differing Base64 ItemIds both survive parsing');
+assertSame(true, $hashA !== $hashB && strtolower($hashA) !== strtolower($hashB), 'hashed external_ids remain distinct under case-insensitive collation');
+assertSame(true, preg_match('/^ews-[0-9a-f]{64}$/', $hashA) === 1, 'externalIdFor produces 68-char lowercase ews-<sha256>');
+
+// 16. Legacy raw Base64 external_id migrates in-place via UPDATE (0 deletes, no bulk-delete approval prompt)
+$legacyExisting = [
+    $hashA => [
+        'id'           => 42,
+        'external_id'  => $caseA,
+        'display_name' => 'Original Contact',
+        'first_name'   => '',
+        'last_name'    => '',
+        'company'      => '',
+        'phone_work'   => '',
+        'phone_mobile' => '+49 170 1111111',
+        'phone_other'  => '',
+        'email'        => '',
+    ],
+];
+$migPlan = ExchangeEwsSync::plan($legacyExisting, $caseRows);
+assertSame(0, count($migPlan['delete']), 'legacy Base64 external_id is not deleted on upgrade');
+assertSame(1, count($migPlan['update']), 'legacy Base64 external_id upgrades in-place');
+assertSame($hashA, $migPlan['update'][0]['external_id'], 'upgrade sets canonical lowercase hash');
+assertSame(1, count($migPlan['insert']), 'copied contact inserts alongside upgraded original');
+
+// 17. Live MariaDB utf8mb4_general_ci UNIQUE(source, external_id) regression test (when EWS_TEST_DSN is configured)
+$dsn = (string) (getenv('EWS_TEST_DSN') ?: '');
+if ($dsn !== '') {
+    $db = new PDO($dsn, (string) (getenv('EWS_TEST_USER') ?: 'root'), (string) (getenv('EWS_TEST_PASSWORD') ?: ''), [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+    ]);
+    $db->exec('CREATE TABLE IF NOT EXISTS phonebook_contacts (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        source VARCHAR(40) NOT NULL DEFAULT "manual",
+        external_id VARCHAR(191) NULL,
+        display_name VARCHAR(150) NOT NULL DEFAULT "",
+        first_name VARCHAR(80) NOT NULL DEFAULT "",
+        last_name VARCHAR(80) NOT NULL DEFAULT "",
+        company VARCHAR(120) NOT NULL DEFAULT "",
+        phone_work VARCHAR(40) NOT NULL DEFAULT "",
+        phone_mobile VARCHAR(40) NOT NULL DEFAULT "",
+        phone_other VARCHAR(40) NOT NULL DEFAULT "",
+        email VARCHAR(191) NOT NULL DEFAULT "",
+        UNIQUE KEY source (source, external_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci');
+    $db->prepare('DELETE FROM phonebook_contacts WHERE source = ?')->execute([ExchangeEwsSync::SOURCE]);
+
+    // Seed a legacy 0.1.2 raw Base64 row, then sync both $caseA and $caseB (case-only difference in Base64)
+    $db->prepare('INSERT INTO phonebook_contacts (source, external_id, display_name, phone_mobile) VALUES (?, ?, ?, ?)')
+        ->execute([ExchangeEwsSync::SOURCE, $caseA, 'Original Contact', '+49 170 1111111']);
+    $res = ExchangeEwsSync::reconcile($db, $caseRows, 'fp1', 'fp1', null, false);
+    assertSame(true, empty($res['preview']), 'reconcile applies cleanly without false bulk-delete preview');
+    assertSame(1, $res['update'], 'MariaDB upgraded legacy row in-place');
+    assertSame(1, $res['insert'], 'MariaDB inserted case-only-differing copied contact without 1062');
+    assertSame(0, $res['delete'], 'MariaDB deleted 0 rows');
+    assertSame(2, count(ExchangeEwsSync::existing($db)), 'both contacts stored distinctly in utf8mb4_general_ci table');
+
+    // Defensive upsert: re-applying an insert plan for an already-present external_id must never throw 1062
+    $upsertRes = ExchangeEwsSync::apply($db, ['insert' => array_values($caseRows), 'update' => [], 'delete' => []]);
+    assertSame(2, $upsertRes['insert'], 'apply() upserts duplicate inserts cleanly without SQLSTATE 23000');
+    $db->prepare('DELETE FROM phonebook_contacts WHERE source = ?')->execute([ExchangeEwsSync::SOURCE]);
+}
 
 echo "exchange-ews-sync: ALL TESTS PASSED\n";

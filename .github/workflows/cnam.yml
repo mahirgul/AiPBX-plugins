@@ -13,15 +13,15 @@ jobs:
   test:
     runs-on: ubuntu-latest
     services:
-      mysql:
-        image: mysql:8.0
+      mariadb:
+        image: mariadb:11
         env:
-          MYSQL_ROOT_PASSWORD: test-only
-          MYSQL_DATABASE: cnam_test
+          MARIADB_ROOT_PASSWORD: test-only
+          MARIADB_DATABASE: cnam_test
         ports: ['3306:3306']
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -ptest-only"
-          --health-interval=10s --health-timeout=5s --health-retries=10
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
     env:
       CNAM_TEST_DSN: mysql:host=127.0.0.1;dbname=cnam_test;charset=utf8mb4
       CNAM_TEST_USER: root

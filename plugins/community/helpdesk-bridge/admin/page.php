@@ -24,7 +24,46 @@ $result = static function (array $v): string {
 $pluginTabs = [
     'helpdesk-delivery' => ['label' => $w['delivery'], 'icon' => 'fa-paper-plane'],
 ];
+
+// Settings shown for each helpdesk; the helpdesk choice and "Open tickets" are always shown.
+$fieldsFor = [
+    'glpi' => ['base_url', 'api_token', 'app_token', 'allow_http', 'glpi_category_id'],
+    'zammad' => ['base_url', 'api_token', 'allow_http', 'zammad_group'],
+    'osticket' => ['base_url', 'api_token', 'allow_http', 'osticket_topic_id'],
+    'redmine' => ['base_url', 'api_token', 'allow_http', 'redmine_project', 'redmine_tracker_id', 'redmine_switch_user'],
+    'custom' => ['api_token', 'allow_http', 'custom_url', 'custom_method', 'custom_format', 'custom_headers', 'custom_body',
+        'custom_id_path', 'custom_number_path', 'custom_link', 'custom_status_url', 'custom_status_path',
+        'custom_closed_values', 'custom_test_url'],
+    'email' => ['email_to'],
+];
 ?>
+<script>
+(function () {
+    var fieldsFor = <?= json_encode($fieldsFor, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    var always = ['connector', 'enabled'];
+    function setup() {
+        var form = document.querySelector('#plugin-settings form, form input[name="save_plugin_settings"]');
+        form = form && form.tagName !== 'FORM' ? form.form : form;
+        var select = form && form.querySelector('select[name="connector"]');
+        if (!select) return;
+        var groups = {};
+        Array.prototype.forEach.call(form.querySelectorAll('[name]'), function (el) {
+            var g = el.closest('.form-group');
+            if (g && !(el.name in groups)) groups[el.name] = g;
+        });
+        function apply() {
+            var shown = always.concat(fieldsFor[select.value] || []);
+            Object.keys(groups).forEach(function (name) {
+                if (name === 'csrf_token' || name === 'save_plugin_settings') return;
+                groups[name].hidden = shown.indexOf(name) === -1;
+            });
+        }
+        select.addEventListener('change', apply);
+        apply();
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup); else setup();
+})();
+</script>
 <section id="helpdesk-delivery" class="u-pt-16 u-mb-20">
     <h2 class="u-fs-16 u-m-0-0-12"><?= $escape($w['log_title']) ?></h2>
     <form method="post" class="u-mb-12">

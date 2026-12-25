@@ -142,5 +142,9 @@
   "msg.request_invalid": "Adresa cererii nu este validă.",
   "msg.request_scheme": "Adresa cererii trebuie să înceapă cu $1.",
   "msg.request_parts": "Adresa cererii nu trebuie să conțină date de autentificare sau #.",
-  "msg.read_only": "Conturile doar pentru citire nu pot deschide tichete."
+  "msg.read_only": "Conturile doar pentru citire nu pot deschide tichete.",
+  "user_page.chat_action": "Deschide tichet",
+  "user_page.operator_summary": "Tichete deschise",
+  "page.chat_from": "Mesaj de la %s:",
+  "page.focus_missing": "Acest tichet nu se numără printre ale tale."
 }

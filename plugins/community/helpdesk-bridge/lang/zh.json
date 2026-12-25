@@ -142,5 +142,9 @@
   "msg.request_invalid": "请求地址无效。",
   "msg.request_scheme": "请求地址必须以 $1 开头。",
   "msg.request_parts": "请求地址不能包含凭据或 #。",
-  "msg.read_only": "只读账户不能创建工单。"
+  "msg.read_only": "只读账户不能创建工单。",
+  "user_page.chat_action": "创建工单",
+  "user_page.operator_summary": "未关闭的工单",
+  "page.chat_from": "来自 %s 的消息：",
+  "page.focus_missing": "此工单不属于您。"
 }

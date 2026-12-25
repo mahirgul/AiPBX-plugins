@@ -142,5 +142,9 @@
   "msg.request_invalid": "Het verzoekadres is ongeldig.",
   "msg.request_scheme": "Het verzoekadres moet beginnen met $1.",
   "msg.request_parts": "Het verzoekadres mag geen inloggegevens of # bevatten.",
-  "msg.read_only": "Alleen-lezen-accounts kunnen geen tickets openen."
+  "msg.read_only": "Alleen-lezen-accounts kunnen geen tickets openen.",
+  "user_page.chat_action": "Ticket openen",
+  "user_page.operator_summary": "Open tickets",
+  "page.chat_from": "Bericht van %s:",
+  "page.focus_missing": "Dit ticket hoort niet bij de uwe."
 }

@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 /**
  * /apps/helpdesk-bridge: open a ticket and follow the ones opened from the PBX.
- * The form can be pre-filled from the address (?title=&description=&source=chat&reference=…),
- * so a chat or call action only has to open this page.
+ * The form can be pre-filled from the address (?title=&description=&source=chat&reference=…&author=…),
+ * so a chat or call action only has to open this page. ?focus=<ticket key> shows that ticket first,
+ * highlighted, with its state asked again (the operator panel's card links here).
  * Available: $slug, $settings, $user, $csrf_token.
  */
 require_once dirname(__DIR__) . '/lib/HelpdeskBridge.php';
@@ -18,6 +19,34 @@ $enabled = ($settings['enabled'] ?? '') === '1' && isset(HelpdeskBridge::CONNECT
 $tickets = HelpdeskBridge::ticketsOf((int) ($user['id'] ?? 0));
 $source = in_array($get('source', 10), ['chat', 'call'], true) ? $get('source', 10) : 'manual';
 $reference = preg_match('/^[A-Za-z0-9:._-]{1,100}$/', $get('reference', 100)) ? $get('reference', 100) : '';
+// A chat message written by someone else (core chat action, AiPBX 1.87+): say who wrote it.
+$author = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $get('author', 120)));
+$description = $get('description', 20000);
+if ($author !== '' && $description !== '') {
+    $description = sprintf($w['chat_from'], $author) . "\n" . $description;
+}
+// ?focus=<ticket key> (the operator panel's card): that ticket is shown first and its state asked again.
+$focus = preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/D', $get('focus', 64)) ? $get('focus', 64) : '';
+$focusFound = false;
+if ($focus !== '') {
+    foreach ($tickets as $i => $t) {
+        if ((string) ($t['key'] ?? '') !== $focus) {
+            continue;
+        }
+        $focusFound = true;
+        if ($enabled && empty($t['closed']) && time() - (int) ($t['checked_at'] ?? 0) >= 60) {
+            try {
+                $tickets[$i] = HelpdeskBridge::refresh((int) ($user['id'] ?? 0), $focus, $settings);
+            } catch (Throwable $e) {
+                // The stored state is shown; the refresh button gives the error.
+            }
+        }
+        array_unshift($tickets, $tickets[$i]);
+        unset($tickets[$i + 1]);
+        $tickets = array_values($tickets);
+        break;
+    }
+}
 
 echo uiPageHeader('fas fa-ticket u-info', $w['page_title']);
 ?>
@@ -41,7 +70,7 @@ echo uiPageHeader('fas fa-ticket u-info', $w['page_title']);
                 </div>
                 <div class="form-group u-mb-12">
                     <label for="hb-description"><?= $escape($w['f_description']) ?></label>
-                    <textarea id="hb-description" name="description" class="form-control" rows="8" maxlength="20000"><?= $escape($get('description', 20000)) ?></textarea>
+                    <textarea id="hb-description" name="description" class="form-control" rows="8" maxlength="20000"><?= $escape($description) ?></textarea>
                 </div>
                 <div class="form-group u-mb-12">
                     <label for="hb-priority"><?= $escape($w['f_priority']) ?></label>
@@ -60,12 +89,15 @@ echo uiPageHeader('fas fa-ticket u-info', $w['page_title']);
 <div class="card">
     <div class="card-body">
         <h2 class="u-fs-16 u-m-0-0-12"><?= $escape($w['my_tickets']) ?></h2>
+        <?php if ($focus !== '' && !$focusFound): ?>
+            <div class="alert alert-warning u-mb-12"><i class="fas fa-triangle-exclamation"></i> <?= $escape($w['focus_missing']) ?></div>
+        <?php endif; ?>
         <?php if ($tickets === []): ?>
             <p><?= $escape($w['no_tickets']) ?></p>
         <?php else: ?>
             <?= uiTableOpen([$w['number'], $w['title'], $w['source'], $w['state'], $w['opened'], '']) ?>
-            <?php foreach ($tickets as $t): ?>
-                <tr>
+            <?php foreach ($tickets as $t): $isFocus = $focusFound && (string) ($t['key'] ?? '') === $focus; ?>
+                <tr<?= $isFocus ? ' class="u-bg-rgba-59-130-246-0-1 u-fw-600" aria-current="true"' : '' ?>>
                     <td><?php if (($t['url'] ?? '') !== '' && preg_match('#^https?://#i', (string) $t['url'])): ?>
                         <a href="<?= $escape($t['url']) ?>" target="_blank" rel="noopener noreferrer">#<?= $escape($t['number']) ?></a>
                     <?php else: ?>#<?= $escape($t['number']) ?><?php endif; ?></td>
@@ -78,7 +110,7 @@ echo uiPageHeader('fas fa-ticket u-info', $w['page_title']);
                             <input type="hidden" name="csrf_token" value="<?= $escape($csrf_token ?? '') ?>">
                             <input type="hidden" name="hb_action" value="refresh">
                             <input type="hidden" name="key" value="<?= $escape($t['key']) ?>">
-                            <button type="submit" class="btn btn-xs btn-ghost" title="<?= $escape($w['refresh']) ?>"><i class="fas fa-rotate"></i></button>
+                            <button type="submit" class="btn btn-xs btn-ghost" title="<?= $escape($w['refresh']) ?>"<?= $isFocus ? ' autofocus' : '' ?>><i class="fas fa-rotate"></i></button>
                         </form>
                     </td>
                 </tr>

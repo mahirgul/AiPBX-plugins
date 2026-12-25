@@ -142,5 +142,9 @@
   "msg.request_invalid": "Adresa zahteva nije ispravna.",
   "msg.request_scheme": "Adresa zahteva mora počinjati sa $1.",
   "msg.request_parts": "Adresa zahteva ne sme sadržati akreditive ili #.",
-  "msg.read_only": "Nalozi samo za čitanje ne mogu da otvaraju zahteve."
+  "msg.read_only": "Nalozi samo za čitanje ne mogu da otvaraju zahteve.",
+  "user_page.chat_action": "Otvori zahtev",
+  "user_page.operator_summary": "Otvoreni zahtevi",
+  "page.chat_from": "Poruka od %s:",
+  "page.focus_missing": "Ovaj zahtev nije među vašima."
 }

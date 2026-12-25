@@ -142,5 +142,9 @@
   "msg.request_invalid": "La dirección de la petición no es válida.",
   "msg.request_scheme": "La dirección de la petición debe empezar por $1.",
   "msg.request_parts": "La dirección de la petición no debe contener credenciales ni #.",
-  "msg.read_only": "Las cuentas de solo lectura no pueden abrir tickets."
+  "msg.read_only": "Las cuentas de solo lectura no pueden abrir tickets.",
+  "user_page.chat_action": "Abrir ticket",
+  "user_page.operator_summary": "Tickets abiertos",
+  "page.chat_from": "Mensaje de %s:",
+  "page.focus_missing": "Este ticket no está entre los tuyos."
 }

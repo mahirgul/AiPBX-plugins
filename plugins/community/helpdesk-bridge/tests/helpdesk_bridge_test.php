@@ -258,6 +258,26 @@ $w = (require dirname(__DIR__) . '/lib/i18n.php')('it');
 $wen = (require dirname(__DIR__) . '/lib/i18n.php')('en');
 check($w['st_new'] === 'nuovo' && $w['r_created'] === 'creato' && array_diff_key($wen, $w) === [], 'IT: page words complete');
 
+// --- Call Center → Operator card and chat action (core hooks, AiPBX 1.87+) ----------------------
+$summary = (require dirname(__DIR__) . '/user/summary.php')('helpdesk-bridge', [], $user);
+$openOf7 = array_values(array_filter(HelpdeskBridge::ticketsOf(7, 500), static fn(array $t): bool => empty($t['closed'])));
+check($summary['count'] === count($openOf7) && $summary['count'] > 0 && count($summary['items']) === min(10, count($openOf7)), 'summary: open tickets only, counted');
+$allKeysOk = true;
+foreach ($summary['items'] as $it) {
+    // The core accepts focus=<ref> only in this shape, and builds the link itself.
+    $allKeysOk = $allKeysOk && preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/D', $it['focus']) === 1
+        && str_starts_with($it['title'], '#') && $it['subtitle'] !== '';
+}
+check($allKeysOk, 'summary: every item has a usable focus key, a number and a state');
+$closedKeys = array_column(array_filter(HelpdeskBridge::ticketsOf(7, 500), static fn(array $t): bool => !empty($t['closed'])), 'key');
+check(array_intersect($closedKeys, array_column($summary['items'], 'focus')) === [], 'summary: closed tickets left out');
+$other = (require dirname(__DIR__) . '/user/summary.php')('helpdesk-bridge', [], ['id' => 8]);
+check($other === ['count' => 0, 'items' => []], 'summary: another user sees none of them');
+$manifest = json_decode((string) file_get_contents(dirname(__DIR__) . '/plugin.json'), true);
+$up = $manifest['hooks']['user_page'] ?? [];
+check(($up['group'] ?? '') === 'call_center' && is_array($up['chat_message_action'] ?? null) && is_array($up['operator_summary'] ?? null),
+    'manifest: user page under Call Center, chat action and operator card declared');
+
 // --- every language has every English text, with the same placeholders ---------------------
 $enLang = json_decode((string) file_get_contents(dirname(__DIR__) . '/lang/en.json'), true);
 $marks = static function (string $s): array {

@@ -8,7 +8,7 @@ Lets PBX users open tickets on the company helpdesk without leaving AiPBX, and f
 
 ## What users get
 
-**Apps → Helpdesk** (`/apps/helpdesk-bridge`) has two parts:
+**Call Center → Helpdesk** (`/apps/helpdesk-bridge`; under *Apps* on AiPBX before 1.81) has two parts:
 
 - **Open a ticket:** title, description and priority. The requester is the signed-in user: name, e-mail, login and extension.
 - **My tickets:** the tickets opened from the PBX, with a link to each and an *Update state* button.
@@ -20,6 +20,17 @@ The form can be pre-filled from the address, so a chat or call action only has t
 ```
 
 The same `reference` opens one ticket only, so a double click or a resent form does not create duplicates. Scripts can post `hb_action=open&format=json` (with the CSRF token) and get JSON back.
+
+With AiPBX 1.87 or later (older versions ignore these and keep the rest):
+
+- **Chat:** every message has an *Open ticket* button. It opens this page with the message filled in
+  (the first line as title, the text as description, `source=chat`, `reference=chat-msg-<id>`); when
+  someone else wrote it, the description starts with *Message from <name> (<extension>):*. The same
+  message opens one ticket only.
+- **Call Center → Operator:** an *Open tickets* card lists the user's tickets that are not closed
+  (number, title, state, date, at most 10, with the total), refreshed every minute from what the
+  plugin stored (no request to the helpdesk). A click opens the ticket here
+  (`?focus=<ticket>`): it comes first, highlighted, and its state is asked again from the helpdesk.
 
 ## Setup per helpdesk
 

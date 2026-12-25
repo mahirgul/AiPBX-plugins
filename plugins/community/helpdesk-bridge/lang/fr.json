@@ -142,5 +142,9 @@
   "msg.request_invalid": "L'adresse de la requête n'est pas valide.",
   "msg.request_scheme": "L'adresse de la requête doit commencer par $1.",
   "msg.request_parts": "L'adresse de la requête ne doit pas contenir d'identifiants ni de #.",
-  "msg.read_only": "Les comptes en lecture seule ne peuvent pas ouvrir de tickets."
+  "msg.read_only": "Les comptes en lecture seule ne peuvent pas ouvrir de tickets.",
+  "user_page.chat_action": "Ouvrir un ticket",
+  "user_page.operator_summary": "Tickets ouverts",
+  "page.chat_from": "Message de %s :",
+  "page.focus_missing": "Ce ticket ne fait pas partie des vôtres."
 }

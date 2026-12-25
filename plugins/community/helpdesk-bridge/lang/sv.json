@@ -142,5 +142,9 @@
   "msg.request_invalid": "Begäransadressen är ogiltig.",
   "msg.request_scheme": "Begäransadressen måste börja med $1.",
   "msg.request_parts": "Begäransadressen får inte innehålla inloggningsuppgifter eller #.",
-  "msg.read_only": "Skrivskyddade konton kan inte skapa ärenden."
+  "msg.read_only": "Skrivskyddade konton kan inte skapa ärenden.",
+  "user_page.chat_action": "Skapa ärende",
+  "user_page.operator_summary": "Öppna ärenden",
+  "page.chat_from": "Meddelande från %s:",
+  "page.focus_missing": "Det här ärendet är inte ett av dina."
 }

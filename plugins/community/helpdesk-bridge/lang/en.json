@@ -142,5 +142,9 @@
   "msg.request_invalid": "The request address is not valid.",
   "msg.request_scheme": "The request address must start with $1.",
   "msg.request_parts": "The request address must not contain credentials or #.",
-  "msg.read_only": "Read-only accounts cannot open tickets."
+  "msg.read_only": "Read-only accounts cannot open tickets.",
+  "user_page.chat_action": "Open ticket",
+  "user_page.operator_summary": "Open tickets",
+  "page.chat_from": "Message from %s:",
+  "page.focus_missing": "This ticket is not among yours."
 }

@@ -142,5 +142,9 @@
   "msg.request_invalid": "Forespørselsadressen er ugyldig.",
   "msg.request_scheme": "Forespørselsadressen må begynne med $1.",
   "msg.request_parts": "Forespørselsadressen kan ikke inneholde påloggingsopplysninger eller #.",
-  "msg.read_only": "Skrivebeskyttede kontoer kan ikke opprette saker."
+  "msg.read_only": "Skrivebeskyttede kontoer kan ikke opprette saker.",
+  "user_page.chat_action": "Opprett sak",
+  "user_page.operator_summary": "Åpne saker",
+  "page.chat_from": "Melding fra %s:",
+  "page.focus_missing": "Denne saken er ikke blant dine."
 }

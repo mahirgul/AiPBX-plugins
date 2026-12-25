@@ -142,5 +142,9 @@
   "msg.request_invalid": "Sorğu ünvanı düzgün deyil.",
   "msg.request_scheme": "Sorğu ünvanı $1 ilə başlamalıdır.",
   "msg.request_parts": "Sorğu ünvanında giriş məlumatları və ya # olmamalıdır.",
-  "msg.read_only": "Yalnız oxuma hesabları müraciət aça bilməz."
+  "msg.read_only": "Yalnız oxuma hesabları müraciət aça bilməz.",
+  "user_page.chat_action": "Müraciət aç",
+  "user_page.operator_summary": "Açıq müraciətlər",
+  "page.chat_from": "%s göndərən mesaj:",
+  "page.focus_missing": "Bu müraciət sizinkilər arasında deyil."
 }

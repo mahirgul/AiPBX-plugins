@@ -142,5 +142,9 @@
   "msg.request_invalid": "Pyynnön osoite ei kelpaa.",
   "msg.request_scheme": "Pyynnön osoitteen on alettava $1.",
   "msg.request_parts": "Pyynnön osoite ei saa sisältää kirjautumistietoja tai #-merkkiä.",
-  "msg.read_only": "Vain luku -tilit eivät voi avata tukipyyntöjä."
+  "msg.read_only": "Vain luku -tilit eivät voi avata tukipyyntöjä.",
+  "user_page.chat_action": "Avaa tukipyyntö",
+  "user_page.operator_summary": "Avoimet tukipyynnöt",
+  "page.chat_from": "Viesti käyttäjältä %s:",
+  "page.focus_missing": "Tämä tukipyyntö ei ole sinun."
 }

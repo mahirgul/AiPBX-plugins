@@ -142,5 +142,9 @@
   "msg.request_invalid": "Die Anfrageadresse ist ungültig.",
   "msg.request_scheme": "Die Anfrageadresse muss mit $1 beginnen.",
   "msg.request_parts": "Die Anfrageadresse darf keine Zugangsdaten oder # enthalten.",
-  "msg.read_only": "Konten mit Nur-Lese-Zugriff können keine Tickets eröffnen."
+  "msg.read_only": "Konten mit Nur-Lese-Zugriff können keine Tickets eröffnen.",
+  "user_page.chat_action": "Ticket eröffnen",
+  "user_page.operator_summary": "Offene Tickets",
+  "page.chat_from": "Nachricht von %s:",
+  "page.focus_missing": "Dieses Ticket gehört nicht zu Ihren."
 }

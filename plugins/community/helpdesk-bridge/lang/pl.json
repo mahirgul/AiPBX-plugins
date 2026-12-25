@@ -142,5 +142,9 @@
   "msg.request_invalid": "Adres żądania jest niepoprawny.",
   "msg.request_scheme": "Adres żądania musi zaczynać się od $1.",
   "msg.request_parts": "Adres żądania nie może zawierać danych logowania ani #.",
-  "msg.read_only": "Konta tylko do odczytu nie mogą otwierać zgłoszeń."
+  "msg.read_only": "Konta tylko do odczytu nie mogą otwierać zgłoszeń.",
+  "user_page.chat_action": "Otwórz zgłoszenie",
+  "user_page.operator_summary": "Otwarte zgłoszenia",
+  "page.chat_from": "Wiadomość od %s:",
+  "page.focus_missing": "To zgłoszenie nie należy do Twoich."
 }

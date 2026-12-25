@@ -142,5 +142,9 @@
   "msg.request_invalid": "O endereço do pedido não é válido.",
   "msg.request_scheme": "O endereço do pedido tem de começar por $1.",
   "msg.request_parts": "O endereço do pedido não pode conter credenciais ou #.",
-  "msg.read_only": "Contas só de leitura não podem abrir tickets."
+  "msg.read_only": "Contas só de leitura não podem abrir tickets.",
+  "user_page.chat_action": "Abrir ticket",
+  "user_page.operator_summary": "Tickets abertos",
+  "page.chat_from": "Mensagem de %s:",
+  "page.focus_missing": "Este ticket não está entre os seus."
 }

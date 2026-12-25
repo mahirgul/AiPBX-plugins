@@ -142,5 +142,9 @@
   "msg.request_invalid": "Anmodningsadressen er ugyldig.",
   "msg.request_scheme": "Anmodningsadressen skal begynde med $1.",
   "msg.request_parts": "Anmodningsadressen må ikke indeholde loginoplysninger eller #.",
-  "msg.read_only": "Skrivebeskyttede konti kan ikke oprette sager."
+  "msg.read_only": "Skrivebeskyttede konti kan ikke oprette sager.",
+  "user_page.chat_action": "Opret sag",
+  "user_page.operator_summary": "Åbne sager",
+  "page.chat_from": "Besked fra %s:",
+  "page.focus_missing": "Denne sag er ikke blandt dine."
 }

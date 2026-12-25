@@ -142,5 +142,9 @@
   "msg.request_invalid": "Adresa požadavku není platná.",
   "msg.request_scheme": "Adresa požadavku musí začínat $1.",
   "msg.request_parts": "Adresa požadavku nesmí obsahovat přihlašovací údaje ani #.",
-  "msg.read_only": "Účty jen pro čtení nemohou zakládat požadavky."
+  "msg.read_only": "Účty jen pro čtení nemohou zakládat požadavky.",
+  "user_page.chat_action": "Založit požadavek",
+  "user_page.operator_summary": "Otevřené požadavky",
+  "page.chat_from": "Zpráva od %s:",
+  "page.focus_missing": "Tento požadavek nepatří mezi vaše."
 }

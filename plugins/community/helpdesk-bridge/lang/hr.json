@@ -142,5 +142,9 @@
   "msg.request_invalid": "Adresa zahtjeva nije valjana.",
   "msg.request_scheme": "Adresa zahtjeva mora počinjati s $1.",
   "msg.request_parts": "Adresa zahtjeva ne smije sadržavati vjerodajnice ili #.",
-  "msg.read_only": "Računi samo za čitanje ne mogu otvarati zahtjeve."
+  "msg.read_only": "Računi samo za čitanje ne mogu otvarati zahtjeve.",
+  "user_page.chat_action": "Otvori zahtjev",
+  "user_page.operator_summary": "Otvoreni zahtjevi",
+  "page.chat_from": "Poruka od %s:",
+  "page.focus_missing": "Ovaj zahtjev nije među vašima."
 }

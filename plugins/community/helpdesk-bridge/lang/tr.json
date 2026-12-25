@@ -142,5 +142,9 @@
   "msg.request_invalid": "İstek adresi geçerli değil.",
   "msg.request_scheme": "İstek adresi $1 ile başlamalıdır.",
   "msg.request_parts": "İstek adresi kimlik bilgisi veya # içermemelidir.",
-  "msg.read_only": "Salt okunur hesaplar destek talebi açamaz."
+  "msg.read_only": "Salt okunur hesaplar destek talebi açamaz.",
+  "user_page.chat_action": "Talep aç",
+  "user_page.operator_summary": "Açık talepler",
+  "page.chat_from": "%s tarafından gelen mesaj:",
+  "page.focus_missing": "Bu talep sizin talepleriniz arasında değil."
 }

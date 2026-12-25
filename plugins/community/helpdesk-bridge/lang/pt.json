@@ -141,5 +141,6 @@
   "msg.address_parts": "O endereço do helpdesk não pode conter credenciais, ? ou #.",
   "msg.request_invalid": "O endereço do pedido não é válido.",
   "msg.request_scheme": "O endereço do pedido tem de começar por $1.",
-  "msg.request_parts": "O endereço do pedido não pode conter credenciais ou #."
+  "msg.request_parts": "O endereço do pedido não pode conter credenciais ou #.",
+  "msg.read_only": "Contas só de leitura não podem abrir tickets."
 }

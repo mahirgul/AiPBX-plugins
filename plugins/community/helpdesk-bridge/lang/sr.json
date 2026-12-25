@@ -141,5 +141,6 @@
   "msg.address_parts": "Adresa helpdeska ne sme sadržati akreditive, ? ili #.",
   "msg.request_invalid": "Adresa zahteva nije ispravna.",
   "msg.request_scheme": "Adresa zahteva mora počinjati sa $1.",
-  "msg.request_parts": "Adresa zahteva ne sme sadržati akreditive ili #."
+  "msg.request_parts": "Adresa zahteva ne sme sadržati akreditive ili #.",
+  "msg.read_only": "Nalozi samo za čitanje ne mogu da otvaraju zahteve."
 }

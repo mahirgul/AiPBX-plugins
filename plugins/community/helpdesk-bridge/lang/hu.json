@@ -141,5 +141,6 @@
   "msg.address_parts": "A helpdesk címe nem tartalmazhat hitelesítő adatokat, ? vagy # jelet.",
   "msg.request_invalid": "A kérés címe érvénytelen.",
   "msg.request_scheme": "A kérés címének így kell kezdődnie: $1.",
-  "msg.request_parts": "A kérés címe nem tartalmazhat hitelesítő adatokat vagy # jelet."
+  "msg.request_parts": "A kérés címe nem tartalmazhat hitelesítő adatokat vagy # jelet.",
+  "msg.read_only": "Csak olvasási jogú fiókok nem nyithatnak jegyet."
 }

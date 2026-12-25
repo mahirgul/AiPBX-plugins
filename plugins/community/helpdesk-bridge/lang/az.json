@@ -141,5 +141,6 @@
   "msg.address_parts": "Helpdesk ünvanında giriş məlumatları, ? və ya # olmamalıdır.",
   "msg.request_invalid": "Sorğu ünvanı düzgün deyil.",
   "msg.request_scheme": "Sorğu ünvanı $1 ilə başlamalıdır.",
-  "msg.request_parts": "Sorğu ünvanında giriş məlumatları və ya # olmamalıdır."
+  "msg.request_parts": "Sorğu ünvanında giriş məlumatları və ya # olmamalıdır.",
+  "msg.read_only": "Yalnız oxuma hesabları müraciət aça bilməz."
 }

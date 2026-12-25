@@ -141,5 +141,6 @@
   "msg.address_parts": "Adres helpdesku nie może zawierać danych logowania, ? ani #.",
   "msg.request_invalid": "Adres żądania jest niepoprawny.",
   "msg.request_scheme": "Adres żądania musi zaczynać się od $1.",
-  "msg.request_parts": "Adres żądania nie może zawierać danych logowania ani #."
+  "msg.request_parts": "Adres żądania nie może zawierać danych logowania ani #.",
+  "msg.read_only": "Konta tylko do odczytu nie mogą otwierać zgłoszeń."
 }

@@ -141,5 +141,6 @@
   "msg.address_parts": "Helpdesk-adressen får inte innehålla inloggningsuppgifter, ? eller #.",
   "msg.request_invalid": "Begäransadressen är ogiltig.",
   "msg.request_scheme": "Begäransadressen måste börja med $1.",
-  "msg.request_parts": "Begäransadressen får inte innehålla inloggningsuppgifter eller #."
+  "msg.request_parts": "Begäransadressen får inte innehålla inloggningsuppgifter eller #.",
+  "msg.read_only": "Skrivskyddade konton kan inte skapa ärenden."
 }

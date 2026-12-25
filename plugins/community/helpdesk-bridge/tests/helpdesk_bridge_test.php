@@ -95,9 +95,13 @@ $input = ['title' => 'Printer on floor 2', 'description' => "It prints blank pag
 
 // --- SSRF guard and addresses ---------------------------------------------------------
 check(HelpdeskHttp::isBlockedIp('127.0.0.1') && HelpdeskHttp::isBlockedIp('169.254.169.254') && HelpdeskHttp::isBlockedIp('::1')
-    && HelpdeskHttp::isBlockedIp('::ffff:127.0.0.1') && HelpdeskHttp::isBlockedIp('0.0.0.0'), 'loopback/IMDS/unspecified blocked');
+    && HelpdeskHttp::isBlockedIp('::ffff:127.0.0.1') && HelpdeskHttp::isBlockedIp('0.0.0.0')
+    && HelpdeskHttp::isBlockedIp('fd00:ec2::254') && HelpdeskHttp::isBlockedIp('64:ff9b::169.254.169.254')
+    && HelpdeskHttp::isBlockedIp('2002:a9fe:a9fe::1') && HelpdeskHttp::isBlockedIp('100.64.0.1'), 'loopback/IMDS/NAT64/6to4/CGNAT/unspecified blocked');
 check(!HelpdeskHttp::isBlockedIp('10.1.2.3') && !HelpdeskHttp::isBlockedIp('192.168.1.10') && !HelpdeskHttp::isBlockedIp('8.8.8.8'), 'LAN and public allowed');
 throws(static fn() => HelpdeskHttp::resolveSafeTarget('https://intranet.example/x', false, static fn() => ['127.0.0.1']), 'Blocked', 'host resolving to loopback refused');
+throws(static fn() => HelpdeskHttp::resolveSafeTarget('https://localhost/x', false), 'Blocked', 'localhost explicitly refused');
+throws(static fn() => HelpdeskHttp::resolveSafeTarget('https://0x7f000001/x', false), 'Blocked', 'hex IPv4 encoding refused');
 throws(static fn() => HelpdeskHttp::baseUrl('http://glpi.lan'), 'https://', 'plain HTTP refused by default');
 check(HelpdeskHttp::baseUrl('http://glpi.lan/glpi/', true) === 'http://glpi.lan/glpi', 'plain HTTP allowed when switched on, trailing slash removed');
 throws(static fn() => HelpdeskHttp::baseUrl('https://u:p@glpi.lan'), 'credentials', 'credentials in the address refused');

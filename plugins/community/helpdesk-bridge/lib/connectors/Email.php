@@ -52,7 +52,9 @@ final class HelpdeskEmail implements HelpdeskConnector
             $headers[] = 'Reply-To: ' . self::header((string) ($r['name'] ?? '')) . ' <' . $r['email'] . '>';
         }
         $subject = self::header('[' . $ref . '] ' . (string) $ticket['title']);
-        $mailer = self::$mailer ?? static fn(string $t, string $s, string $b, array $h): bool => @mail($t, $s, $b, implode("\r\n", $h), filter_var($from, FILTER_VALIDATE_EMAIL) ? '-f ' . $from : '');
+        $safeFrom = (filter_var($from, FILTER_VALIDATE_EMAIL)
+            && preg_match('/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/', $from) === 1) ? $from : '';
+        $mailer = self::$mailer ?? static fn(string $t, string $s, string $b, array $h): bool => @mail($t, $s, $b, implode("\r\n", $h), $safeFrom !== '' ? '-f ' . $safeFrom : '');
         if (!$mailer($to, $subject, implode("\n", $lines), $headers)) {
             throw new RuntimeException('E-mail: the PBX could not send the message (check the e-mail settings).');
         }

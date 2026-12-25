@@ -23,6 +23,9 @@ return static function (string $slug, array $settings, array $user): array {
             $t = HelpdeskBridge::refresh($uid, (string) ($_POST['key'] ?? ''), $settings);
             return $json ? ['json' => ['success' => true, 'ticket' => $t]] : [];
         }
+        if (strtolower(trim((string) ($user['role'] ?? ''))) === 'read_only_admin') {
+            throw new RuntimeException('Read-only accounts cannot open tickets.');
+        }
         $res = HelpdeskBridge::open($user, [
             'title' => (string) ($_POST['title'] ?? ''),
             'description' => (string) ($_POST['description'] ?? ''),

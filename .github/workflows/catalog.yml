@@ -120,7 +120,7 @@ jobs:
           LDAP_TEST_DSN="$SMS_TEST_DSN" LDAP_TEST_USER="$SMS_TEST_USER" LDAP_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/ldap-sync/tests/ldap_sync_test.php
           php plugins/community/outlook-sync/tests/outlook_sync_test.php
           php plugins/community/carddav-sync/tests/carddav_sync_test.php
-          php plugins/community/exchange-ews-sync/tests/exchange_ews_sync_test.php
+          EWS_TEST_DSN="$SMS_TEST_DSN" EWS_TEST_USER="$SMS_TEST_USER" EWS_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/exchange-ews-sync/tests/exchange_ews_sync_test.php
           php plugins/community/sms/tests/providers.php
           php plugins/community/sms/tests/media_security.php
           php plugins/community/sms/tests/receive.php
@@ -138,6 +138,7 @@ jobs:
           php plugins/community/hubspot/tests/hubspot_test.php
           php plugins/community/zendesk/tests/zendesk_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/zammad/tests/zammad_test.php
+          AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/helpdesk-bridge/tests/helpdesk_bridge_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/ai-engineer/tests/ai_engineer_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-isolation-runners.php

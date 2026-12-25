@@ -28,13 +28,6 @@
         },
         "user_page": {
             "label": "Helpdesk",
-            "label_i18n": {
-                "en": "Helpdesk",
-                "it": "Assistenza",
-                "tr": "Destek",
-                "de": "Helpdesk",
-                "es": "Soporte"
-            },
             "icon": "fas fa-ticket u-info"
         },
         "settings_validate": true
@@ -76,7 +69,7 @@
             "type": "password",
             "default": "",
             "label": "API token",
-            "help": "GLPI: user API token. Zammad: agent access token. osTicket: API key (for the PBX's IP). Redmine: API key. Custom: available as {token}.",
+            "help": "GLPI: user API token. Zammad: agent access token. osTicket: API key (for the PBX's IP). Redmine: API key. Custom HTTP: available as {token}.",
             "secret": true
         },
         {
@@ -91,8 +84,8 @@
             "key": "allow_http",
             "type": "boolean",
             "default": "0",
-            "label": "Allow plain HTTP (test systems only)",
-            "help": "Tokens travel in clear over HTTP: use HTTPS in production."
+            "label": "Plain HTTP",
+            "help": "Test systems only: tokens travel in clear. Use HTTPS in production."
         },
         {
             "key": "glpi_category_id",
@@ -114,7 +107,7 @@
             "key": "osticket_topic_id",
             "type": "text",
             "default": "",
-            "label": "osTicket help topic ID",
+            "label": "osTicket topic ID",
             "help": "Optional: help topic ID for new tickets.",
             "placeholder": "1"
         },
@@ -138,7 +131,7 @@
             "key": "redmine_switch_user",
             "type": "boolean",
             "default": "0",
-            "label": "Act as the requester",
+            "label": "Act as requester",
             "help": "Redmine: create the issue as the user whose login is the PBX login (needs an administrator's API key)."
         },
         {
@@ -146,7 +139,7 @@
             "type": "text",
             "default": "",
             "label": "Request address",
-            "help": "Custom: e.g. https://helpdesk.lan/api/tickets. Placeholders allowed.",
+            "help": "Custom HTTP: e.g. https://helpdesk.lan/api/tickets. Placeholders allowed.",
             "placeholder": "https://helpdesk.lan/api/tickets"
         },
         {
@@ -189,7 +182,7 @@
             "key": "custom_id_path",
             "type": "text",
             "default": "",
-            "label": "Ticket ID in the answer",
+            "label": "Ticket ID path",
             "help": "Dotted path in the JSON answer, e.g. data.id. Empty: the whole answer is the ID.",
             "placeholder": "data.id"
         },
@@ -197,7 +190,7 @@
             "key": "custom_number_path",
             "type": "text",
             "default": "",
-            "label": "Ticket number in the answer",
+            "label": "Ticket number path",
             "help": "Optional, if the number shown to users differs from the ID.",
             "placeholder": "data.number"
         },
@@ -221,7 +214,7 @@
             "key": "custom_status_path",
             "type": "text",
             "default": "status",
-            "label": "Status in the answer",
+            "label": "Status path",
             "help": "Dotted path of the state in the status answer.",
             "placeholder": "status"
         },

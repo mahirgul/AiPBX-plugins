@@ -253,5 +253,29 @@ $w = (require dirname(__DIR__) . '/lib/i18n.php')('it');
 $wen = (require dirname(__DIR__) . '/lib/i18n.php')('en');
 check($w['st_new'] === 'nuovo' && $w['r_created'] === 'creato' && array_diff_key($wen, $w) === [], 'IT: page words complete');
 
+// --- every language has every English text, with the same placeholders ---------------------
+$enLang = json_decode((string) file_get_contents(dirname(__DIR__) . '/lang/en.json'), true);
+$marks = static function (string $s): array {
+    preg_match_all('/\{[a-z_]+\}|\$\d|%s/', $s, $m);
+    sort($m[0]);
+    return $m[0];
+};
+$langFiles = glob(dirname(__DIR__) . '/lang/*.json') ?: [];
+check(count($langFiles) === 24, '24 languages (got ' . count($langFiles) . ')');
+foreach ($langFiles as $file) {
+    $data = json_decode((string) file_get_contents($file), true);
+    $code = basename($file, '.json');
+    check(is_array($data) && array_diff_key($enLang, $data) === [], "lang/{$code}.json has every key");
+    foreach ($enLang as $key => $text) {
+        if (is_array($data) && isset($data[$key]) && $marks($text) !== $marks((string) $data[$key])) {
+            check(false, "lang/{$code}.json {$key}: placeholders differ");
+        }
+    }
+}
+foreach (['de', 'fr', 'zh', 'ru'] as $code) {
+    $say = (require dirname(__DIR__) . '/lib/messages.php')($code);
+    check($say('The helpdesk answered HTTP 200.') !== 'The helpdesk answered HTTP 200.' && str_contains($say('The helpdesk answered HTTP 200.'), '200'), "{$code}: messages translated");
+}
+
 echo ($failures === 0 ? 'OK' : 'FAILED') . " — {$count} checks, {$failures} failures\n";
 exit($failures === 0 ? 0 : 1);

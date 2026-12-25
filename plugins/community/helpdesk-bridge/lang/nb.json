@@ -141,5 +141,6 @@
   "msg.address_parts": "Helpdesk-adressen kan ikke inneholde påloggingsopplysninger, ? eller #.",
   "msg.request_invalid": "Forespørselsadressen er ugyldig.",
   "msg.request_scheme": "Forespørselsadressen må begynne med $1.",
-  "msg.request_parts": "Forespørselsadressen kan ikke inneholde påloggingsopplysninger eller #."
+  "msg.request_parts": "Forespørselsadressen kan ikke inneholde påloggingsopplysninger eller #.",
+  "msg.read_only": "Skrivebeskyttede kontoer kan ikke opprette saker."
 }

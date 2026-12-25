@@ -141,5 +141,6 @@
   "msg.address_parts": "Helpdesk-adressen må ikke indeholde loginoplysninger, ? eller #.",
   "msg.request_invalid": "Anmodningsadressen er ugyldig.",
   "msg.request_scheme": "Anmodningsadressen skal begynde med $1.",
-  "msg.request_parts": "Anmodningsadressen må ikke indeholde loginoplysninger eller #."
+  "msg.request_parts": "Anmodningsadressen må ikke indeholde loginoplysninger eller #.",
+  "msg.read_only": "Skrivebeskyttede konti kan ikke oprette sager."
 }

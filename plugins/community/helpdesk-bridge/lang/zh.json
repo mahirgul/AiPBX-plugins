@@ -141,5 +141,6 @@
   "msg.address_parts": "工单系统地址不能包含凭据、? 或 #。",
   "msg.request_invalid": "请求地址无效。",
   "msg.request_scheme": "请求地址必须以 $1 开头。",
-  "msg.request_parts": "请求地址不能包含凭据或 #。"
+  "msg.request_parts": "请求地址不能包含凭据或 #。",
+  "msg.read_only": "只读账户不能创建工单。"
 }

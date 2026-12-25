@@ -141,5 +141,6 @@
   "msg.address_parts": "Het helpdeskadres mag geen inloggegevens, ? of # bevatten.",
   "msg.request_invalid": "Het verzoekadres is ongeldig.",
   "msg.request_scheme": "Het verzoekadres moet beginnen met $1.",
-  "msg.request_parts": "Het verzoekadres mag geen inloggegevens of # bevatten."
+  "msg.request_parts": "Het verzoekadres mag geen inloggegevens of # bevatten.",
+  "msg.read_only": "Alleen-lezen-accounts kunnen geen tickets openen."
 }

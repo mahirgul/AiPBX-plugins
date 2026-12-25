@@ -141,5 +141,6 @@
   "msg.address_parts": "Helpdeskin osoite ei saa sisältää kirjautumistietoja, ?- tai #-merkkiä.",
   "msg.request_invalid": "Pyynnön osoite ei kelpaa.",
   "msg.request_scheme": "Pyynnön osoitteen on alettava $1.",
-  "msg.request_parts": "Pyynnön osoite ei saa sisältää kirjautumistietoja tai #-merkkiä."
+  "msg.request_parts": "Pyynnön osoite ei saa sisältää kirjautumistietoja tai #-merkkiä.",
+  "msg.read_only": "Vain luku -tilit eivät voi avata tukipyyntöjä."
 }

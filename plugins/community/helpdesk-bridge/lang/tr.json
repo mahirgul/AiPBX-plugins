@@ -141,5 +141,6 @@
   "msg.address_parts": "Yardım masası adresi kimlik bilgisi, ? veya # içermemelidir.",
   "msg.request_invalid": "İstek adresi geçerli değil.",
   "msg.request_scheme": "İstek adresi $1 ile başlamalıdır.",
-  "msg.request_parts": "İstek adresi kimlik bilgisi veya # içermemelidir."
+  "msg.request_parts": "İstek adresi kimlik bilgisi veya # içermemelidir.",
+  "msg.read_only": "Salt okunur hesaplar destek talebi açamaz."
 }

@@ -141,5 +141,6 @@
   "msg.address_parts": "Die Helpdesk-Adresse darf keine Zugangsdaten, ? oder # enthalten.",
   "msg.request_invalid": "Die Anfrageadresse ist ungültig.",
   "msg.request_scheme": "Die Anfrageadresse muss mit $1 beginnen.",
-  "msg.request_parts": "Die Anfrageadresse darf keine Zugangsdaten oder # enthalten."
+  "msg.request_parts": "Die Anfrageadresse darf keine Zugangsdaten oder # enthalten.",
+  "msg.read_only": "Konten mit Nur-Lese-Zugriff können keine Tickets eröffnen."
 }

@@ -8,7 +8,7 @@ Lets PBX users open tickets on the company helpdesk without leaving AiPBX, and f
 
 ## What users get
 
-**Apps → Helpdesk** (`/apps/helpdesk-bridge`) has two parts:
+**Call Center → Helpdesk** (`/apps/helpdesk-bridge`; under *Apps* on AiPBX before 1.81) has two parts:
 
 - **Open a ticket:** title, description and priority. The requester is the signed-in user: name, e-mail, login and extension.
 - **My tickets:** the tickets opened from the PBX, with a link to each and an *Update state* button.
@@ -20,6 +20,41 @@ The form can be pre-filled from the address, so a chat or call action only has t
 ```
 
 The same `reference` opens one ticket only, so a double click or a resent form does not create duplicates. Scripts can post `hb_action=open&format=json` (with the CSRF token) and get JSON back.
+
+With AiPBX 1.87 or later (older versions ignore these and keep the rest):
+
+- **Chat:** every message has an *Open ticket* button. It opens this page with the message filled in
+  (the first line as title, the text as description, `source=chat`, `reference=chat-msg-<id>`); when
+  someone else wrote it, the description starts with *Message from <name> (<extension>):*. The same
+  message opens one ticket only.
+- **Calls:** on *Call Center → Operator*, the call in progress and every recent call have an
+  *Open ticket* button. It opens this page with the call filled in: the title says who called
+  (*Call from <name> (<number>)*, or *Call to …*), the description starts with the queue, date and
+  time, duration and call ID, `source=call`, `reference=call-<call id>`. The same call opens one
+  ticket only.
+- **Call Center → Operator:** an *Open tickets* card lists the user's tickets that are not closed
+  (number, title, state, date, at most 10, with the total), refreshed every minute from what the
+  plugin stored (no request to the helpdesk). A click opens the ticket here
+  (`?focus=<ticket>`): it comes first, highlighted, and its state is asked again from the helpdesk.
+
+## Ticket states in the background
+
+The card and *My tickets* show the state the plugin stored. A background job (`worker/tick.php`, run
+by the PBX's webhook worker) keeps it current for GLPI, Zammad, Redmine and Custom HTTP with a status
+address (osTicket and e-mail cannot report states):
+
+- one round every 5 minutes, only tickets that are not closed, each at most every 10 minutes, the
+  longest unchecked first;
+- at most 20 tickets per round, in slices of 2 per worker tick with 1.5 seconds per request, so the
+  worker, which also delivers the PBX's events, is held for about two seconds at worst;
+- when the helpdesk does not answer, refuses the credentials or the settings are wrong, the round
+  stops and the next one waits twice as long (10, 20, 40 minutes, at most an hour); the
+  *Delivery* tab shows the last check or the error;
+- a ticket the helpdesk no longer knows (HTTP 404) is dropped from the list after 3 tries; a closed
+  ticket leaves it at once.
+
+The open tickets are listed in 8 KV collections (`watch_0` … `watch_7`, 500 each). Tickets opened
+before this version join the list the first time their owner's card or page is shown.
 
 ## Setup per helpdesk
 
@@ -65,4 +100,4 @@ Values are escaped for the body format. A placeholder name that does not exist i
 php plugins/community/helpdesk-bridge/tests/helpdesk_bridge_test.php
 ```
 
-Each helpdesk is faked from its documented API. The test checks the requests the connectors send and how they read the answers, with the answers the real helpdesks gave: 128 checks.
+Each helpdesk is faked from its documented API with answers captured from real installations. The test checks the requests the connectors send and how they read the answers, the background state check (rounds, limits, backoff, dropped tickets), the call pre-fill and every language: 170 checks.

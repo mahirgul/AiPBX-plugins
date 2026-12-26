@@ -148,5 +148,20 @@
   "msg.request_invalid": "Forespørselsadressen er ugyldig.",
   "msg.request_scheme": "Forespørselsadressen må begynne med $1.",
   "msg.request_parts": "Forespørselsadressen kan ikke inneholde påloggingsopplysninger eller #.",
-  "msg.read_only": "Skrivebeskyttede kontoer kan ikke opprette saker."
+  "msg.read_only": "Skrivebeskyttede kontoer kan ikke opprette saker.",
+  "user_page.chat_action": "Opprett sak",
+  "user_page.operator_summary": "Åpne saker",
+  "page.chat_from": "Melding fra %s:",
+  "page.focus_missing": "Denne saken er ikke blant dine.",
+  "user_page.call_action": "Opprett sak",
+  "page.call_from": "Samtale fra %s",
+  "page.call_to": "Samtale til %s",
+  "page.call_queue": "Kø: %s",
+  "page.call_time": "Dato og tid: %s",
+  "page.call_duration": "Varighet: %s",
+  "page.call_id": "Samtale-ID: %s",
+  "page.bg_ok": "Status for sakene sjekkes i bakgrunnen hvert 5. minutt. Siste sjekk: %s (%d saker).",
+  "page.bg_never": "Status for sakene sjekkes i bakgrunnen hvert 5. minutt; ingen sjekk har kjørt ennå.",
+  "page.bg_paused": "Statussjekken i bakgrunnen er satt på pause til %s: %s",
+  "page.bg_off": "Denne helpdesken oppgir ikke status for saker: den oppdateres bare når en bruker ber om det."
 }

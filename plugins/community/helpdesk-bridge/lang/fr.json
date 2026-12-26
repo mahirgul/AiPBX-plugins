@@ -148,5 +148,20 @@
   "msg.request_invalid": "L'adresse de la requête n'est pas valide.",
   "msg.request_scheme": "L'adresse de la requête doit commencer par $1.",
   "msg.request_parts": "L'adresse de la requête ne doit pas contenir d'identifiants ni de #.",
-  "msg.read_only": "Les comptes en lecture seule ne peuvent pas ouvrir de tickets."
+  "msg.read_only": "Les comptes en lecture seule ne peuvent pas ouvrir de tickets.",
+  "user_page.chat_action": "Ouvrir un ticket",
+  "user_page.operator_summary": "Tickets ouverts",
+  "page.chat_from": "Message de %s :",
+  "page.focus_missing": "Ce ticket ne fait pas partie des vôtres.",
+  "user_page.call_action": "Ouvrir un ticket",
+  "page.call_from": "Appel de %s",
+  "page.call_to": "Appel vers %s",
+  "page.call_queue": "File d'attente : %s",
+  "page.call_time": "Date et heure : %s",
+  "page.call_duration": "Durée : %s",
+  "page.call_id": "ID d'appel : %s",
+  "page.bg_ok": "L'état des tickets est vérifié en arrière-plan toutes les 5 minutes. Dernière vérification : %s (%d tickets).",
+  "page.bg_never": "L'état des tickets est vérifié en arrière-plan toutes les 5 minutes ; aucune vérification n'a encore eu lieu.",
+  "page.bg_paused": "La vérification des états en arrière-plan est suspendue jusqu'à %s : %s",
+  "page.bg_off": "Ce helpdesk ne communique pas l'état des tickets : il n'est mis à jour que lorsqu'un utilisateur le demande."
 }

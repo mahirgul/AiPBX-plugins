@@ -148,5 +148,20 @@
   "msg.request_invalid": "Adresa zahtjeva nije valjana.",
   "msg.request_scheme": "Adresa zahtjeva mora počinjati s $1.",
   "msg.request_parts": "Adresa zahtjeva ne smije sadržavati vjerodajnice ili #.",
-  "msg.read_only": "Računi samo za čitanje ne mogu otvarati zahtjeve."
+  "msg.read_only": "Računi samo za čitanje ne mogu otvarati zahtjeve.",
+  "user_page.chat_action": "Otvori zahtjev",
+  "user_page.operator_summary": "Otvoreni zahtjevi",
+  "page.chat_from": "Poruka od %s:",
+  "page.focus_missing": "Ovaj zahtjev nije među vašima.",
+  "user_page.call_action": "Otvori zahtjev",
+  "page.call_from": "Poziv od %s",
+  "page.call_to": "Poziv prema %s",
+  "page.call_queue": "Red čekanja: %s",
+  "page.call_time": "Datum i vrijeme: %s",
+  "page.call_duration": "Trajanje: %s",
+  "page.call_id": "ID poziva: %s",
+  "page.bg_ok": "Stanje zahtjeva provjerava se u pozadini svakih 5 minuta. Zadnja provjera: %s (zahtjeva: %d).",
+  "page.bg_never": "Stanje zahtjeva provjerava se u pozadini svakih 5 minuta; još nije bilo nijedne provjere.",
+  "page.bg_paused": "Provjera stanja u pozadini pauzirana je do %s: %s",
+  "page.bg_off": "Ovaj helpdesk ne javlja stanje zahtjeva: ažurira se samo kad korisnik to zatraži."
 }

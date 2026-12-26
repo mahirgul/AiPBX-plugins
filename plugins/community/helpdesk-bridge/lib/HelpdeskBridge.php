@@ -13,8 +13,9 @@ require_once __DIR__ . '/connectors/Email.php';
 
 /**
  * Opens tickets on the configured helpdesk for signed-in PBX users and remembers them
- * (sys_plugin_kv): collection "tickets" (one per ticket), "refs" (dedup of the same chat
- * message / call) and "log" (every attempt, for the administrator).
+ * (sys_plugin_kv): "tickets_<uid>" (one per ticket, per user), "refs" (dedup of the same chat
+ * message / call), "watch_<n>" (the open tickets whose state the worker checks, see tick())
+ * and "log" (every attempt, for the administrator).
  */
 final class HelpdeskBridge
 {
@@ -30,6 +31,34 @@ final class HelpdeskBridge
     public const PRIORITIES = ['low', 'normal', 'high'];
     private const MAX_TITLE = 200;
     private const MAX_DESCRIPTION = 20000;
+
+    /** Helpdesks whose API reports a ticket's state (custom: only with a status address). */
+    public const TRACKED = ['glpi', 'zammad', 'redmine', 'custom'];
+    /** The open tickets are spread over this many KV collections (each keeps at most 500 items). */
+    public const WATCH_SHARDS = 8;
+    /** Background state check: one round every 5 minutes at most. */
+    public const ROUND_EVERY = 300;
+    /** A ticket is asked again at most every 10 minutes. */
+    public const MIN_AGE = 600;
+    /** At most this many tickets per round. */
+    public const ROUND_MAX = 20;
+    /**
+     * A round goes in slices, one per worker tick (~2 s apart): at most SLICE tickets and SLICE_BUDGET
+     * seconds each, so the worker, which also delivers the PBX's events to webhooks and other
+     * plugins, is held for about two seconds at worst (a second ticket only after a quick first one).
+     */
+    public const SLICE = 2;
+    public const SLICE_BUDGET = 0.5;
+    /** Each background request may take at most this long. */
+    public const ROUND_TIMEOUT_MS = 1500;
+    /** After an error the next round waits twice as long, up to an hour. */
+    public const BACKOFF_MAX = 3600;
+    /** A ticket the helpdesk keeps refusing (404…) is no longer checked after this many tries. */
+    public const TICKET_MAX_FAILS = 3;
+    private const NOT_FOUND = 'Ticket not found.';
+
+    /** Next round time for this process, so the worker's 2-second tick does not read the database. */
+    private static int $nextRound = 0;
 
     /** @return class-string<HelpdeskConnector> */
     public static function connector(array $settings): string
@@ -122,6 +151,56 @@ final class HelpdeskBridge
         return 'tickets_' . max(0, $uid);
     }
 
+    private static function watchCollection(int $uid): string
+    {
+        return 'watch_' . (max(0, $uid) % self::WATCH_SHARDS);
+    }
+
+    /** Whether the configured helpdesk can report ticket states, so a background check makes sense. */
+    public static function tracksStates(array $settings): bool
+    {
+        $key = (string) ($settings['connector'] ?? '');
+        return ($settings['enabled'] ?? '') === '1' && in_array($key, self::TRACKED, true)
+            && ($key !== 'custom' || trim((string) ($settings['custom_status_url'] ?? '')) !== '');
+    }
+
+    /** Put an open ticket on the background check list, or take a closed one off. */
+    private static function watch(array $t, int $checkedAt = 0, int $fails = 0): void
+    {
+        $uid = (int) ($t['owner'] ?? 0);
+        $key = (string) ($t['key'] ?? '');
+        if ($uid <= 0 || $key === '') {
+            return;
+        }
+        if (!empty($t['closed']) || !in_array((string) ($t['connector'] ?? ''), self::TRACKED, true)) {
+            PluginManager::kvDelete(self::SLUG, self::watchCollection($uid), $key);
+            return;
+        }
+        PluginManager::kvSet(self::SLUG, self::watchCollection($uid), $key, [
+            'uid' => $uid, 'key' => $key, 'connector' => (string) $t['connector'], 'checked_at' => $checkedAt, 'fails' => $fails,
+        ]);
+    }
+
+    /**
+     * Tickets opened before the background check existed join the list the first time their owner's
+     * summary or page is shown (a KV write, no helpdesk request).
+     *
+     * @param list<array<string, mixed>> $tickets the user's tickets (ticketsOf())
+     */
+    public static function watchUnlisted(array $tickets): void
+    {
+        foreach ($tickets as $t) {
+            if (empty($t['closed']) && empty($t['watched']) && in_array((string) ($t['connector'] ?? ''), self::TRACKED, true)) {
+                $t['watched'] = true;
+                $uid = (int) ($t['owner'] ?? 0);
+                $col = PluginManager::kvGet(self::SLUG, self::ticketCollection($uid), (string) $t['key']) !== null
+                    ? self::ticketCollection($uid) : 'tickets';
+                PluginManager::kvSet(self::SLUG, $col, (string) $t['key'], $t);
+                self::watch($t, (int) ($t['checked_at'] ?? 0));
+            }
+        }
+    }
+
     /**
      * Open a ticket for a user. The same reference (chat message, call) opens one ticket only.
      *
@@ -163,9 +242,10 @@ final class HelpdeskBridge
             'key' => $key, 'connector' => $class::key(), 'id' => $res['id'], 'number' => $res['number'], 'url' => $res['url'],
             'owner' => $uid, 'extension' => $ticket['requester']['extension'], 'title' => $ticket['title'],
             'source' => $ticket['source'], 'reference' => $ticket['reference'], 'created_at' => time(),
-            'state' => 'new', 'closed' => false, 'checked_at' => 0,
+            'state' => 'new', 'closed' => false, 'checked_at' => 0, 'watched' => true,
         ];
         PluginManager::kvSet(self::SLUG, $userCol, $key, $stored);
+        self::watch($stored, time());
         if ($refKey !== '') {
             PluginManager::kvSet(self::SLUG, 'refs', $refKey, $key);
         }
@@ -205,7 +285,7 @@ final class HelpdeskBridge
      *
      * @return array<string, mixed>
      */
-    public static function refresh(int $uid, string $key, array $settings, ?callable $send = null): array
+    public static function refresh(int $uid, string $key, array $settings, ?callable $send = null, ?int $now = null): array
     {
         $userCol = self::ticketCollection($uid);
         $col = $userCol;
@@ -215,7 +295,7 @@ final class HelpdeskBridge
             $col = 'tickets';
         }
         if (!is_array($t) || (int) ($t['owner'] ?? 0) !== $uid) {
-            throw new InvalidArgumentException('Ticket not found.');
+            throw new InvalidArgumentException(self::NOT_FOUND);
         }
         $class = self::CONNECTORS[$t['connector']] ?? null;
         if ($class === null || ($settings['connector'] ?? '') !== $t['connector']) {
@@ -227,9 +307,146 @@ final class HelpdeskBridge
             $t['state'] = mb_substr($st['state'], 0, 40);
             $t['closed'] = $st['closed'];
         }
-        $t['checked_at'] = time();
+        $t['checked_at'] = $now ?? time();
         PluginManager::kvSet(self::SLUG, $col, $key, $t);
+        self::watch($t, $t['checked_at']);
         return $t;
+    }
+
+    /**
+     * The worker's tick (worker/tick.php, every ~2 s): at most one round every ROUND_EVERY seconds,
+     * later after errors. A round asks the helpdesk for the state of the open tickets checked the
+     * longest ago (at most ROUND_MAX, at least MIN_AGE since their last check), SLICE tickets per tick,
+     * so the operator card and "My tickets" stay current without a request per page view.
+     * Never throws: an error in the worker would count towards the plugin's Safe Mode.
+     *
+     * @return array<string, mixed>|null the round's result, or null when no round was due
+     */
+    public static function tick(array $settings, ?callable $send = null, ?int $now = null): ?array
+    {
+        $now ??= time();
+        if ($now < self::$nextRound) {
+            return null;
+        }
+        try {
+            if (!self::tracksStates($settings)) {
+                self::$nextRound = $now + self::ROUND_EVERY;
+                return null;
+            }
+            $state = PluginManager::kvGet(self::SLUG, 'bg', 'state')['value'] ?? [];
+            $state = is_array($state) ? $state : [];
+            if ($now < (int) ($state['next_at'] ?? 0)) {
+                self::$nextRound = (int) $state['next_at'];
+                return null;
+            }
+            // A round still going on (its next slice), or a new one.
+            $left = (int) ($state['left'] ?? 0);
+            $fresh = $left <= 0;
+            $roundAt = $fresh ? $now : (int) ($state['round_at'] ?? $now);
+            $left = $fresh ? self::ROUND_MAX : $left;
+            // Claim the slice first: a second worker process reading the state now skips it.
+            $delay = max(self::ROUND_EVERY, (int) ($state['delay'] ?? self::ROUND_EVERY));
+            PluginManager::kvSet(self::SLUG, 'bg', 'state', ['next_at' => $now + $delay] + $state);
+            $result = self::round($settings, $send, $now, min(self::SLICE, $left));
+            $checked = ($fresh ? 0 : (int) ($state['checked'] ?? 0)) + $result['checked'];
+            $closed = ($fresh ? 0 : (int) ($state['closed'] ?? 0)) + $result['closed'];
+            $left -= $result['tried'];
+            if ($result['error'] !== '') {
+                $delay = min(self::BACKOFF_MAX, max(2 * self::ROUND_EVERY, 2 * (int) ($state['delay'] ?? 0)));
+                $next = $now + $delay;
+                $left = 0;
+            } elseif ($result['more'] && $left > 0) {
+                $delay = self::ROUND_EVERY;
+                $next = $now + 1;   // the next slice at the next tick
+            } else {
+                $delay = self::ROUND_EVERY;
+                $next = max($now + 1, $roundAt + self::ROUND_EVERY);
+                $left = 0;
+            }
+            $state = [
+                'at' => $now, 'next_at' => $next, 'delay' => $delay, 'round_at' => $roundAt, 'left' => $left,
+                'checked' => $checked, 'closed' => $closed, 'error' => $result['error'],
+                'ok_at' => $result['error'] === '' ? $now : (int) ($state['ok_at'] ?? 0),
+            ];
+            PluginManager::kvSet(self::SLUG, 'bg', 'state', $state);
+            self::$nextRound = $state['next_at'];
+            return $state;
+        } catch (Throwable $e) {
+            self::$nextRound = $now + self::ROUND_EVERY;
+            return null;
+        }
+    }
+
+    /** The background check's last result, for the administrator's page. */
+    public static function backgroundState(): array
+    {
+        $state = PluginManager::kvGet(self::SLUG, 'bg', 'state')['value'] ?? [];
+        return is_array($state) ? $state : [];
+    }
+
+    /** Forget the in-process clock (tests). */
+    public static function resetClock(): void
+    {
+        self::$nextRound = 0;
+    }
+
+    /**
+     * One slice of a round of the background check: at most $max tickets.
+     *
+     * @return array{checked: int, closed: int, tried: int, more: bool, error: string}
+     */
+    private static function round(array $settings, ?callable $send, int $now, int $max): array
+    {
+        $connector = (string) ($settings['connector'] ?? '');
+        $due = [];
+        for ($i = 0; $i < self::WATCH_SHARDS; $i++) {
+            foreach (PluginManager::kvList(self::SLUG, 'watch_' . $i, 500) as $row) {
+                $w = $row['value'] ?? null;
+                if (is_array($w) && (int) ($w['uid'] ?? 0) > 0 && is_string($w['key'] ?? null)
+                    && ($w['connector'] ?? '') === $connector && $now - (int) ($w['checked_at'] ?? 0) >= self::MIN_AGE) {
+                    $due[] = $w;
+                }
+            }
+        }
+        usort($due, static fn(array $a, array $b): int => (int) $a['checked_at'] <=> (int) $b['checked_at']);
+        $base = $send ?? static fn(array $req): array => HelpdeskHttp::send($req);
+        $last = null;
+        // Short timeouts here: the worker also delivers the PBX's events.
+        $send = static function (array $req) use ($base, &$last): array {
+            $req['timeout_ms'] = min(self::ROUND_TIMEOUT_MS, (int) ($req['timeout_ms'] ?? self::ROUND_TIMEOUT_MS));
+            return $last = $base($req);
+        };
+        $started = microtime(true);
+        $checked = $closed = $tried = 0;
+        foreach (array_slice($due, 0, $max) as $w) {
+            if ($tried > 0 && microtime(true) - $started > self::SLICE_BUDGET) {
+                break;
+            }
+            $tried++;
+            $last = null;
+            try {
+                $t = self::refresh((int) $w['uid'], $w['key'], $settings, $send, $now);
+                $checked++;
+                $closed += empty($t['closed']) ? 0 : 1;
+            } catch (Throwable $e) {
+                $gone = $last === null && $e->getMessage() === self::NOT_FOUND;
+                $status = is_array($last) ? (int) ($last['status'] ?? 0) : 0;
+                if (!$gone && ($last === null || empty($last['complete']) || $status >= 500 || in_array($status, [401, 403, 429], true))) {
+                    // The helpdesk does not answer, refuses the credentials or the settings are wrong:
+                    // stop here and wait longer before the next round.
+                    return ['checked' => $checked, 'closed' => $closed, 'tried' => $tried, 'more' => false, 'error' => mb_substr($e->getMessage(), 0, 200)];
+                }
+                // This ticket only (gone from the PBX, deleted on the helpdesk…): try it later, then give up.
+                $fails = (int) ($w['fails'] ?? 0) + 1;
+                if ($gone || $fails >= self::TICKET_MAX_FAILS) {
+                    PluginManager::kvDelete(self::SLUG, self::watchCollection((int) $w['uid']), $w['key']);
+                } else {
+                    PluginManager::kvSet(self::SLUG, self::watchCollection((int) $w['uid']), $w['key'],
+                        ['checked_at' => $now, 'fails' => $fails] + $w);
+                }
+            }
+        }
+        return ['checked' => $checked, 'closed' => $closed, 'tried' => $tried, 'more' => count($due) > $tried, 'error' => ''];
     }
 
     public static function test(array $settings, ?callable $send = null): string

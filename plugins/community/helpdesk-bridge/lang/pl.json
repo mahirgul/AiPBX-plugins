@@ -148,5 +148,20 @@
   "msg.request_invalid": "Adres żądania jest niepoprawny.",
   "msg.request_scheme": "Adres żądania musi zaczynać się od $1.",
   "msg.request_parts": "Adres żądania nie może zawierać danych logowania ani #.",
-  "msg.read_only": "Konta tylko do odczytu nie mogą otwierać zgłoszeń."
+  "msg.read_only": "Konta tylko do odczytu nie mogą otwierać zgłoszeń.",
+  "user_page.chat_action": "Otwórz zgłoszenie",
+  "user_page.operator_summary": "Otwarte zgłoszenia",
+  "page.chat_from": "Wiadomość od %s:",
+  "page.focus_missing": "To zgłoszenie nie należy do Twoich.",
+  "user_page.call_action": "Otwórz zgłoszenie",
+  "page.call_from": "Połączenie od %s",
+  "page.call_to": "Połączenie do %s",
+  "page.call_queue": "Kolejka: %s",
+  "page.call_time": "Data i godzina: %s",
+  "page.call_duration": "Czas trwania: %s",
+  "page.call_id": "ID połączenia: %s",
+  "page.bg_ok": "Stan zgłoszeń jest sprawdzany w tle co 5 minut. Ostatnie sprawdzenie: %s (zgłoszenia: %d).",
+  "page.bg_never": "Stan zgłoszeń jest sprawdzany w tle co 5 minut; nie wykonano jeszcze żadnego sprawdzenia.",
+  "page.bg_paused": "Sprawdzanie stanów w tle jest wstrzymane do %s: %s",
+  "page.bg_off": "Ten helpdesk nie podaje stanu zgłoszeń: jest on aktualizowany tylko na prośbę użytkownika."
 }

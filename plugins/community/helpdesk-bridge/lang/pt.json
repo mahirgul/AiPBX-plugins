@@ -148,5 +148,20 @@
   "msg.request_invalid": "O endereço do pedido não é válido.",
   "msg.request_scheme": "O endereço do pedido tem de começar por $1.",
   "msg.request_parts": "O endereço do pedido não pode conter credenciais ou #.",
-  "msg.read_only": "Contas só de leitura não podem abrir tickets."
+  "msg.read_only": "Contas só de leitura não podem abrir tickets.",
+  "user_page.chat_action": "Abrir ticket",
+  "user_page.operator_summary": "Tickets abertos",
+  "page.chat_from": "Mensagem de %s:",
+  "page.focus_missing": "Este ticket não está entre os seus.",
+  "user_page.call_action": "Abrir ticket",
+  "page.call_from": "Chamada de %s",
+  "page.call_to": "Chamada para %s",
+  "page.call_queue": "Fila: %s",
+  "page.call_time": "Data e hora: %s",
+  "page.call_duration": "Duração: %s",
+  "page.call_id": "ID da chamada: %s",
+  "page.bg_ok": "O estado dos tickets é verificado em segundo plano a cada 5 minutos. Última verificação: %s (%d tickets).",
+  "page.bg_never": "O estado dos tickets é verificado em segundo plano a cada 5 minutos; ainda não foi feita nenhuma verificação.",
+  "page.bg_paused": "A verificação de estados em segundo plano está suspensa até %s: %s",
+  "page.bg_off": "Este helpdesk não informa o estado dos tickets: só é atualizado quando um utilizador o pede."
 }

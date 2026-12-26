@@ -148,5 +148,20 @@
   "msg.request_invalid": "Sorğu ünvanı düzgün deyil.",
   "msg.request_scheme": "Sorğu ünvanı $1 ilə başlamalıdır.",
   "msg.request_parts": "Sorğu ünvanında giriş məlumatları və ya # olmamalıdır.",
-  "msg.read_only": "Yalnız oxuma hesabları müraciət aça bilməz."
+  "msg.read_only": "Yalnız oxuma hesabları müraciət aça bilməz.",
+  "user_page.chat_action": "Müraciət aç",
+  "user_page.operator_summary": "Açıq müraciətlər",
+  "page.chat_from": "%s göndərən mesaj:",
+  "page.focus_missing": "Bu müraciət sizinkilər arasında deyil.",
+  "user_page.call_action": "Müraciət aç",
+  "page.call_from": "Gələn zəng: %s",
+  "page.call_to": "Gedən zəng: %s",
+  "page.call_queue": "Növbə: %s",
+  "page.call_time": "Tarix və vaxt: %s",
+  "page.call_duration": "Müddət: %s",
+  "page.call_id": "Zəng ID-si: %s",
+  "page.bg_ok": "Müraciətlərin statusu arxa planda hər 5 dəqiqədən bir yoxlanılır. Son yoxlama: %s (%d müraciət).",
+  "page.bg_never": "Müraciətlərin statusu arxa planda hər 5 dəqiqədən bir yoxlanılır; hələ heç bir yoxlama aparılmayıb.",
+  "page.bg_paused": "Arxa planda status yoxlaması %s tarixinədək dayandırılıb: %s",
+  "page.bg_off": "Bu helpdesk müraciətlərin statusunu bildirmir: status yalnız istifadəçi istədikdə yenilənir."
 }

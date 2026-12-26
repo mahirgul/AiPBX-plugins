@@ -148,5 +148,20 @@
   "msg.request_invalid": "Adresa požadavku není platná.",
   "msg.request_scheme": "Adresa požadavku musí začínat $1.",
   "msg.request_parts": "Adresa požadavku nesmí obsahovat přihlašovací údaje ani #.",
-  "msg.read_only": "Účty jen pro čtení nemohou zakládat požadavky."
+  "msg.read_only": "Účty jen pro čtení nemohou zakládat požadavky.",
+  "user_page.chat_action": "Založit požadavek",
+  "user_page.operator_summary": "Otevřené požadavky",
+  "page.chat_from": "Zpráva od %s:",
+  "page.focus_missing": "Tento požadavek nepatří mezi vaše.",
+  "user_page.call_action": "Založit požadavek",
+  "page.call_from": "Hovor od %s",
+  "page.call_to": "Hovor na %s",
+  "page.call_queue": "Fronta: %s",
+  "page.call_time": "Datum a čas: %s",
+  "page.call_duration": "Délka: %s",
+  "page.call_id": "ID hovoru: %s",
+  "page.bg_ok": "Stav tiketů se kontroluje na pozadí každých 5 minut. Poslední kontrola: %s (tikety: %d).",
+  "page.bg_never": "Stav tiketů se kontroluje na pozadí každých 5 minut; zatím neproběhla žádná kontrola.",
+  "page.bg_paused": "Kontrola stavů na pozadí je pozastavena do %s: %s",
+  "page.bg_off": "Tento helpdesk nesděluje stav tiketů: aktualizuje se jen na žádost uživatele."
 }

@@ -1,6 +1,6 @@
 {
   "name": "Otomatik Arama",
-  "description": "Asterisk Telesekreter Tespiti (AMD), kuyruk boşta operatör hız kontrolü, telesekretere sesli mesaj, numaraları listeden ya da dış veritabanından alma, kampanya yöneticileri ve sonuçları webhook ile gönderme ya da veritabanınıza geri yazma ile otomatik dış arama kampanyaları.",
+  "description": "Asterisk AMD, çalışma saatleri zamanlama, DNC kara liste ve çağrı içi çıkış, Press-1/DTMF tuş yakalama, CPM hız sınırı, Caller ID havuzu rotasyonu, sonuca göre tekrar arama, kuyruk boşta operatör hız kontrolü, telesekretere ses bırakma, dış veritabanı kaynağı ve webhook/geri yazma ile otomatik dış arama kampanyaları.",
   "user_page.label": "Kampanyalar",
   "settings.default_caller_id.label": "Varsayılan Dış Arama Numarası (Caller ID)",
   "settings.default_caller_id.help": "Kampanyada özel bir Caller ID belirtilmediğinde kullanılır.",

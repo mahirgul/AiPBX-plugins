@@ -1,6 +1,6 @@
 {
   "name": "Auto-Dialer",
-  "description": "Automatisierte Outbound-Kampagnen mit Asterisk-Anrufbeantwortererkennung (AMD), Warteschlangen-Pacing, Voicemail-Drop, Nummern aus Listen oder externen Datenbanken, Kampagnenmanagern und Ergebnis-Webhooks oder Datenbank-Rückschreibung.",
+  "description": "Automatisierte Outbound-Kampagnen mit Asterisk-AMD, Anrufzeitfenstern, DNC-Sperrliste & Opt-out, Press-1/DTMF-Erfassung, CPM-Ratenbegrenzung, Caller-ID-Pool-Rotation, statusabhängigen Wiederholungen, Warteschlangen-Pacing, Voicemail-Drop, externen Datenbankquellen und Webhook-/Datenbank-Rückschreibung.",
   "user_page.label": "Kampagnen",
   "settings.default_caller_id.label": "Standard-Anrufernummer (Caller ID)",
   "settings.default_caller_id.help": "Wird verwendet, wenn eine Kampagne keine eigene Caller ID festlegt.",

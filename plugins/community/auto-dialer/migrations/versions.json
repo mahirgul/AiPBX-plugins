@@ -15,5 +15,118 @@
         "type": "string"
       }
     ]
+  },
+  {
+    "version": 2,
+    "steps": [
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "schedule_days",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "schedule_start_time",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "schedule_end_time",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "schedule_start_date",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "schedule_end_date",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "max_cpm",
+        "type": "integer"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "caller_id_pool",
+        "type": "text"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "dtmf_enabled",
+        "type": "boolean"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "dtmf_sound",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "dtmf_connect_digit",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "dtmf_optout_digit",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "dtmf_timeout_sec",
+        "type": "integer"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "retry_busy_sec",
+        "type": "integer"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "retry_noanswer_sec",
+        "type": "integer"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "retry_machine",
+        "type": "boolean"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "fallback_channel",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_campaign_ext",
+        "name": "fallback_template",
+        "type": "text"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_numbers",
+        "name": "dtmf_digit",
+        "type": "string"
+      }
+    ]
   }
 ]

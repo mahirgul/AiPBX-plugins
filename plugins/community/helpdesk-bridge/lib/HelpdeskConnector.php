@@ -54,8 +54,13 @@ final class HelpdeskConnectorUtil
         }
         $status = (int) ($res['status'] ?? 0);
         $data = json_decode((string) ($res['body'] ?? ''), true);
-        if ($status === 401 || $status === 403) {
+        if ($status === 401) {
             throw new RuntimeException("{$who} refused the credentials (HTTP {$status}).");
+        }
+        if ($status === 403) {
+            // The token was accepted, its account may not do this (Zammad group access, a
+            // customer-only token, a Redmine role without "Add issues", ...).
+            throw new RuntimeException("{$who} refused the request: the account lacks a permission (HTTP {$status}).");
         }
         if ($status < 200 || $status >= 300) {
             throw new RuntimeException("{$who} answered HTTP {$status}" . self::errorText($data));

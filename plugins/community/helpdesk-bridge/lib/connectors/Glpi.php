@@ -100,7 +100,8 @@ final class HelpdeskGlpi implements HelpdeskConnector
             $email = (string) ($ticket['requester']['email'] ?? '');
             $input = [
                 'name' => (string) $ticket['title'],
-                'content' => nl2br(htmlspecialchars((string) $ticket['description'], ENT_QUOTES, 'UTF-8'), false),
+                // The extension is in the text too: GLPI has nowhere else to keep it.
+                'content' => nl2br(htmlspecialchars(HelpdeskConnectorUtil::withRequester($ticket), ENT_QUOTES, 'UTF-8'), false),
                 'urgency' => ['low' => 2, 'normal' => 3, 'high' => 4][$ticket['priority'] ?? 'normal'] ?? 3,
                 'type' => 1, // incident
             ];
@@ -146,7 +147,16 @@ final class HelpdeskGlpi implements HelpdeskConnector
     public static function test(array $cfg, callable $send): string
     {
         $session = self::open($cfg, $send);
-        self::close($cfg, $send, $session);
-        return 'GLPI accepted the tokens.';
+        try {
+            // Without the right to read users the requester cannot be looked up, and GLPI adds
+            // the e-mail as an alternative requester instead, silently.
+            $res = $send(['method' => 'GET', 'url' => self::api($cfg) . '/search/User?' . http_build_query(['range' => '0-0', 'forcedisplay' => [2]]),
+                'headers' => self::headers($cfg, $session), 'allow_http' => ($cfg['allow_http'] ?? '') === '1']);
+            $canSearch = !empty($res['complete']) && (int) ($res['status'] ?? 0) >= 200 && (int) ($res['status'] ?? 0) < 300;
+        } finally {
+            self::close($cfg, $send, $session);
+        }
+        return $canSearch ? 'GLPI accepted the tokens.'
+            : 'GLPI accepted the tokens, but its user cannot read users: requesters are added by e-mail only.';
     }
 }

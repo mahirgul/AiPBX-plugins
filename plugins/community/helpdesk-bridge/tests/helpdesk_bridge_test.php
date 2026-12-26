@@ -138,6 +138,7 @@ parse_str((string) parse_url($search['url'], PHP_URL_QUERY), $sq);
 check(($sq['criteria'][0]['searchtype'] ?? '') === 'contains' && ($sq['criteria'][0]['value'] ?? '') === '^mario.rossi@example.com$'
     && ($sq['criteria'][0]['field'] ?? '') === '5', 'GLPI user search: anchored "contains" on e-mails ("equals" finds nothing on GLPI 10)');
 check(str_contains($body['input']['content'], '&quot;urgent&quot;') && str_contains($body['input']['content'], '<br>'), 'GLPI content escaped HTML');
+check(str_ends_with($body['input']['content'], '— Mario Rossi (mario.rossi@example.com) · ☎ 1002'), 'GLPI: the extension follows the text');
 check(end($seen)['url'] === 'https://glpi.example.com/glpi/apirest.php/killSession', 'GLPI session closed');
 $again = HelpdeskBridge::open($user, $input, $glpi, $send);
 check($again['existing'] === true && $again['ticket']['number'] === '321', 'same chat message opens one ticket only');
@@ -167,6 +168,10 @@ $body = json_decode(array_values(array_filter($seen, static fn(array $q): bool =
 check(($body['input']['_users_id_requester'] ?? null) === 0, 'GLPI: a user whose e-mail is not exactly the requester\'s is not used');
 $seen = [];
 throws(static fn() => HelpdeskBridge::test($glpi, fake(['GET /glpi/apirest.php/initSession' => [401, ['ERROR_LOGIN_PARAMETERS_MISSING', 'bad']]], $seen)), 'refused', 'GLPI wrong token reported');
+$glpiSession = ['GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']], 'GET /glpi/apirest.php/killSession' => [200, []]];
+check(HelpdeskBridge::test($glpi, fake($glpiSession + ['GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 3]]], $seen)) === 'GLPI accepted the tokens.', 'GLPI test: tokens and user search');
+check(str_contains(HelpdeskBridge::test($glpi, fake($glpiSession + ['GET /glpi/apirest.php/search/User' => [401, ['ERROR_RIGHT_MISSING', 'no right']]], $seen)), 'cannot read users'),
+    'GLPI test: a user that cannot read users is reported (requesters would silently become e-mails)');
 $seen = [];
 $r = HelpdeskBridge::open($user, ['title' => 'API URL pasted', 'reference' => ''] + $input,
     ['base_url' => 'https://glpi.example.com/glpi/apirest.php/'] + $glpi, fake([
@@ -192,6 +197,28 @@ check($body['priority_id'] === 3 && $body['article']['content_type'] === 'text/p
 $st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $zammad, $send);
 check($st['state'] === 'pending reminder' && $st['closed'] === false, 'Zammad state');
 check(str_contains(HelpdeskBridge::test($zammad, $send), 'agent@example.com'), 'Zammad test shows the login');
+// Zammad sets origin_by (the customer) only for sender "Customer" with type phone/note/web.
+check($body['article']['sender'] === 'Customer' && $body['article']['type'] === 'web' && $body['article']['internal'] === false,
+    'Zammad: the article is the customer\'s (web), not a note of the API agent');
+check(str_ends_with($body['article']['body'], '· ☎ 1002'), 'Zammad: the extension follows the text');
+$seen = [];
+HelpdeskBridge::open($user, ['reference' => '', 'source' => 'call'] + $input, $zammad, $send);
+check(json_decode($seen[0]['body'], true)['article']['type'] === 'phone', 'Zammad: a ticket from a call is a phone article');
+$seen = [];
+throws(static fn() => HelpdeskBridge::open(['email' => ''] + $user, ['reference' => ''] + $input, $zammad, $send), 'e-mail', 'Zammad needs an e-mail (it refuses tickets without a customer)');
+check($seen === [], 'Zammad: nothing sent without an e-mail');
+$zmeOk = ['GET /api/v1/users/me' => [200, ['login' => 'agent@example.com']]];
+throws(static fn() => HelpdeskBridge::test($zammad, fake($zmeOk + ['GET /api/v1/users/search' => [403, ['error' => 'Token authorization failed.']]], $seen)),
+    'ticket.agent', 'Zammad test: a token without ticket.agent is refused (it reads users/me but cannot open tickets)');
+throws(static fn() => HelpdeskBridge::test($zammad, fake($zmeOk + ['GET /api/v1/users/search' => [200, []], 'GET /api/v1/groups' => [200, [['id' => 1, 'name' => 'Users']]]], $seen)),
+    'no group "IT"', 'Zammad test: a group that does not exist is reported');
+check(str_contains(HelpdeskBridge::test($zammad, fake($zmeOk + ['GET /api/v1/users/search' => [200, []], 'GET /api/v1/groups' => [200, [['id' => 2, 'name' => 'IT']]]], $seen)), 'agent@example.com'),
+    'Zammad test: agent token and existing group');
+// Zammad answers 403 to an accepted token whose agent has no access to the group: not a credentials problem.
+throws(static fn() => HelpdeskBridge::open($user, ['reference' => ''] + $input, $zammad, fake(['POST /api/v1/tickets' => [403, ['error' => 'Not authorized']]], $seen)),
+    'lacks a permission (HTTP 403)', 'HTTP 403 reported as a missing permission, not as wrong credentials');
+throws(static fn() => HelpdeskBridge::open($user, ['reference' => ''] + $input, $zammad, fake(['POST /api/v1/tickets' => [401, ['error' => 'Invalid token']]], $seen)),
+    'refused the credentials (HTTP 401)', 'HTTP 401 reported as wrong credentials');
 
 // --- osTicket -------------------------------------------------------------------------
 $seen = [];
@@ -258,6 +285,13 @@ check(str_ends_with($body['issue']['description'], "\n\n— Mario Rossi (mario.r
 $st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $rm, $send);
 check($st['state'] === 'Closed' && $st['closed'] === true, 'Redmine closed status');
 throws(static fn() => HelpdeskBridge::validateSettings(['redmine_project' => ''] + $rm), 'project', 'Redmine needs a project');
+$rmMe = static fn(bool $admin): array => ['GET /users/current.json' => [200, ['user' => ['login' => 'helpdesk-bot', 'admin' => $admin]]]];
+throws(static fn() => HelpdeskBridge::test($rm, fake($rmMe(false) + ['GET /projects/helpdesk.json' => [200, ['project' => ['id' => 1]]]], $seen)),
+    'administrator', 'Redmine test: "Act as requester" with a key that is not an administrator\'s is reported');
+throws(static fn() => HelpdeskBridge::test($rm, fake($rmMe(true) + ['GET /projects/helpdesk.json' => [404, '']], $seen)),
+    'project "helpdesk" not found', 'Redmine test: a project the key cannot see is reported');
+check(str_contains(HelpdeskBridge::test(['redmine_switch_user' => '0'] + $rm, fake($rmMe(false) + ['GET /projects/helpdesk.json' => [200, ['project' => ['id' => 1]]]], $seen)), 'helpdesk-bot'),
+    'Redmine test: a normal key is enough without "Act as requester"');
 $seen = [];
 HelpdeskBridge::open($user, ['reference' => '', 'priority' => 'low'] + $input, $rm, $send);
 check((json_decode($posts($seen)[0]['body'], true)['issue']['priority_id'] ?? null) === 1, 'Redmine: low = the priority before the default one');
@@ -342,6 +376,14 @@ check($it('Zammad accepted the token (user agent@example.com).') === 'Zammad ha 
 check($it('Read-only accounts cannot open tickets.') === 'Gli account in sola lettura non possono aprire ticket.', 'IT: read-only message translated');
 check($it('GLPI: The helpdesk server refused the connection.') === 'GLPI: il server helpdesk ha rifiutato la connessione.', 'IT: transport error with prefix');
 check($it('Something new') === 'Something new' && $en('The helpdesk answered HTTP 200.') === 'The helpdesk answered HTTP 200.', 'untranslated kept, English unchanged');
+check($it("Zammad needs the requester's e-mail: add it to the PBX user.") === "Zammad richiede l'email del richiedente: aggiungila all'utente del centralino.", 'IT: e-mail needed, helpdesk name kept');
+foreach (['GLPI accepted the tokens, but its user cannot read users: requesters are added by e-mail only.', 'Zammad: the token needs the ticket.agent permission (user a@b.c).',
+    'Zammad: there is no group "IT".', 'Redmine: "Act as requester" needs an administrator\'s API key (user bot is not one).',
+    'Redmine: project "hd" not found, or user bot cannot see it.'] as $m) {
+    check($it($m) !== $m && $en($m) === $m, "IT: translated: {$m}");
+}
+check($it('Zammad refused the request: the account lacks a permission (HTTP 403).') === "Zammad ha rifiutato la richiesta: all'account manca un permesso (HTTP 403).", 'IT: missing permission');
+check($it('Redmine: project "hd" not found, or user bot cannot see it.') === 'Redmine: progetto "hd" non trovato, oppure l\'utente bot non può vederlo.', 'IT: two placeholders');
 $w = (require dirname(__DIR__) . '/lib/i18n.php')('it');
 $wen = (require dirname(__DIR__) . '/lib/i18n.php')('en');
 check($w['st_new'] === 'nuovo' && $w['r_created'] === 'creato' && array_diff_key($wen, $w) === [], 'IT: page words complete');

@@ -114,8 +114,23 @@ final class HelpdeskRedmine implements HelpdeskConnector
 
     public static function test(array $cfg, callable $send): string
     {
-        $data = HelpdeskConnectorUtil::json($send(['method' => 'GET', 'url' => self::base($cfg) . '/users/current.json',
-            'headers' => self::headers($cfg), 'allow_http' => ($cfg['allow_http'] ?? '') === '1']), 'Redmine');
-        return 'Redmine accepted the key (user ' . mb_substr((string) ($data['user']['login'] ?? '?'), 0, 80) . ').';
+        $base = self::base($cfg);
+        $http = ($cfg['allow_http'] ?? '') === '1';
+        $data = HelpdeskConnectorUtil::json($send(['method' => 'GET', 'url' => $base . '/users/current.json',
+            'headers' => self::headers($cfg), 'allow_http' => $http]), 'Redmine');
+        $login = mb_substr((string) ($data['user']['login'] ?? '?'), 0, 80);
+        // Redmine ignores X-Redmine-Switch-User, without an error, for a key that is not an administrator's.
+        if (($cfg['redmine_switch_user'] ?? '') === '1' && ($data['user']['admin'] ?? null) !== true) {
+            throw new RuntimeException("Redmine: \"Act as requester\" needs an administrator's API key (user {$login} is not one).");
+        }
+        $project = trim((string) ($cfg['redmine_project'] ?? ''));
+        if ($project !== '') {
+            $res = $send(['method' => 'GET', 'url' => $base . '/projects/' . rawurlencode($project) . '.json',
+                'headers' => self::headers($cfg), 'allow_http' => $http]);
+            if (!empty($res['complete']) && in_array((int) ($res['status'] ?? 0), [403, 404], true)) {
+                throw new RuntimeException('Redmine: project "' . mb_substr($project, 0, 80) . "\" not found, or user {$login} cannot see it.");
+            }
+        }
+        return 'Redmine accepted the key (user ' . $login . ').';
     }
 }

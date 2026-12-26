@@ -211,18 +211,56 @@ throws(static fn() => HelpdeskBridge::open(['email' => ''] + $user, ['reference'
 // --- Redmine --------------------------------------------------------------------------
 $seen = [];
 $rm = ['enabled' => '1', 'connector' => 'redmine', 'base_url' => 'https://redmine.example.com', 'api_token' => 'RK', 'redmine_project' => 'helpdesk', 'redmine_tracker_id' => '3', 'redmine_switch_user' => '1'];
+// As Redmine 6 answers: an editable list, "Normal" is the default.
+$priorities = [200, ['issue_priorities' => [
+    ['id' => 1, 'name' => 'Low', 'is_default' => false, 'active' => true], ['id' => 2, 'name' => 'Normal', 'is_default' => true, 'active' => true],
+    ['id' => 3, 'name' => 'High', 'is_default' => false, 'active' => true], ['id' => 4, 'name' => 'Urgent', 'is_default' => false, 'active' => true],
+]]];
 $send = fake([
+    'GET /enumerations/issue_priorities.json' => $priorities,
     'POST /issues.json' => [201, ['issue' => ['id' => 901]]],
     'GET /issues/901.json' => [200, ['issue' => ['id' => 901, 'status' => ['id' => 5, 'name' => 'Closed', 'is_closed' => true]]]],
     'GET /users/current.json' => [200, ['user' => ['login' => 'admin']]],
 ], $seen);
+$posts = static fn(array $seen): array => array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'));
 $r = HelpdeskBridge::open($user, ['reference' => 'msg:r1'] + $input, $rm, $send);
-$body = json_decode($seen[0]['body'], true);
+$body = json_decode($posts($seen)[0]['body'], true);
 check($r['ticket']['url'] === 'https://redmine.example.com/issues/901' && $body['issue']['project_id'] === 'helpdesk' && $body['issue']['tracker_id'] === 3, 'Redmine issue');
-check(header_of($seen[0], 'X-Redmine-API-Key') === 'RK' && header_of($seen[0], 'X-Redmine-Switch-User') === 'mrossi', 'Redmine key and act-as user');
+check(header_of($posts($seen)[0], 'X-Redmine-API-Key') === 'RK' && header_of($posts($seen)[0], 'X-Redmine-Switch-User') === 'mrossi', 'Redmine key and act-as user');
+check(($body['issue']['priority_id'] ?? null) === 3, 'Redmine: high = the priority after the default one');
+check(str_ends_with($body['issue']['description'], "\n\n— Mario Rossi <mario.rossi@example.com> · ☎ 1002")
+    && str_starts_with($body['issue']['description'], 'It prints blank pages.'), 'Redmine: the requester and extension follow the description');
 $st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $rm, $send);
 check($st['state'] === 'Closed' && $st['closed'] === true, 'Redmine closed status');
 throws(static fn() => HelpdeskBridge::validateSettings(['redmine_project' => ''] + $rm), 'project', 'Redmine needs a project');
+$seen = [];
+HelpdeskBridge::open($user, ['reference' => '', 'priority' => 'low'] + $input, $rm, $send);
+check((json_decode($posts($seen)[0]['body'], true)['issue']['priority_id'] ?? null) === 1, 'Redmine: low = the priority before the default one');
+// Redmine answers 412 when no active user has the login: the issue is opened as the key's user.
+$seen = [];
+$tries = 0;
+$unknown = static function (array $req) use (&$seen, &$tries, $priorities): array {
+    $req = HelpdeskHttp::normalize($req);
+    $seen[] = $req;
+    if ($req['method'] === 'GET') {
+        return ['complete' => true, 'status' => 403, 'body' => ''];
+    }
+    $tries++;
+    return header_of($req, 'X-Redmine-Switch-User') !== null
+        ? ['complete' => true, 'status' => 412, 'body' => '']
+        : ['complete' => true, 'status' => 201, 'body' => '{"issue":{"id":902}}'];
+};
+$r = HelpdeskBridge::open($user, ['reference' => ''] + $input, $rm, $unknown);
+$second = $posts($seen)[1] ?? ['headers' => [], 'body' => '{}'];
+check($r['ticket']['id'] === '902' && $tries === 2 && header_of($second, 'X-Redmine-Switch-User') === null
+    && str_contains((string) json_decode($second['body'], true)['issue']['description'], 'Mario Rossi <mario.rossi@example.com>'),
+    'Redmine: unknown login (412) opens the issue as the key\'s user, requester in the description');
+check(!array_key_exists('priority_id', json_decode($second['body'], true)['issue']), 'Redmine: priorities not readable, Redmine\'s default');
+$seen = [];
+throws(static fn() => HelpdeskBridge::open($user, ['reference' => ''] + $input, ['redmine_switch_user' => '0'] + $rm,
+    fake(['POST /issues.json' => [412, '']], $seen)), 'HTTP 412', 'Redmine: 412 without act-as is an error');
+check(HelpdeskConnectorUtil::withRequester(['description' => 'x', 'requester' => ['name' => "Eve <script>\n", 'email' => 'not-an-email', 'extension' => '']])
+    === "x\n\n— Eve script", 'requester line: no markup brackets, control characters or invalid e-mail');
 
 // --- Custom HTTP (in-house helpdesk) --------------------------------------------------
 $seen = [];

@@ -103,6 +103,27 @@ final class HelpdeskConnectorUtil
         return $data;
     }
 
+    /**
+     * The description followed by the requester, for helpdesks where the ticket author is the
+     * API account: "— Mario Rossi <mario.rossi@example.com> · ☎ 1002" (no words to translate).
+     */
+    public static function withRequester(array $ticket): string
+    {
+        $r = is_array($ticket['requester'] ?? null) ? $ticket['requester'] : [];
+        $one = static fn(mixed $v): string => trim((string) preg_replace('/[\x00-\x1f\x7f<>\s]+/u', ' ', is_scalar($v) ? (string) $v : ''));
+        $who = $one($r['name'] ?? '') !== '' ? $one($r['name']) : $one($r['login'] ?? '');
+        $email = filter_var($r['email'] ?? '', FILTER_VALIDATE_EMAIL) ? (string) $r['email'] : '';
+        $parts = [];
+        if ($who !== '' || $email !== '') {
+            $parts[] = trim($who . ($email !== '' ? ' <' . $email . '>' : ''));
+        }
+        if ($one($r['extension'] ?? '') !== '') {
+            $parts[] = '☎ ' . $one($r['extension']);
+        }
+        $text = (string) ($ticket['description'] ?? '');
+        return $parts === [] ? $text : $text . "\n\n— " . implode(' · ', $parts);
+    }
+
     public static function requireCfg(array $cfg, array $keys, string $who): void
     {
         foreach ($keys as $k) {

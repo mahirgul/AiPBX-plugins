@@ -32,6 +32,7 @@ $isolatedSlugs = [
     'cnam'              => 'outbound',
     'ldap-sync'         => 'outbound',
     'outlook-sync'      => 'outbound_public',
+    'google-workspace'  => 'outbound_public',
     'carddav-sync'      => 'outbound',
     'exchange-ews-sync' => 'outbound',
     'sms'               => 'outbound_public',
@@ -235,6 +236,40 @@ try {
                     || !$rBadGraph['ok'] || !empty($rBadGraph['json']['ok'])
                     || !$rBadScope['ok'] || !empty($rBadScope['json']['ok'])) {
                     failIsolationCheck('outlook-sync runner failed SSRF/allowlist enforcement');
+                }
+                break;
+
+            case 'google-workspace':
+                $gEmpty = $client->callHook($slug, 'googleFetchContacts', ['config' => ['auth_mode' => 'service_account', 'service_account_json' => ''], 'max' => 10, 'preview' => true]);
+                $gBadTok = $client->callHook($slug, 'googleFetchContacts', [
+                    'config'    => ['auth_mode' => 'oauth_refresh', 'oauth_client_id' => 'cid', 'oauth_client_secret' => 'sec', 'oauth_refresh_token' => 'rt'],
+                    'token_url' => 'https://127.0.0.1/token',
+                ]);
+                $gBadPeople = $client->callHook($slug, 'googleFetchContacts', [
+                    'config'     => ['auth_mode' => 'oauth_refresh', 'oauth_client_id' => 'cid', 'oauth_client_secret' => 'sec', 'oauth_refresh_token' => 'rt'],
+                    'people_url' => 'https://evil.example/v1/people/me/connections',
+                ]);
+                $gBadScope = $client->callHook($slug, 'googleFetchContacts', [
+                    'config'     => ['auth_mode' => 'oauth_refresh', 'oauth_client_id' => 'cid', 'oauth_client_secret' => 'sec', 'oauth_refresh_token' => 'rt'],
+                    'people_url' => 'https://people.googleapis.com/v1/otherContacts',
+                ]);
+                $gBadCal = $client->callHook($slug, 'googleCheckBusy', [
+                    'config'       => ['auth_mode' => 'oauth_refresh', 'oauth_client_id' => 'cid', 'oauth_client_secret' => 'sec', 'oauth_refresh_token' => 'rt'],
+                    'emails'       => ['alice@example.com'],
+                    'freebusy_url' => 'https://169.254.169.254/calendar/v3/freeBusy',
+                ]);
+                $gBadCalPath = $client->callHook($slug, 'googleCheckBusy', [
+                    'config'       => ['auth_mode' => 'oauth_refresh', 'oauth_client_id' => 'cid', 'oauth_client_secret' => 'sec', 'oauth_refresh_token' => 'rt'],
+                    'emails'       => ['alice@example.com'],
+                    'freebusy_url' => 'https://www.googleapis.com/gmail/v1/users/me/messages',
+                ]);
+                if (!$gEmpty['ok'] || !empty($gEmpty['json']['ok'])
+                    || !$gBadTok['ok'] || !empty($gBadTok['json']['ok'])
+                    || !$gBadPeople['ok'] || !empty($gBadPeople['json']['ok'])
+                    || !$gBadScope['ok'] || !empty($gBadScope['json']['ok'])
+                    || !$gBadCal['ok'] || !empty($gBadCal['json']['ok'])
+                    || !$gBadCalPath['ok'] || !empty($gBadCalPath['json']['ok'])) {
+                    failIsolationCheck('google-workspace runner failed SSRF/allowlist enforcement');
                 }
                 break;
 

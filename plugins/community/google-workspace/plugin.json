@@ -1,0 +1,173 @@
+{
+    "slug": "google-workspace",
+    "name": "Google Workspace",
+    "name_i18n": {
+        "en": "Google Workspace",
+        "tr": "Google Workspace"
+    },
+    "version": "0.1.0",
+    "requires_aipbx": "1.85.0",
+    "author": "AiPBX Official Team",
+    "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/google-workspace",
+    "type": "community",
+    "category": "integration",
+    "icon": "fab fa-google u-primary",
+    "description": "Synchronizes Google Workspace Directory & Contacts into the AiPBX shared phonebook and automatically toggles Do Not Disturb during busy Google Calendar meetings via an isolated service.",
+    "description_i18n": {
+        "en": "Synchronizes Google Workspace Directory & Contacts into the AiPBX shared phonebook and automatically toggles Do Not Disturb during busy Google Calendar meetings via an isolated service.",
+        "tr": "Google Workspace dizin ve kişi listesini AiPBX paylaşılan rehberine aktarır; Google Takvim toplantılarında Rahatsız Etme (DND) durumunu izole bir servis üzerinden otomatik yönetir."
+    },
+    "tables": [],
+    "scopes": [],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "outbound_public",
+        "memory_max": "128M",
+        "cpu_quota": "25%",
+        "public_http": false,
+        "hooks": [
+            "googleFetchContacts",
+            "googleCheckBusy"
+        ]
+    },
+    "hooks": {
+        "admin_page": {
+            "group": "integrations",
+            "label": "Google Workspace"
+        },
+        "worker": true
+    },
+    "settings_schema": [
+        {
+            "key": "auth_mode",
+            "type": "select",
+            "default": "service_account",
+            "options": {
+                "service_account": "Service Account (Google Workspace Domain-Wide Delegation)",
+                "oauth_refresh": "OAuth2 Refresh Token (Single Google account)"
+            },
+            "label": "Authentication mode",
+            "help": "Service Account with Domain-Wide Delegation syncs the entire Google Workspace directory and all users' calendars without per-user logins."
+        },
+        {
+            "key": "service_account_json",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "Service Account JSON key",
+            "help": "Paste the full JSON key file downloaded from Google Cloud IAM (stored encrypted). Must contain client_email and private_key.",
+            "show_when": {
+                "auth_mode": "service_account"
+            }
+        },
+        {
+            "key": "impersonate_email",
+            "type": "email",
+            "default": "",
+            "placeholder": "pbxsync@example.com",
+            "label": "Delegated Workspace user email",
+            "help": "Google Workspace user or admin email impersonated via Domain-Wide Delegation to read Directory/Contacts and FreeBusy calendars.",
+            "show_when": {
+                "auth_mode": "service_account"
+            }
+        },
+        {
+            "key": "oauth_client_id",
+            "type": "text",
+            "default": "",
+            "placeholder": "1234567890-xxxx.apps.googleusercontent.com",
+            "label": "OAuth2 Client ID",
+            "show_when": {
+                "auth_mode": "oauth_refresh"
+            }
+        },
+        {
+            "key": "oauth_client_secret",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "OAuth2 Client secret",
+            "show_when": {
+                "auth_mode": "oauth_refresh"
+            }
+        },
+        {
+            "key": "oauth_refresh_token",
+            "type": "password",
+            "secret": true,
+            "default": "",
+            "label": "OAuth2 Refresh token",
+            "help": "Refresh token authorized with contacts.readonly, directory.readonly (optional), and calendar.readonly scopes.",
+            "show_when": {
+                "auth_mode": "oauth_refresh"
+            }
+        },
+        {
+            "key": "contacts_enabled",
+            "type": "boolean",
+            "default": "0",
+            "label": "Enable scheduled Google Contacts sync"
+        },
+        {
+            "key": "contact_scope",
+            "type": "select",
+            "default": "both",
+            "options": {
+                "both": "Workspace Directory + My Contacts",
+                "directory": "Workspace Directory only",
+                "personal": "My Contacts only"
+            },
+            "label": "Contact source",
+            "help": "Choose whether to import the Google Workspace organization directory, the account's own contacts, or both.",
+            "show_when": {
+                "contacts_enabled": "1"
+            }
+        },
+        {
+            "key": "contacts_interval_minutes",
+            "type": "number",
+            "default": "60",
+            "label": "Sync contacts every (minutes)",
+            "show_when": {
+                "contacts_enabled": "1"
+            }
+        },
+        {
+            "key": "calendar_dnd_enabled",
+            "type": "boolean",
+            "default": "0",
+            "label": "Auto-enable DND during busy Google Calendar meetings"
+        },
+        {
+            "key": "calendar_interval_minutes",
+            "type": "number",
+            "default": "5",
+            "label": "Check calendars every (minutes)",
+            "show_when": {
+                "calendar_dnd_enabled": "1"
+            }
+        },
+        {
+            "key": "calendar_ignore_all_day",
+            "type": "boolean",
+            "default": "1",
+            "label": "Ignore all-day events (>= 23 hours)",
+            "help": "Skip full-day calendar blocks so users are only placed on DND for timed meetings.",
+            "show_when": {
+                "calendar_dnd_enabled": "1"
+            }
+        },
+        {
+            "key": "calendar_filter_emails",
+            "type": "textarea",
+            "default": "",
+            "placeholder": "alice@example.com\nbob@example.com",
+            "label": "Limit calendar DND to these emails (optional)",
+            "help": "Leave blank to monitor every active AiPBX user with a matching email address, or list specific addresses (one per line or comma-separated).",
+            "show_when": {
+                "calendar_dnd_enabled": "1"
+            }
+        }
+    ]
+}

@@ -163,5 +163,14 @@
   "page.bg_ok": "Der Status der Tickets wird alle 5 Minuten im Hintergrund geprüft. Letzte Prüfung: %s (%d Tickets).",
   "page.bg_never": "Der Status der Tickets wird alle 5 Minuten im Hintergrund geprüft; bisher lief noch keine Prüfung.",
   "page.bg_paused": "Die Statusprüfung im Hintergrund ist bis %s ausgesetzt: %s",
-  "page.bg_off": "Dieses Helpdesk meldet keinen Ticketstatus: er wird nur aktualisiert, wenn ein Benutzer danach fragt."
+  "page.bg_off": "Dieses Helpdesk meldet keinen Ticketstatus: er wird nur aktualisiert, wenn ein Benutzer danach fragt.",
+  "page.requester": "Anfragende Person",
+  "page.for_colleague": "Für %s",
+  "page.for_me": "Für mich: %s",
+  "page.colleague_no_email": "%s hat in der Telefonanlage keine E-Mail-Adresse: Der Helpdesk kann eventuell nicht antworten.",
+  "page.opened_by": "Von %s für Sie eröffnet",
+  "page.opened_for": "Eröffnet für %s",
+  "page.opened_for_line": "Ticket von %1$s für %2$s über die Telefonanlage erstellt.",
+  "page.chat_context": "Unterhaltung:",
+  "msg.colleague_unconfirmed": "Die Person konnte nicht bestätigt werden: Eröffnen Sie das Ticket für sich selbst oder beginnen Sie erneut bei der Nachricht oder dem Anruf."
 }

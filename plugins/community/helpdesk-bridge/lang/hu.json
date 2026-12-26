@@ -163,5 +163,14 @@
   "page.bg_ok": "A jegyek állapotát a háttérben 5 percenként ellenőrizzük. Utolsó ellenőrzés: %s (%d jegy).",
   "page.bg_never": "A jegyek állapotát a háttérben 5 percenként ellenőrizzük; még nem volt ellenőrzés.",
   "page.bg_paused": "A háttérben futó állapotellenőrzés %s-ig szünetel: %s",
-  "page.bg_off": "Ez a helpdesk nem közli a jegyek állapotát: csak akkor frissül, ha egy felhasználó kéri."
+  "page.bg_off": "Ez a helpdesk nem közli a jegyek állapotát: csak akkor frissül, ha egy felhasználó kéri.",
+  "page.requester": "Bejelentő",
+  "page.for_colleague": "%s részére",
+  "page.for_me": "Magamnak: %s",
+  "page.colleague_no_email": "%s nem rendelkezik e-mail-címmel a telefonközpontban: az ügyfélszolgálat lehet, hogy nem tud válaszolni.",
+  "page.opened_by": "Az Ön nevében megnyitotta: %s",
+  "page.opened_for": "Megnyitva %s részére",
+  "page.opened_for_line": "A jegyet %1$s írta %2$s részére a telefonközpontból.",
+  "page.chat_context": "Beszélgetés:",
+  "msg.colleague_unconfirmed": "A kolléga nem igazolható: nyissa meg a jegyet saját magának, vagy kezdje újra az üzenettől vagy a hívástól."
 }

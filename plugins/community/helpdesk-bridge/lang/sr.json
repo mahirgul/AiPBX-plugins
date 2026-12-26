@@ -163,5 +163,14 @@
   "page.bg_ok": "Stanje zahteva proverava se u pozadini svakih 5 minuta. Poslednja provera: %s (zahteva: %d).",
   "page.bg_never": "Stanje zahteva proverava se u pozadini svakih 5 minuta; još nije bilo nijedne provere.",
   "page.bg_paused": "Provera stanja u pozadini je pauzirana do %s: %s",
-  "page.bg_off": "Ovaj helpdesk ne javlja stanje zahteva: ažurira se samo kad korisnik to zatraži."
+  "page.bg_off": "Ovaj helpdesk ne javlja stanje zahteva: ažurira se samo kad korisnik to zatraži.",
+  "page.requester": "Podnosilac",
+  "page.for_colleague": "Za %s",
+  "page.for_me": "Za mene: %s",
+  "page.colleague_no_email": "%s nema adresu e-pošte u centrali: podrška možda neće moći da mu odgovori.",
+  "page.opened_by": "Za vas otvorio %s",
+  "page.opened_for": "Otvoreno za %s",
+  "page.opened_for_line": "Prijavu je napisao %1$s za %2$s iz centrale.",
+  "page.chat_context": "Razgovor:",
+  "msg.colleague_unconfirmed": "Kolegu nije moguće potvrditi: otvorite prijavu za sebe ili počnite ponovo od poruke ili poziva."
 }

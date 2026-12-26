@@ -163,5 +163,14 @@
   "page.bg_ok": "Status for sakene sjekkes i bakgrunnen hvert 5. minutt. Siste sjekk: %s (%d saker).",
   "page.bg_never": "Status for sakene sjekkes i bakgrunnen hvert 5. minutt; ingen sjekk har kjørt ennå.",
   "page.bg_paused": "Statussjekken i bakgrunnen er satt på pause til %s: %s",
-  "page.bg_off": "Denne helpdesken oppgir ikke status for saker: den oppdateres bare når en bruker ber om det."
+  "page.bg_off": "Denne helpdesken oppgir ikke status for saker: den oppdateres bare når en bruker ber om det.",
+  "page.requester": "Innmelder",
+  "page.for_colleague": "For %s",
+  "page.for_me": "For meg: %s",
+  "page.colleague_no_email": "%s har ingen e-postadresse i sentralbordet: brukerstøtten kan kanskje ikke svare.",
+  "page.opened_by": "Opprettet for deg av %s",
+  "page.opened_for": "Opprettet for %s",
+  "page.opened_for_line": "Sak skrevet av %1$s for %2$s fra sentralbordet.",
+  "page.chat_context": "Samtale:",
+  "msg.colleague_unconfirmed": "Kollegaen kunne ikke bekreftes: opprett saken for deg selv, eller start på nytt fra meldingen eller samtalen."
 }

@@ -10,7 +10,8 @@ Lets PBX users open tickets on the company helpdesk without leaving AiPBX, and f
 
 **Call Center → Helpdesk** (`/apps/helpdesk-bridge`; under *Apps* on AiPBX before 1.81) has two parts:
 
-- **Open a ticket:** title, description and priority. The requester is the signed-in user: name, e-mail, login and extension.
+- **Open a ticket:** title, description and priority. The requester is the signed-in user (name, e-mail, login and
+  extension), or the colleague the ticket is for (see *For a colleague* below).
 - **My tickets:** the tickets opened from the PBX, with a link to each and an *Update state* button.
 
 The form can be pre-filled from the address, so a chat or call action only has to open a link:
@@ -36,6 +37,27 @@ With AiPBX 1.87 or later (older versions ignore these and keep the rest):
   (number, title, state, date, at most 10, with the total), refreshed every minute from what the
   plugin stored (no request to the helpdesk). A click opens the ticket here
   (`?focus=<ticket>`): it comes first, highlighted, and its state is asked again from the helpdesk.
+
+### For a colleague (0.3.0)
+
+Whoever handles a colleague's problem from the chat or a call opens the ticket **for that colleague**:
+the helpdesk sees the colleague as requester (GLPI user, Zammad/osTicket customer, Redmine user,
+`{requester_*}`, e-mail Reply-To), so it answers the person who has the problem, and the colleague
+finds the ticket under *My tickets* too, marked *Opened for you by …*. The form shows a *Requester*
+choice, the colleague first and *For me* second, and warns when the colleague has no e-mail address
+in the PBX. The description ends with *Ticket written by <agent> for <colleague> from the PBX*.
+
+- **Chat:** the colleague is the author of the message, only when the user still takes part in that
+  conversation. The description starts with the conversation: the text messages of the last 30
+  minutes up to the one clicked (at most 8), which the user can edit before sending.
+- **Calls:** the colleague is the internal user at the other end (an active user, not a fax or a
+  device), only for the support roles (`admin`, `cc_agent`, `cc_manager`): a live call's reference
+  cannot be checked, so other users always open the ticket for themselves. Outside numbers stay in
+  the description.
+
+Everything is worked out again on the server when the form is sent, from the reference (never from
+the form): when the colleague cannot be confirmed the ticket is refused. The helpdesk state is asked
+once, for the opener's copy, and the colleague's copy follows it.
 
 ## Ticket states in the background
 
@@ -92,7 +114,9 @@ Values are escaped for the body format. A placeholder name that does not exist i
 - The checked address is pinned for the connection. Redirects are not followed and answers are capped at 256 KB.
 - HTTPS is required unless *Allow plain HTTP* is on, which is meant for test systems.
 - Tokens are secret settings. They are never logged or shown to users.
-- Users only see and refresh their own tickets.
+- Users only see and refresh their own tickets (a ticket opened for a colleague is theirs as well).
+- The colleague a ticket is for is read from the PBX database (chat participants, active users) on
+  the server, with prepared statements; nothing in the address or the form can choose another user.
 
 ## Tests
 

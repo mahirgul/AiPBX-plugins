@@ -163,5 +163,14 @@
   "page.bg_ok": "L'état des tickets est vérifié en arrière-plan toutes les 5 minutes. Dernière vérification : %s (%d tickets).",
   "page.bg_never": "L'état des tickets est vérifié en arrière-plan toutes les 5 minutes ; aucune vérification n'a encore eu lieu.",
   "page.bg_paused": "La vérification des états en arrière-plan est suspendue jusqu'à %s : %s",
-  "page.bg_off": "Ce helpdesk ne communique pas l'état des tickets : il n'est mis à jour que lorsqu'un utilisateur le demande."
+  "page.bg_off": "Ce helpdesk ne communique pas l'état des tickets : il n'est mis à jour que lorsqu'un utilisateur le demande.",
+  "page.requester": "Demandeur",
+  "page.for_colleague": "Pour %s",
+  "page.for_me": "Pour moi : %s",
+  "page.colleague_no_email": "%s n'a pas d'adresse e-mail dans le PBX : le support risque de ne pas pouvoir lui répondre.",
+  "page.opened_by": "Ouvert pour vous par %s",
+  "page.opened_for": "Ouvert pour %s",
+  "page.opened_for_line": "Ticket rédigé par %1$s pour %2$s depuis le PBX.",
+  "page.chat_context": "Conversation :",
+  "msg.colleague_unconfirmed": "Le collègue n'a pas pu être confirmé : ouvrez le ticket pour vous-même, ou repartez du message ou de l'appel."
 }

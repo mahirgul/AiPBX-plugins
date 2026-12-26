@@ -163,5 +163,14 @@
   "page.bg_ok": "El estado de los tickets se comprueba en segundo plano cada 5 minutos. Última comprobación: %s (%d tickets).",
   "page.bg_never": "El estado de los tickets se comprueba en segundo plano cada 5 minutos; aún no se ha hecho ninguna comprobación.",
   "page.bg_paused": "La comprobación de estados en segundo plano está en pausa hasta %s: %s",
-  "page.bg_off": "Este helpdesk no informa del estado de los tickets: solo se actualiza cuando un usuario lo pide."
+  "page.bg_off": "Este helpdesk no informa del estado de los tickets: solo se actualiza cuando un usuario lo pide.",
+  "page.requester": "Solicitante",
+  "page.for_colleague": "Para %s",
+  "page.for_me": "Para mí: %s",
+  "page.colleague_no_email": "%s no tiene dirección de correo en la centralita: puede que el soporte no pueda responderle.",
+  "page.opened_by": "Abierto para ti por %s",
+  "page.opened_for": "Abierto para %s",
+  "page.opened_for_line": "Ticket escrito por %1$s para %2$s desde la centralita.",
+  "page.chat_context": "Conversación:",
+  "msg.colleague_unconfirmed": "No se pudo confirmar al compañero: abre el ticket para ti, o vuelve a empezar desde el mensaje o la llamada."
 }

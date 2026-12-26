@@ -163,5 +163,14 @@
   "page.bg_ok": "De status van tickets wordt elke 5 minuten op de achtergrond gecontroleerd. Laatste controle: %s (%d tickets).",
   "page.bg_never": "De status van tickets wordt elke 5 minuten op de achtergrond gecontroleerd; er is nog geen controle uitgevoerd.",
   "page.bg_paused": "De statuscontrole op de achtergrond is gepauzeerd tot %s: %s",
-  "page.bg_off": "Deze helpdesk geeft geen ticketstatus door: die wordt alleen bijgewerkt als een gebruiker erom vraagt."
+  "page.bg_off": "Deze helpdesk geeft geen ticketstatus door: die wordt alleen bijgewerkt als een gebruiker erom vraagt.",
+  "page.requester": "Aanvrager",
+  "page.for_colleague": "Voor %s",
+  "page.for_me": "Voor mij: %s",
+  "page.colleague_no_email": "%s heeft geen e-mailadres in de PBX: de helpdesk kan mogelijk niet antwoorden.",
+  "page.opened_by": "Voor u geopend door %s",
+  "page.opened_for": "Geopend voor %s",
+  "page.opened_for_line": "Ticket geschreven door %1$s voor %2$s vanuit de PBX.",
+  "page.chat_context": "Gesprek:",
+  "msg.colleague_unconfirmed": "De collega kon niet worden bevestigd: open het ticket voor uzelf, of begin opnieuw vanaf het bericht of het gesprek."
 }

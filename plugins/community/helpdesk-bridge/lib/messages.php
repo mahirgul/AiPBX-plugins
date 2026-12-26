@@ -52,6 +52,7 @@ return static function (string $lang): Closure {
         'write_title' => '/^Write a title or a description\.$/',
         'too_long' => '/^The description is too long\.$/',
         'not_found' => '/^Ticket not found\.$/',
+        'colleague_unconfirmed' => '/^The colleague could not be confirmed: open the ticket for yourself, or start again from the message or the call\.$/',
         'address_empty' => '/^The helpdesk address is empty\.$/',
         'address_invalid' => '/^The helpdesk address is not valid\.$/',
         'address_scheme_http' => '/^The helpdesk address must start with https:\/\/ or http:\/\/\.$/',

@@ -163,5 +163,14 @@
   "page.bg_ok": "Müraciətlərin statusu arxa planda hər 5 dəqiqədən bir yoxlanılır. Son yoxlama: %s (%d müraciət).",
   "page.bg_never": "Müraciətlərin statusu arxa planda hər 5 dəqiqədən bir yoxlanılır; hələ heç bir yoxlama aparılmayıb.",
   "page.bg_paused": "Arxa planda status yoxlaması %s tarixinədək dayandırılıb: %s",
-  "page.bg_off": "Bu helpdesk müraciətlərin statusunu bildirmir: status yalnız istifadəçi istədikdə yenilənir."
+  "page.bg_off": "Bu helpdesk müraciətlərin statusunu bildirmir: status yalnız istifadəçi istədikdə yenilənir.",
+  "page.requester": "Müraciət edən",
+  "page.for_colleague": "%s üçün",
+  "page.for_me": "Özüm üçün: %s",
+  "page.colleague_no_email": "%s üçün santralda e-poçt ünvanı yoxdur: dəstək xidməti cavab verə bilməyə bilər.",
+  "page.opened_by": "Sizin üçün açan: %s",
+  "page.opened_for": "%s üçün açılıb",
+  "page.opened_for_line": "Müraciət santraldan %1$s tərəfindən %2$s üçün yazılıb.",
+  "page.chat_context": "Yazışma:",
+  "msg.colleague_unconfirmed": "Həmkarı təsdiqləmək mümkün olmadı: müraciəti özünüz üçün açın və ya mesajdan ya da zəngdən yenidən başlayın."
 }

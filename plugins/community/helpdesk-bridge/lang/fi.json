@@ -163,5 +163,14 @@
   "page.bg_ok": "Tukipyyntöjen tila tarkistetaan taustalla 5 minuutin välein. Viimeisin tarkistus: %s (%d tukipyyntöä).",
   "page.bg_never": "Tukipyyntöjen tila tarkistetaan taustalla 5 minuutin välein; yhtään tarkistusta ei ole vielä tehty.",
   "page.bg_paused": "Taustalla tehtävä tilan tarkistus on keskeytetty %s asti: %s",
-  "page.bg_off": "Tämä helpdesk ei kerro tukipyyntöjen tilaa: se päivitetään vain, kun käyttäjä pyytää."
+  "page.bg_off": "Tämä helpdesk ei kerro tukipyyntöjen tilaa: se päivitetään vain, kun käyttäjä pyytää.",
+  "page.requester": "Pyytäjä",
+  "page.for_colleague": "Henkilölle %s",
+  "page.for_me": "Itselleni: %s",
+  "page.colleague_no_email": "Henkilöllä %s ei ole sähköpostiosoitetta vaihteessa: tuki ei ehkä pysty vastaamaan.",
+  "page.opened_by": "Avannut puolestasi: %s",
+  "page.opened_for": "Avattu henkilölle %s",
+  "page.opened_for_line": "Tiketin kirjoitti %1$s henkilölle %2$s vaihteesta.",
+  "page.chat_context": "Keskustelu:",
+  "msg.colleague_unconfirmed": "Kollegaa ei voitu vahvistaa: avaa tiketti itsellesi tai aloita uudelleen viestistä tai puhelusta."
 }

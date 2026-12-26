@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once dirname(__DIR__) . '/lib/HelpdeskBridge.php';
+
 $w = (require dirname(__DIR__) . '/lib/i18n.php')((string) ($lang ?? 'en'));
 $log = PluginManager::kvList('helpdesk-bridge', 'log', 50);
 usort($log, static function (array $a, array $b): int {
@@ -23,6 +25,21 @@ $result = static function (array $v) use ($w, $say): string {
     }
     return implode(' · ', $parts);
 };
+
+// The background check of the open tickets' states (worker/tick.php).
+$bgText = '';
+if ((($settings ?? [])['enabled'] ?? '') === '1') {
+    $bg = HelpdeskBridge::backgroundState();
+    if (!HelpdeskBridge::tracksStates($settings)) {
+        $bgText = $w['bg_off'];
+    } elseif (($bg['error'] ?? '') !== '' && (int) ($bg['next_at'] ?? 0) > time()) {
+        $bgText = sprintf($w['bg_paused'], date('Y-m-d H:i', (int) $bg['next_at']), $say((string) $bg['error']));
+    } elseif ((int) ($bg['ok_at'] ?? 0) > 0) {
+        $bgText = sprintf($w['bg_ok'], date('Y-m-d H:i', (int) $bg['ok_at']), (int) ($bg['checked'] ?? 0));
+    } else {
+        $bgText = $w['bg_never'];
+    }
+}
 
 $pluginTabs = [
     'helpdesk-delivery' => ['label' => $w['delivery'], 'icon' => 'fa-paper-plane'],
@@ -77,6 +94,9 @@ $fieldsFor = [
         <input type="hidden" name="csrf_token" value="<?= $escape($csrf_token ?? '') ?>">
         <button type="submit" class="btn btn-secondary" name="helpdesk_check" value="1"><?= $escape($w['test']) ?></button>
     </form>
+    <?php if ($bgText !== ''): ?>
+        <p class="u-mb-12"><i class="fas fa-rotate"></i> <?= $escape($bgText) ?></p>
+    <?php endif; ?>
     <?php if ($log === []): ?>
         <p><?= $escape($w['log_empty']) ?></p>
     <?php else: ?>

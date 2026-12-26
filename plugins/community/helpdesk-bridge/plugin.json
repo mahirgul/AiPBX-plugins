@@ -1,7 +1,7 @@
 {
     "slug": "helpdesk-bridge",
     "name": "Helpdesk Bridge",
-    "version": "0.1.2",
+    "version": "0.2.0",
     "requires_aipbx": "1.85.0",
     "type": "community",
     "category": "integration",
@@ -28,9 +28,23 @@
         },
         "user_page": {
             "label": "Helpdesk",
-            "icon": "fas fa-ticket u-info"
+            "icon": "fas fa-ticket u-info",
+            "group": "call_center",
+            "chat_message_action": {
+                "label": "Open ticket",
+                "icon": "fas fa-ticket"
+            },
+            "call_action": {
+                "label": "Open ticket",
+                "icon": "fas fa-ticket"
+            },
+            "operator_summary": {
+                "label": "Open tickets",
+                "icon": "fas fa-ticket"
+            }
         },
-        "settings_validate": true
+        "settings_validate": true,
+        "worker": true
     },
     "settings_schema": [
         {

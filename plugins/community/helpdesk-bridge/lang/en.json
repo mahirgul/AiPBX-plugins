@@ -148,5 +148,20 @@
   "msg.request_invalid": "The request address is not valid.",
   "msg.request_scheme": "The request address must start with $1.",
   "msg.request_parts": "The request address must not contain credentials or #.",
-  "msg.read_only": "Read-only accounts cannot open tickets."
+  "msg.read_only": "Read-only accounts cannot open tickets.",
+  "user_page.chat_action": "Open ticket",
+  "user_page.operator_summary": "Open tickets",
+  "page.chat_from": "Message from %s:",
+  "page.focus_missing": "This ticket is not among yours.",
+  "user_page.call_action": "Open ticket",
+  "page.call_from": "Call from %s",
+  "page.call_to": "Call to %s",
+  "page.call_queue": "Queue: %s",
+  "page.call_time": "Date and time: %s",
+  "page.call_duration": "Duration: %s",
+  "page.call_id": "Call ID: %s",
+  "page.bg_ok": "Ticket states are checked in the background every 5 minutes. Last check: %s (%d tickets).",
+  "page.bg_never": "Ticket states are checked in the background every 5 minutes; no check has run yet.",
+  "page.bg_paused": "The background state check is paused until %s: %s",
+  "page.bg_off": "This helpdesk does not report ticket states: they are updated only when a user asks."
 }

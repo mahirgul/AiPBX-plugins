@@ -148,5 +148,20 @@
   "msg.request_invalid": "La dirección de la petición no es válida.",
   "msg.request_scheme": "La dirección de la petición debe empezar por $1.",
   "msg.request_parts": "La dirección de la petición no debe contener credenciales ni #.",
-  "msg.read_only": "Las cuentas de solo lectura no pueden abrir tickets."
+  "msg.read_only": "Las cuentas de solo lectura no pueden abrir tickets.",
+  "user_page.chat_action": "Abrir ticket",
+  "user_page.operator_summary": "Tickets abiertos",
+  "page.chat_from": "Mensaje de %s:",
+  "page.focus_missing": "Este ticket no está entre los tuyos.",
+  "user_page.call_action": "Abrir ticket",
+  "page.call_from": "Llamada de %s",
+  "page.call_to": "Llamada a %s",
+  "page.call_queue": "Cola: %s",
+  "page.call_time": "Fecha y hora: %s",
+  "page.call_duration": "Duración: %s",
+  "page.call_id": "ID de llamada: %s",
+  "page.bg_ok": "El estado de los tickets se comprueba en segundo plano cada 5 minutos. Última comprobación: %s (%d tickets).",
+  "page.bg_never": "El estado de los tickets se comprueba en segundo plano cada 5 minutos; aún no se ha hecho ninguna comprobación.",
+  "page.bg_paused": "La comprobación de estados en segundo plano está en pausa hasta %s: %s",
+  "page.bg_off": "Este helpdesk no informa del estado de los tickets: solo se actualiza cuando un usuario lo pide."
 }

@@ -148,5 +148,20 @@
   "msg.request_invalid": "İstek adresi geçerli değil.",
   "msg.request_scheme": "İstek adresi $1 ile başlamalıdır.",
   "msg.request_parts": "İstek adresi kimlik bilgisi veya # içermemelidir.",
-  "msg.read_only": "Salt okunur hesaplar destek talebi açamaz."
+  "msg.read_only": "Salt okunur hesaplar destek talebi açamaz.",
+  "user_page.chat_action": "Talep aç",
+  "user_page.operator_summary": "Açık talepler",
+  "page.chat_from": "%s tarafından gelen mesaj:",
+  "page.focus_missing": "Bu talep sizin talepleriniz arasında değil.",
+  "user_page.call_action": "Talep aç",
+  "page.call_from": "Gelen çağrı: %s",
+  "page.call_to": "Giden çağrı: %s",
+  "page.call_queue": "Kuyruk: %s",
+  "page.call_time": "Tarih ve saat: %s",
+  "page.call_duration": "Süre: %s",
+  "page.call_id": "Çağrı kimliği: %s",
+  "page.bg_ok": "Talep durumları arka planda 5 dakikada bir kontrol edilir. Son kontrol: %s (%d talep).",
+  "page.bg_never": "Talep durumları arka planda 5 dakikada bir kontrol edilir; henüz kontrol yapılmadı.",
+  "page.bg_paused": "Arka plandaki durum kontrolü %s tarihine kadar duraklatıldı: %s",
+  "page.bg_off": "Bu helpdesk talep durumlarını bildirmez: yalnızca bir kullanıcı istediğinde güncellenir."
 }

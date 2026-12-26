@@ -148,5 +148,20 @@
   "msg.request_invalid": "Anmodningsadressen er ugyldig.",
   "msg.request_scheme": "Anmodningsadressen skal begynde med $1.",
   "msg.request_parts": "Anmodningsadressen må ikke indeholde loginoplysninger eller #.",
-  "msg.read_only": "Skrivebeskyttede konti kan ikke oprette sager."
+  "msg.read_only": "Skrivebeskyttede konti kan ikke oprette sager.",
+  "user_page.chat_action": "Opret sag",
+  "user_page.operator_summary": "Åbne sager",
+  "page.chat_from": "Besked fra %s:",
+  "page.focus_missing": "Denne sag er ikke blandt dine.",
+  "user_page.call_action": "Opret sag",
+  "page.call_from": "Opkald fra %s",
+  "page.call_to": "Opkald til %s",
+  "page.call_queue": "Kø: %s",
+  "page.call_time": "Dato og tid: %s",
+  "page.call_duration": "Varighed: %s",
+  "page.call_id": "Opkalds-ID: %s",
+  "page.bg_ok": "Sagernes status kontrolleres i baggrunden hvert 5. minut. Seneste kontrol: %s (%d sager).",
+  "page.bg_never": "Sagernes status kontrolleres i baggrunden hvert 5. minut; der er ikke kørt nogen kontrol endnu.",
+  "page.bg_paused": "Statuskontrollen i baggrunden er sat på pause indtil %s: %s",
+  "page.bg_off": "Dette helpdesk oplyser ikke sagernes status: den opdateres kun, når en bruger beder om det."
 }

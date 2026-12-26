@@ -113,6 +113,43 @@ window.AiPBXInboxCore = {
         return node;
     },
 
+    /**
+     * Wires a client-side `.ui-tabs` filter bar (Queue / Mine / All):
+     * - opts buttons out of core ui_helper.js SPA tab reloads (which otherwise wipe live
+     *   inbox state and desync the active tab from the JS filter on AiPBX 1.86.x),
+     * - restores the initial mode from `?tab=` or the already-active tab button, and
+     * - updates `?tab=` in place on tab switches via replaceState without reloading.
+     */
+    initFilterTabs(root, validTabs, defaultTab, onChange) {
+        const allowed = new Set(validTabs);
+        const bar = root.querySelector('.ui-tabs');
+        if (!bar) return defaultTab;
+        bar.setAttribute('data-no-tab-refresh', '1');
+        const buttons = Array.from(bar.querySelectorAll('.ui-tab'));
+        for (const btn of buttons) {
+            btn.setAttribute('data-no-tab-refresh', '1');
+        }
+        const queryTab = new URLSearchParams(location.search).get('tab') || '';
+        const activeTab = bar.querySelector('.ui-tab.active')?.dataset.tab || '';
+        const initial = allowed.has(queryTab) ? queryTab : (allowed.has(activeTab) ? activeTab : defaultTab);
+        for (const btn of buttons) {
+            const on = btn.dataset.tab === initial;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        }
+        bar.addEventListener('tabchange', event => {
+            const next = String(event.detail || '');
+            if (!allowed.has(next)) return;
+            try {
+                const url = new URL(location.href);
+                url.searchParams.set('tab', next);
+                history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+            } catch (_) {}
+            onChange(next);
+        });
+        return initial;
+    },
+
     /** Save an already loaded attachment using its cached object URL. */
     saveAttachment(entry, filename = entry.filename || 'attachment') {
         const url = String(entry?.url || '');

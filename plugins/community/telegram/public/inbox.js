@@ -17,7 +17,11 @@
     const composer = element('tg-compose');
     const transfer = element('tg-transfer');
     const timelineEl = element('tg-timeline');
-    let bot = '', filter = 'queued';
+    let bot = '';
+    let filter = core.initFilterTabs(root, ['queued', 'mine', 'all'], 'queued', next => {
+        filter = next;
+        renderList();
+    });
     let selected = Number(new URLSearchParams(location.search).get('thread')) || 0;
     let thread = null, cursor = 0, threadCursor = 0;
     let sending = false, reachedStart = false, nonce = null;
@@ -277,10 +281,6 @@
     for (const control of root.querySelectorAll('[data-tg-action]')) {
         control.addEventListener('click', () => change(control.dataset.tgAction, control));
     }
-    root.querySelector('.ui-tabs').addEventListener('tabchange', event => {
-        filter = event.detail;
-        renderList();
-    });
     element('tg-search').addEventListener('input', renderList);
     transfer.addEventListener('submit', event => {
         event.preventDefault();

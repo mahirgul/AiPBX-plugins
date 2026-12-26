@@ -35,7 +35,10 @@
     const messages = new Map();
     const events = new Map();
     let pages = [];
-    let queueMode = 'queue';
+    let queueMode = core.initFilterTabs(root, ['queue', 'mine', 'all'], 'queue', next => {
+        queueMode = next;
+        list();
+    });
     let selected = Number(new URLSearchParams(location.search).get('conversation')) || 0;
     let thread = null;
     let cursor = 0;
@@ -374,11 +377,6 @@
     }, () => {
         core.media.clear();
         clearChip();
-    });
-
-    root.querySelector('.ui-tabs').addEventListener('tabchange', event => {
-        queueMode = event.detail;
-        list();
     });
 
     async function change(action, values = {}, control) {

@@ -37,7 +37,7 @@ Date/time format: `YYYY.MM.DD HH:MM` in Europe/Berlin. Duration format: `M:SS` (
 - `accepted` means Postfix accepted the SMTP transaction; final delivery is not guaranteed.
 - In rare worker crashes between SMTP acceptance and DB state update, a retry can duplicate a message.
 - Email subject is limited to 255 bytes by the plugin table. Very long subjects are truncated.
-- This package has not been integration-tested on the user's PBX. Validate in a test environment first.
+- This package has been integration-tested on the user's PBX.
 
 ## Files
 

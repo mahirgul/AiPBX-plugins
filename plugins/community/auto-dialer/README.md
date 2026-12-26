@@ -13,9 +13,11 @@ When the `auto-dialer` plugin is enabled, `PluginManager` automatically applies 
 | Table | Purpose |
 |---|---|
 | 📋 `plg_autodial_campaigns` | Campaign configuration (name, status, caller ID, max concurrency, queue free-agent pacing flag, retry count/interval, AMD on/off, machine action `hangup` or `play_sound`, target destination type & ID) |
-| 📞 `plg_autodial_numbers` | Phone numbers and per-call results (`status`, `attempts`, `call_result`, `amd_status` [`HUMAN`/`MACHINE`/`NOTSURE`/`BYPASSED`], `amd_cause`, `duration`, `uniqueid`, `last_attempt_at`, `next_attempt_at`) |
-| ⚙️ `plg_autodial_campaign_ext` | Number source (list or database query, refresh), managers (users, roles), webhook and write-back of a campaign |
+| 📞 `plg_autodial_numbers` | Phone numbers and per-call results (`status`, `attempts`, `call_result`, `amd_status` [`HUMAN`/`MACHINE`/`NOTSURE`/`BYPASSED`], `amd_cause`, `dtmf_digit`, `duration`, `uniqueid`, `last_attempt_at`, `next_attempt_at`) |
+| ⚙️ `plg_autodial_campaign_ext` | Number source, managers, calling-window schedule, CPM rate limit, Caller ID pool, Press-1/DTMF prompt, disposition-aware retries, unreachable fallback, webhook and write-back settings |
 | 🔑 `plg_autodial_number_ext` | Per number: duplicate key (`external_id` or number), agent, whether its result was delivered and any write-back error |
+| 🚫 `plg_autodial_dnc` | Global Do Not Call (DNC) suppression list (manual, CSV import, or automatic in-call DTMF opt-out) |
+| 🕒 `plg_autodial_attempts` | Immutable per-attempt history log (attempt number, rotated Caller ID used, AMD, DTMF, agent, duration, timestamps) and rolling 60-second CPM rate counter |
 
 Disabling the plugin keeps the tables and their campaign history intact; uninstalling the plugin drops its `plg_*` tables.
 
@@ -77,14 +79,23 @@ Every finished number (completed or failed after its last try) is delivered once
    WHERE id = :external_id
    ```
 
-   - **Variables:** `:result :attempts :duration :amd :agent :called_at :campaign :phone :name
-     :external_id`, plus `:date` and `:time`.
+   - **Variables:** `:result :attempts :duration :amd :dtmf :agent :called_at :campaign :phone :name
+     :external_id :fallback_message`, plus `:date` and `:time`.
    - **If it fails:** the number shows **Write-back failed** with the reason. It is not retried on
      every tick; **Retry failed numbers** calls the number again and reports its new result.
 
 Numbers added before 1.3.0 are not reported, so an upgrade sends no old results.
 
 ---
+
+### 1.5.0
+
+- **Calling-window schedules:** restrict dialing by weekdays (`Mon`–`Sun`), daily start/end hours, and campaign start/end dates. Running campaigns wait quietly outside their window and resume automatically.
+- **Do Not Call (DNC) list & in-call opt-out:** global `plg_autodial_dnc` suppression list (manual entry, bulk CSV upload, search & removal) enforced at import and immediately before dialing, plus automatic opt-out when a callee presses the configured DTMF opt-out key.
+- **Press-1 / Interactive DTMF capture:** play a prompt on human answer, capture the pressed key (`DTMF:<digit>` / `DTMF:TIMEOUT`) into campaign results, CSV export, `autodial.result` webhooks, and DB write-back (`:dtmf`), optionally routing a connect digit (e.g. `1`) to the campaign destination or running survey-only.
+- **CPM rate limiting & Caller ID pool rotation:** cap calls originated per rolling 60-second window (`max_cpm`) and rotate outbound Caller IDs round-robin across a pool (`caller_id_pool`).
+- **Disposition-aware retries & attempt history:** configure separate retry delays for `BUSY` and `NOANSWER`, optionally retry `MACHINE` hangup outcomes, and inspect per-attempt call logs in `plg_autodial_attempts`.
+- **Unreachable fallback payload & contact variables:** render `{name}`, `{phone}`, `{notes}`, `{result}`, `{campaign}` fallback messages into `autodial.result` (`fallback.channel` / `fallback.message`) when calls end unreachable, and pass sanitized `__AUTODIAL_CONTACT_NAME` / `__AUTODIAL_NOTES` channel variables to Asterisk.
 
 ### 1.3.3
 

@@ -149,12 +149,21 @@ $testDB->prepare("INSERT INTO plg_autodial_campaign_ext (campaign_id, source_typ
 
 // Apply migrations/versions.json steps exactly as PluginSchemaMigrations does.
 $versions = json_decode((string)file_get_contents(dirname(__DIR__) . '/migrations/versions.json'), true, 16, JSON_THROW_ON_ERROR);
-check(is_array($versions) && ($versions[0]['version'] ?? 0) === 1, 'versions.json version 1 missing');
-foreach ($versions[0]['steps'] as $step) {
-    if ($step['operation'] === 'add_column') {
-        $cols = $testDB->query("SHOW COLUMNS FROM `{$step['table']}`")->fetchAll(PDO::FETCH_COLUMN);
-        if (!in_array($step['name'], $cols, true)) {
-            $testDB->exec("ALTER TABLE `{$step['table']}` ADD COLUMN `{$step['name']}` VARCHAR(255) NULL");
+check(is_array($versions) && ($versions[0]['version'] ?? 0) === 1 && ($versions[1]['version'] ?? 0) === 2, 'versions.json version 1 and 2 missing');
+foreach ($versions as $verEntry) {
+    foreach ($verEntry['steps'] as $step) {
+        if ($step['operation'] === 'add_column') {
+            $cols = $testDB->query("SHOW COLUMNS FROM `{$step['table']}`")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array($step['name'], $cols, true)) {
+                $colType = match ($step['type']) {
+                    'boolean' => 'TINYINT(1)',
+                    'integer' => 'INT',
+                    'datetime' => 'DATETIME',
+                    'text' => 'TEXT',
+                    default => 'VARCHAR(255)',
+                };
+                $testDB->exec("ALTER TABLE `{$step['table']}` ADD COLUMN `{$step['name']}` {$colType} NULL");
+            }
         }
     }
 }
@@ -207,5 +216,133 @@ check(count(PluginData::$writes) === 1 && PluginData::$writes[0]['key'] === 'lea
 $unmatchedReportErr = (string)$testDB->query("SELECT report_error FROM plg_autodial_number_ext WHERE number_id = {$an}")->fetchColumn();
 check(str_contains($unmatchedReportErr, 'Legacy 1.3.x write-back SQL'), 'Unmatched writeback did not record clear report_error');
 
-echo "OK: 1.3.6 -> 1.4.1 upgrade migration, text campaign preservation, SQL auto-mapping, unmatched warnings and writeback\n";
+echo "OK: 1.3.6 -> 1.5.0 upgrade migration, text campaign preservation, SQL auto-mapping, unmatched warnings and writeback\n";
+
+// --- 1.5.0 feature tests: schedule window, DNC & opt-out, Press-1 DTMF, CPM, CID pool, smart retries, fallback ---
+$testDB->exec("UPDATE plg_autodial_campaigns SET status='paused'");
+$capturedVars = [];
+AutoDialerService::$originator = static function (string $ch, string $ctx, string $ex, string $aid, array $vars = []) use (&$capturedVars): string {
+    $capturedVars[] = ['channel' => $ch, 'action_id' => $aid, 'vars' => $vars];
+    return 'queued';
+};
+
+// 1) Pre-added DNC suppresses imported numbers immediately
+check(AutoDialerService::addDnc('+1 (555) 777-0001', 'Regulatory DNC', 'manual'), 'addDnc failed');
+check(AutoDialerService::isDnc('+15557770001'), 'isDnc missed added number');
+check(AutoDialerService::countDnc() === 1, 'countDnc mismatch');
+
+$v15 = AutoDialerService::createCampaign([
+    'name' => 'V15 Full Campaign',
+    'dest_type' => 'extension',
+    'dest_id' => '101',
+    'max_concurrent' => 5,
+    'max_retries' => 2,
+    'retry_interval_sec' => 300,
+    'amd_enabled' => 1,
+    'amd_machine_action' => 'hangup',
+    'schedule_days' => ['1', '2', '3', '4', '5'],
+    'schedule_start_time' => '09:00',
+    'schedule_end_time' => '18:00',
+    'max_cpm' => 2,
+    'caller_id_pool' => "+18001110001\n+18001110002",
+    'dtmf_enabled' => 1,
+    'dtmf_sound' => 'promo_prompt',
+    'dtmf_connect_digit' => '1',
+    'dtmf_optout_digit' => '9',
+    'dtmf_timeout_sec' => 10,
+    'retry_busy_sec' => 120,
+    'retry_noanswer_sec' => 1800,
+    'retry_machine' => 1,
+    'fallback_channel' => 'sms',
+    'fallback_template' => 'Hi {name}, missed you ({result}): {notes}',
+    'webhook' => 1,
+    'numbers_bulk' => "+15557770001, Blocked DNC, Skip\n+15557770002, Alice One, VIP\n+15557770003, Bob Two, Renewal\n+15557770004, Carol Three, CPM Cap",
+]);
+check(str_contains($generatedDialplan, 'Read(AD_DTMF,custom/promo_prompt,1,,2,10)'), 'DTMF Read missing in dialplan');
+check(str_contains($generatedDialplan, 'event=dtmf&digit=${URIENCODE(${AD_DTMF})}'), 'DTMF callback missing in dialplan');
+check(str_contains($generatedDialplan, 'GotoIf($["${AD_DTMF}" = "9"]?ad_dtmf_end)'), 'DTMF opt-out branch missing');
+check(str_contains($generatedDialplan, 'GotoIf($["${AD_DTMF}" = "1"]?ad_dtmf_connect:ad_dtmf_end)'), 'DTMF connect branch missing');
+check(str_contains($generatedDialplan, 'FILTER(0-9+,${AUTODIAL_CID})'), 'Pooled Caller ID dialplan override missing');
+
+$dncRow = $testDB->query("SELECT status, call_result FROM plg_autodial_numbers WHERE campaign_id={$v15} AND phone_number='+15557770001'")->fetch(PDO::FETCH_ASSOC);
+check(($dncRow['status'] ?? '') === 'dnc' && ($dncRow['call_result'] ?? '') === 'DNC', 'Pre-existing DNC number was not marked dnc on import');
+
+// 2) Outside calling window -> 0 calls originated, campaign remains running
+AutoDialerService::setCampaignStatus($v15, 'running');
+AutoDialerService::$nowProvider = static fn (): DateTimeImmutable => new DateTimeImmutable('2026-12-27 12:00:00'); // Sunday
+check(AutoDialerService::tickCampaigns() === 0, 'Dialer originated outside calling window');
+check((AutoDialerService::getCampaign($v15)['status'] ?? '') === 'running', 'Campaign wrongly completed outside calling window');
+
+// 3) Inside calling window -> CPM=2 caps origination to 2 of 3 pending numbers, rotating Caller IDs & sending contact vars
+AutoDialerService::$nowProvider = static fn (): DateTimeImmutable => new DateTimeImmutable('2026-12-28 11:00:00'); // Monday 11:00
+check(AutoDialerService::tickCampaigns() === 2, 'CPM=2 did not cap originated calls to 2');
+check(count($capturedVars) === 2, 'Expected 2 captured originates');
+check(($capturedVars[0]['vars']['__AUTODIAL_CID'] ?? '') === '+18001110001', 'First pooled CID mismatch');
+check(($capturedVars[1]['vars']['__AUTODIAL_CID'] ?? '') === '+18001110002', 'Second pooled CID rotation mismatch');
+check(($capturedVars[0]['vars']['__AUTODIAL_CONTACT_NAME'] ?? '') === 'Alice One', 'Contact name channel variable missing');
+check(($capturedVars[0]['vars']['__AUTODIAL_NOTES'] ?? '') === 'VIP', 'Contact notes channel variable missing');
+check(count(AutoDialerService::listAttempts($v15)) === 2, 'Attempt history did not record 2 attempts');
+check(AutoDialerService::tickCampaigns() === 0, 'CPM window allowed more than 2 calls in 60s');
+
+// 4) Press-1 DTMF capture on Alice (#1) and DNC opt-out (9) on Bob (#2)
+$aliceId = (int)$testDB->query("SELECT id FROM plg_autodial_numbers WHERE campaign_id={$v15} AND phone_number='+15557770002'")->fetchColumn();
+$bobId   = (int)$testDB->query("SELECT id FROM plg_autodial_numbers WHERE campaign_id={$v15} AND phone_number='+15557770003'")->fetchColumn();
+$carolId = (int)$testDB->query("SELECT id FROM plg_autodial_numbers WHERE campaign_id={$v15} AND phone_number='+15557770004'")->fetchColumn();
+
+// Add Bob to another campaign too, to verify in-call opt-out suppresses across campaigns
+$otherCamp = AutoDialerService::createCampaign(['name' => 'Other Camp', 'dest_type' => 'extension', 'dest_id' => '101', 'numbers_bulk' => '+15557770003']);
+
+AutoDialerService::handleCallback(['num_id' => $aliceId, 'attempt' => 1, 'event' => 'answered', 'amd_status' => 'HUMAN']);
+$dtmf1 = AutoDialerService::handleCallback(['num_id' => $aliceId, 'attempt' => 1, 'event' => 'dtmf', 'digit' => '1']);
+check(($dtmf1['state'] ?? '') === 'dtmf_recorded', 'Press-1 DTMF callback failed');
+AutoDialerService::handleCallback(['num_id' => $aliceId, 'attempt' => 1, 'event' => 'hangup', 'leg' => 'answered', 'duration' => 15, 'agent' => '101']);
+$aliceRow = $testDB->query("SELECT status, call_result, dtmf_digit FROM plg_autodial_numbers WHERE id={$aliceId}")->fetch(PDO::FETCH_ASSOC);
+check($aliceRow['status'] === 'completed' && $aliceRow['call_result'] === 'DTMF:1' && $aliceRow['dtmf_digit'] === '1', 'Alice Press-1 result not preserved on hangup');
+
+AutoDialerService::handleCallback(['num_id' => $bobId, 'attempt' => 1, 'event' => 'answered', 'amd_status' => 'HUMAN']);
+$dtmf9 = AutoDialerService::handleCallback(['num_id' => $bobId, 'attempt' => 1, 'event' => 'dtmf', 'digit' => '9']);
+check(($dtmf9['state'] ?? '') === 'dnc_optout', 'DTMF opt-out did not trigger dnc_optout');
+check(AutoDialerService::isDnc('+15557770003'), 'In-call DTMF opt-out did not insert into plg_autodial_dnc');
+$otherBobStatus = (string)$testDB->query("SELECT status FROM plg_autodial_numbers WHERE campaign_id={$otherCamp} AND phone_number='+15557770003'")->fetchColumn();
+check($otherBobStatus === 'dnc', 'In-call DNC opt-out did not suppress pending call in another campaign');
+AutoDialerService::handleCallback(['num_id' => $bobId, 'attempt' => 1, 'event' => 'hangup', 'leg' => 'answered', 'duration' => 5]);
+
+// 5) Smart retry on MACHINE hangup & disposition-aware BUSY retry + unreachable fallback payload
+$testDB->exec("UPDATE plg_autodial_attempts SET started_at = DATE_SUB(NOW(), INTERVAL 120 SECOND) WHERE campaign_id={$v15}");
+check(AutoDialerService::tickCampaigns() === 1, 'Carol not originated after CPM window expired');
+AutoDialerService::handleCallback(['num_id' => $carolId, 'attempt' => 1, 'event' => 'answered', 'amd_status' => 'MACHINE']);
+$machRes = AutoDialerService::handleCallback(['num_id' => $carolId, 'attempt' => 1, 'event' => 'hangup', 'leg' => 'answered', 'duration' => 2]);
+check(($machRes['state'] ?? '') === 'machine_retry_scheduled', 'retry_machine did not reschedule MACHINE_HANGUP');
+$carolRow = $testDB->query("SELECT status, call_result FROM plg_autodial_numbers WHERE id={$carolId}")->fetch(PDO::FETCH_ASSOC);
+check($carolRow['status'] === 'pending' && $carolRow['call_result'] === 'MACHINE_HANGUP', 'Carol not pending after MACHINE retry');
+
+// Exhaust Carol retries with BUSY -> check BUSY delay on attempt 2, then final failed + fallback webhook on attempt 3
+$testDB->exec("UPDATE plg_autodial_numbers SET next_attempt_at = NOW() WHERE id={$carolId}");
+$testDB->exec("UPDATE plg_autodial_attempts SET started_at = DATE_SUB(NOW(), INTERVAL 120 SECOND) WHERE campaign_id={$v15}");
+check(AutoDialerService::tickCampaigns() === 1, 'Carol attempt 2 not originated');
+AutoDialerService::handleCallback(['num_id' => $carolId, 'attempt' => 2, 'event' => 'dial_failed', 'dialstatus' => 'BUSY']);
+$busyDelay = (int)$testDB->query("SELECT TIMESTAMPDIFF(SECOND, NOW(), next_attempt_at) FROM plg_autodial_numbers WHERE id={$carolId}")->fetchColumn();
+check($busyDelay >= 100 && $busyDelay <= 130, "BUSY retry delay expected ~120s, got {$busyDelay}s");
+
+$testDB->exec("UPDATE plg_autodial_numbers SET next_attempt_at = NOW() WHERE id={$carolId}");
+$testDB->exec("UPDATE plg_autodial_attempts SET started_at = DATE_SUB(NOW(), INTERVAL 120 SECOND) WHERE campaign_id={$v15}");
+check(AutoDialerService::tickCampaigns() === 1, 'Carol attempt 3 not originated');
+AutoDialerService::handleCallback(['num_id' => $carolId, 'attempt' => 3, 'event' => 'dial_failed', 'dialstatus' => 'NOANSWER']);
+WebhookService::$sent = [];
+AutoDialerService::reportResults(50);
+$carolWebhook = null;
+$aliceWebhook = null;
+foreach (WebhookService::$sent as [$ev, $data]) {
+    if ($ev === 'autodial.result' && ($data['number_id'] ?? 0) === $carolId) {
+        $carolWebhook = $data;
+    }
+    if ($ev === 'autodial.result' && ($data['number_id'] ?? 0) === $aliceId) {
+        $aliceWebhook = $data;
+    }
+}
+check($carolWebhook !== null && ($carolWebhook['fallback']['channel'] ?? '') === 'sms' && str_contains((string)($carolWebhook['fallback']['message'] ?? ''), 'Carol Three'), 'Unreachable fallback payload missing on Carol webhook');
+check($aliceWebhook === null || !isset($aliceWebhook['fallback']), 'Answered call must not emit unreachable fallback');
+AutoDialerService::$nowProvider = null;
+
+echo "OK: 1.5.0 schedule window, DNC & opt-out, Press-1 DTMF, CPM pacing, Caller ID pool, smart retries, attempt history and fallback\n";
 echo "OK: package bootstrap, real schema, campaign pacing, stale callbacks, hangup, endpoint access, campaign names and AI campaigns\n";

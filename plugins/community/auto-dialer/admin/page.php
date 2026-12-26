@@ -43,8 +43,19 @@ if (!$adManagerView) {
     }
 }
 
-/** Number source, managers and result fields: the same on the new-campaign form and a campaign's settings. */
-$adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adWriteQueries, $adUsers, $adRoles): string {
+$soundOptions = [];
+try {
+    foreach ($db->query("SELECT title, audio_file FROM pbx_announcements WHERE audio_file IS NOT NULL AND audio_file != '' ORDER BY title ASC")->fetchAll(PDO::FETCH_ASSOC) ?: [] as $snd) {
+        $soundOptions[] = [
+            'file'  => str_replace('custom/', '', (string)$snd['audio_file']),
+            'title' => (string)$snd['title'],
+        ];
+    }
+} catch (\Throwable $e) {
+}
+
+/** Calling window, pacing, Caller ID pool, Press-1/DTMF, smart retries, fallback, source, managers and results. */
+$adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adWriteQueries, $adUsers, $adRoles, $soundOptions): string {
     $querySelect = static function (string $name, string $selected, array $list) use ($h, $isTr): string {
         $o = '<select name="' . $name . '" class="form-control"><option value="">' . ($isTr ? '— Yok —' : '— None —') . '</option>';
         foreach ($list as $q) {
@@ -54,9 +65,131 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adW
         }
         return $o . '</select>';
     };
+    $digitSelect = static function (string $name, string $selected, string $emptyLabel) use ($h): string {
+        $o = '<select name="' . $name . '" class="form-control"><option value="">' . $h($emptyLabel) . '</option>';
+        foreach (['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '*', '#'] as $d) {
+            $o .= '<option value="' . $h($d) . '"' . ($selected === $d ? ' selected' : '') . '>' . $h($d) . '</option>';
+        }
+        return $o . '</select>';
+    };
     $mu = array_filter(explode(',', (string)$ext['manager_users']));
     $mr = array_filter(explode(',', (string)$ext['manager_roles']));
+    $schedDays = array_filter(explode(',', AutoDialerCampaignPolicy::normalizeDays($ext['schedule_days'] ?? '')));
+    $dayLabels = $isTr
+        ? ['1' => 'Pzt', '2' => 'Sal', '3' => 'Çar', '4' => 'Per', '5' => 'Cum', '6' => 'Cmt', '7' => 'Paz']
+        : ['1' => 'Mon', '2' => 'Tue', '3' => 'Wed', '4' => 'Thu', '5' => 'Fri', '6' => 'Sat', '7' => 'Sun'];
     ob_start(); ?>
+    <div class="u-mt-12 u-pb-12 u-border-bottom-1-solid-border-color">
+        <div class="u-fw-700 u-mb-8"><i class="fas fa-calendar-clock u-primary"></i> <?php echo $isTr ? 'Çalışma Saatleri ve Zamanlama Penceresi' : 'Calling Window &amp; Schedule'; ?></div>
+        <div class="form-group">
+            <label class="form-label"><?php echo $isTr ? 'Arama Günleri (boş = her gün)' : 'Allowed Days (empty = every day)'; ?></label>
+            <div class="u-flex-gap u-wrap">
+                <?php foreach ($dayLabels as $dNum => $dLabel): ?>
+                    <label class="u-d-inline-flex u-ai-center u-gap-6 u-pointer">
+                        <input type="checkbox" name="schedule_days[]" value="<?php echo $dNum; ?>" <?php echo in_array((string)$dNum, $schedDays, true) ? 'checked' : ''; ?>>
+                        <span><?php echo $h($dLabel); ?></span>
+                    </label>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <div class="u-grid-2">
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Günlük Başlangıç Saati' : 'Daily Start Time'; ?></label>
+                <input type="time" name="schedule_start_time" class="form-control" value="<?php echo $h($ext['schedule_start_time'] ?? ''); ?>">
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Günlük Bitiş Saati' : 'Daily End Time'; ?></label>
+                <input type="time" name="schedule_end_time" class="form-control" value="<?php echo $h($ext['schedule_end_time'] ?? ''); ?>">
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Kampanya Başlangıç Tarihi' : 'Campaign Start Date'; ?></label>
+                <input type="date" name="schedule_start_date" class="form-control" value="<?php echo $h($ext['schedule_start_date'] ?? ''); ?>">
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Kampanya Bitiş Tarihi' : 'Campaign End Date'; ?></label>
+                <input type="date" name="schedule_end_date" class="form-control" value="<?php echo $h($ext['schedule_end_date'] ?? ''); ?>">
+            </div>
+        </div>
+    </div>
+
+    <div class="u-mt-12 u-pb-12 u-border-bottom-1-solid-border-color">
+        <div class="u-fw-700 u-mb-8"><i class="fas fa-gauge-high u-primary"></i> <?php echo $isTr ? 'Arama Hızı (CPM), Caller ID Havuzu ve Akıllı Tekrar Arama' : 'Rate Limit (CPM), Caller ID Pool &amp; Smart Retries'; ?></div>
+        <div class="u-grid-2">
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Dakika Başı Maks. Arama (CPM, 0 = sınırsız)' : 'Max Calls Per Minute (CPM, 0 = unlimited)'; ?></label>
+                <input type="number" name="max_cpm" class="form-control" min="0" max="600" value="<?php echo (int)($ext['max_cpm'] ?? 0); ?>">
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Caller ID Havuzu (Rotasyon — virgül veya satırla)' : 'Caller ID Pool (Round-robin — comma or newline separated)'; ?></label>
+                <textarea name="caller_id_pool" class="form-control" rows="2" placeholder="08501234501&#10;08501234502"><?php echo $h($ext['caller_id_pool'] ?? ''); ?></textarea>
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Meşgul (BUSY) Tekrar Bekleme (sn, 0 = varsayılan)' : 'Retry Delay on BUSY (sec, 0 = default)'; ?></label>
+                <input type="number" name="retry_busy_sec" class="form-control" min="0" max="86400" value="<?php echo (int)($ext['retry_busy_sec'] ?? 0); ?>">
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Cevapsız (NOANSWER) Tekrar Bekleme (sn, 0 = varsayılan)' : 'Retry Delay on NOANSWER (sec, 0 = default)'; ?></label>
+                <input type="number" name="retry_noanswer_sec" class="form-control" min="0" max="86400" value="<?php echo (int)($ext['retry_noanswer_sec'] ?? 0); ?>">
+            </div>
+        </div>
+        <label class="u-check-label">
+            <input type="checkbox" name="retry_machine" value="1" class="u-check" <?php echo !empty($ext['retry_machine']) ? 'checked' : ''; ?>>
+            <span><?php echo $isTr ? 'Telesekreter (MACHINE + Kapat) tespit edilirse tekrar dene' : 'Retry when AMD detects Answering Machine (with Hangup action)'; ?></span>
+        </label>
+    </div>
+
+    <div class="u-mt-12 u-pb-12 u-border-bottom-1-solid-border-color">
+        <div class="u-fw-700 u-mb-8"><i class="fas fa-hashtag u-primary"></i> <?php echo $isTr ? 'Press-1 / Etkileşimli DTMF ve Çağrı İçi DNC Çıkışı' : 'Press-1 / Interactive DTMF &amp; In-Call DNC Opt-Out'; ?></div>
+        <div class="form-group">
+            <label class="u-check-label">
+                <input type="checkbox" name="dtmf_enabled" value="1" class="u-check" <?php echo !empty($ext['dtmf_enabled']) ? 'checked' : ''; ?>>
+                <span><?php echo $isTr ? 'Canlı cevapta ses kaydı çal ve basılan tuşu kaydet (Press-1 / Anket / Opt-Out)' : 'Play prompt on human answer and capture keypress (Press-1 / Survey / Opt-Out)'; ?></span>
+            </label>
+        </div>
+        <div class="u-grid-2">
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Etkileşimli Ses Kaydı' : 'Interactive Prompt Sound'; ?></label>
+                <select name="dtmf_sound" class="form-control">
+                    <option value=""><?php echo $isTr ? '— Bip (Varsayılan) —' : '— Beep (Default) —'; ?></option>
+                    <?php foreach ($soundOptions as $so): ?>
+                        <option value="<?php echo $h($so['file']); ?>" <?php echo ((string)($ext['dtmf_sound'] ?? '') === $so['file']) ? 'selected' : ''; ?>><?php echo $h($so['title'] . ' (' . $so['file'] . ')'); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Tuş Bekleme Süresi (sn)' : 'Keypress Timeout (sec)'; ?></label>
+                <input type="number" name="dtmf_timeout_sec" class="form-control" min="3" max="30" value="<?php echo (int)($ext['dtmf_timeout_sec'] ?? 8); ?>">
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Hedefe Bağlama Tuşu (boş = yalnız anket/kayıt)' : 'Connect-to-Destination Digit (blank = survey-only)'; ?></label>
+                <?php echo $digitSelect('dtmf_connect_digit', (string)($ext['dtmf_connect_digit'] ?? ''), $isTr ? '— Yok (Yalnız Tuş Kaydet) —' : '— None (Survey Only) —'); ?>
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'DNC Kara Listeye Ekleme Tuşu (Opt-Out)' : 'DNC Opt-Out Digit'; ?></label>
+                <?php echo $digitSelect('dtmf_optout_digit', (string)($ext['dtmf_optout_digit'] ?? ''), $isTr ? '— Kapalı —' : '— Disabled —'); ?>
+            </div>
+        </div>
+    </div>
+
+    <div class="u-mt-12 u-pb-12 u-border-bottom-1-solid-border-color">
+        <div class="u-fw-700 u-mb-8"><i class="fas fa-paper-plane u-primary"></i> <?php echo $isTr ? 'Ulaşılamayan Çağrı Fallback (Webhook / SMS / WhatsApp)' : 'Unreachable Call Fallback (Webhook / SMS / WhatsApp)'; ?></div>
+        <div class="u-grid-2">
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Fallback Kanalı' : 'Fallback Channel'; ?></label>
+                <select name="fallback_channel" class="form-control">
+                    <option value=""><?php echo $isTr ? '— Kapalı —' : '— Disabled —'; ?></option>
+                    <option value="webhook" <?php echo ((string)($ext['fallback_channel'] ?? '') === 'webhook') ? 'selected' : ''; ?>>Webhook (n8n / CRM)</option>
+                    <option value="sms" <?php echo ((string)($ext['fallback_channel'] ?? '') === 'sms') ? 'selected' : ''; ?>>SMS (autodial.result → fallback.channel=sms)</option>
+                    <option value="whatsapp" <?php echo ((string)($ext['fallback_channel'] ?? '') === 'whatsapp') ? 'selected' : ''; ?>>WhatsApp (autodial.result → fallback.channel=whatsapp)</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Fallback Mesaj Şablonu ({name}, {phone}, {notes}, {result})' : 'Fallback Message Template ({name}, {phone}, {notes}, {result})'; ?></label>
+                <textarea name="fallback_template" class="form-control" rows="2" placeholder="<?php echo $isTr ? 'Merhaba {name}, size ulaşamadık. {notes}' : 'Hello {name}, we could not reach you. {notes}'; ?>"><?php echo $h($ext['fallback_template'] ?? ''); ?></textarea>
+            </div>
+        </div>
+    </div>
+
     <div class="u-grid-2 u-mt-12">
         <div class="form-group">
             <label class="form-label"><?php echo $isTr ? 'Numaralar nereden' : 'Numbers from'; ?></label>
@@ -106,7 +239,7 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adW
     <div class="form-group">
         <label class="form-label"><?php echo $isTr ? 'Sonucu geri yaz: kayıtlı yazma sorgusu (opsiyonel)' : 'Write the result back: saved write query (optional)'; ?></label>
         <?php echo $querySelect('writeback_key', (string)($ext['writeback_key'] ?? ''), $adWriteQueries); ?>
-        <small class="u-hint">:result :attempts :duration :amd :agent :called_at :campaign :phone :name :external_id</small>
+        <small class="u-hint">:result :attempts :duration :amd :dtmf :agent :called_at :campaign :phone :name :external_id :fallback_message</small>
     </div>
     <?php if (!empty($ext['legacy_read_unmatched']) || !empty($ext['legacy_write_unmatched'])): ?>
         <div class="alert alert-warning u-mb-12 u-fs-12">
@@ -131,6 +264,14 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adW
     <?php return (string)ob_get_clean();
 };
 $campaignNumbers = $selectedCampaign ? AutoDialerService::listNumbers($selectedCampId, reviewFirst: true) : [];
+$campaignAttempts = $selectedCampaign ? AutoDialerService::listAttempts($selectedCampId, 100) : [];
+$adCampaignExtMap = [];
+foreach ($campaigns as $cRow) {
+    $adCampaignExtMap[(int)$cRow['id']] = AutoDialerService::campaignExt((int)$cRow['id']);
+}
+$dncSearch = trim((string)($_GET['dnc_q'] ?? ''));
+$dncEntries = !$adManagerView ? AutoDialerService::listDnc(500, $dncSearch) : [];
+$dncTotal = !$adManagerView ? AutoDialerService::countDnc() : 0;
 
 // Load destination options from PBX tables
 $destOptions = [
@@ -179,28 +320,22 @@ try {
 } catch (\Throwable $e) {
 }
 
-$soundOptions = [];
-try {
-    foreach ($db->query("SELECT title, audio_file FROM pbx_announcements WHERE audio_file IS NOT NULL AND audio_file != '' ORDER BY title ASC")->fetchAll(PDO::FETCH_ASSOC) ?: [] as $snd) {
-        $soundOptions[] = [
-            'file'  => str_replace('custom/', '', (string)$snd['audio_file']),
-            'title' => (string)$snd['title'],
-        ];
-    }
-} catch (\Throwable $e) {
-}
-
 $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
 if (!$adManagerView) {
     $pluginTabs = [
         'ad-create' => ['label' => $isTr ? 'Yeni Kampanya' : 'New Campaign', 'icon' => 'fa-plus'],
         'ad-campaigns' => ['label' => $isTr ? 'Kampanyalar' : 'Campaigns', 'icon' => 'fa-bullhorn'],
+        'ad-dnc' => ['label' => $isTr ? 'DNC Kara Liste' : 'DNC List', 'icon' => 'fa-ban'],
     ];
     if ($selectedCampaign) {
         $pluginTabs['ad-results'] = ['label' => $isTr ? 'Numaralar ve Sonuçlar' : 'Numbers & Results', 'icon' => 'fa-address-book'];
         if (isset($_GET['campaign_id'])) {
             $pluginDefaultTab = 'ad-results';
         }
+    }
+    $postedAction = (string)($_POST['autodial_action'] ?? '');
+    if (isset($_GET['dnc_q']) || in_array($postedAction, ['add_dnc', 'import_dnc', 'delete_dnc'], true)) {
+        $pluginDefaultTab = 'ad-dnc';
     }
 }
 ?>
@@ -364,6 +499,10 @@ if (!$adManagerView) {
                         <?php
                         $cid = (int)$c['id'];
                         $st = (string)$c['status'];
+                        $cext = $adCampaignExtMap[$cid] ?? AutoDialerService::campaignExt($cid);
+                        $inSchedule = AutoDialerCampaignPolicy::isWithinSchedule($cext);
+                        $schedLabel = AutoDialerCampaignPolicy::scheduleSummary($cext, $isTr);
+                        $poolCount = count(AutoDialerCampaignPolicy::parseCallerIdPool((string)($cext['caller_id_pool'] ?? '')));
                         $badgeClass = $st === 'running' ? 'badge-success' : ($st === 'completed' ? 'badge-info' : 'badge-warning');
                         ?>
                         <tr <?php echo $cid === $selectedCampId ? 'class="active"' : ''; ?>>
@@ -374,12 +513,27 @@ if (!$adManagerView) {
                                 <?php if (isset($adLegacyUnmatched[$cid])): ?>
                                     <span class="badge badge-warning u-ml-4"><?php echo $isTr ? 'Sorgu eşlenmedi' : 'Unmapped SQL'; ?></span>
                                 <?php endif; ?>
+                                <?php if (!empty($cext['dtmf_enabled'])): ?>
+                                    <span class="badge badge-info u-ml-4">DTMF<?php echo ($cext['dtmf_connect_digit'] ?? '') !== '' ? ' (' . $h($cext['dtmf_connect_digit']) . ')' : ''; ?></span>
+                                <?php endif; ?>
                                 <div class="text-muted u-fs-11">
                                     <?php echo $isTr ? 'Eşzamanlı:' : 'Concurrent:'; ?> <?php echo (int)$c['max_concurrent']; ?> |
                                     <?php echo $isTr ? 'Tekrar:' : 'Retries:'; ?> <?php echo (int)$c['max_retries']; ?>
+                                    <?php if ((int)($cext['max_cpm'] ?? 0) > 0): ?>
+                                        | CPM: <?php echo (int)$cext['max_cpm']; ?>
+                                    <?php endif; ?>
+                                    <?php if ($poolCount > 0): ?>
+                                        | CID: <?php echo $poolCount; ?>
+                                    <?php endif; ?>
+                                    | <?php echo $h($schedLabel); ?>
                                 </div>
                             </td>
-                            <td><span class="badge <?php echo $badgeClass; ?>"><?php echo $h(strtoupper($st)); ?></span></td>
+                            <td>
+                                <span class="badge <?php echo $badgeClass; ?>"><?php echo $h(strtoupper($st)); ?></span>
+                                <?php if ($st === 'running' && !$inSchedule): ?>
+                                    <span class="badge badge-warning"><?php echo $isTr ? 'Saat dışı' : 'Outside window'; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td><code><?php echo $h($c['dest_type'] . ':' . $c['dest_id']); ?></code></td>
                             <td>
                                 <?php if (!empty($c['amd_enabled'])): ?>
@@ -412,6 +566,12 @@ if (!$adManagerView) {
                                 <?php endif; ?>
                                 <span class="badge badge-success" title="Human"><?php echo (int)$c['human_count']; ?> HUMAN</span>
                                 <span class="badge badge-info" title="Machine"><?php echo (int)$c['machine_count']; ?> MACHINE</span>
+                                <?php if ((int)($c['dtmf_count'] ?? 0) > 0): ?>
+                                    <span class="badge badge-primary" title="DTMF"><?php echo (int)$c['dtmf_count']; ?> DTMF</span>
+                                <?php endif; ?>
+                                <?php if ((int)($c['dnc_count'] ?? 0) > 0): ?>
+                                    <span class="badge badge-secondary" title="DNC"><?php echo (int)$c['dnc_count']; ?> DNC</span>
+                                <?php endif; ?>
                                 <span class="badge badge-danger" title="Failed"><?php echo (int)$c['failed_count']; ?> <?php echo $isTr ? 'hata' : 'failed'; ?></span>
                             </td>
                             <td>
@@ -472,6 +632,90 @@ if (!$adManagerView) {
     <?php echo uiTableClose(); ?>
 </section>
 
+<?php if (!$adManagerView): ?>
+<section id="ad-dnc" class="u-pt-16 u-mb-20">
+    <h2 class="u-fs-16 u-m-0-0-12">
+        <?php echo $isTr ? 'DNC (Do Not Call / Kara Liste)' : 'DNC (Do Not Call Suppression List)'; ?>
+        <span class="badge badge-secondary u-fs-11 u-ml-8"><?php echo (int)$dncTotal; ?></span>
+    </h2>
+
+    <div class="u-grid-2 u-mb-16 u-pb-16 u-border-bottom-1-solid-border-color">
+        <form method="POST">
+            <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+            <input type="hidden" name="autodial_action" value="add_dnc">
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Tek Numara Ekle *' : 'Add Single Number *'; ?></label>
+                <input type="text" name="dnc_phone" class="form-control" placeholder="+905321112233" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Neden (Opsiyonel)' : 'Reason (Optional)'; ?></label>
+                <input type="text" name="dnc_reason" class="form-control" placeholder="<?php echo $isTr ? 'Müşteri talebi / KVKK' : 'Customer opt-out request'; ?>">
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">
+                <i class="fas fa-ban"></i> <?php echo $isTr ? 'Ekle' : 'Add'; ?>
+            </button>
+        </form>
+
+        <form method="POST" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+            <input type="hidden" name="autodial_action" value="import_dnc">
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'Toplu DNC Ekle (Numara, Neden)' : 'Bulk Import DNC (Number, Reason)'; ?></label>
+                <textarea name="dnc_bulk" class="form-control" rows="2" placeholder="+905321112233, Talep&#10;+905442223344, KVKK"></textarea>
+            </div>
+            <div class="form-group">
+                <label class="form-label"><?php echo $isTr ? 'veya CSV Dosyası' : 'or Upload CSV File'; ?></label>
+                <input type="file" name="dnc_csv" accept=".csv,.txt" class="form-control">
+            </div>
+            <button type="submit" class="btn btn-secondary btn-sm">
+                <i class="fas fa-upload"></i> <?php echo $isTr ? 'İçe Aktar' : 'Import'; ?>
+            </button>
+        </form>
+    </div>
+
+    <form method="GET" action="<?php echo $adBase; ?>#ad-dnc" class="u-flex-gap u-wrap u-mb-12">
+        <input type="text" name="dnc_q" class="form-control u-maxw-300" value="<?php echo $h($dncSearch); ?>" placeholder="<?php echo $isTr ? 'Numara veya neden ara...' : 'Search phone or reason...'; ?>">
+        <button type="submit" class="btn btn-secondary btn-sm"><i class="fas fa-search"></i> <?php echo $isTr ? 'Ara' : 'Search'; ?></button>
+        <?php if ($dncSearch !== ''): ?>
+            <a href="<?php echo $adBase; ?>#ad-dnc" class="btn btn-secondary btn-sm"><?php echo $isTr ? 'Temizle' : 'Clear'; ?></a>
+        <?php endif; ?>
+    </form>
+
+    <?php echo uiTableOpen([
+        $isTr ? 'Telefon' : 'Phone',
+        $isTr ? 'Neden' : 'Reason',
+        $isTr ? 'Kaynak' : 'Source',
+        $isTr ? 'Kampanya' : 'Campaign',
+        $isTr ? 'Eklenme Tarihi' : 'Added At',
+        $isTr ? 'İşlemler' : 'Actions',
+    ]); ?>
+        <?php if (empty($dncEntries)): ?>
+            <?php echo uiTableEmptyRow(6, $isTr ? 'DNC kara listesinde kayıt yok.' : 'No numbers in the DNC suppression list.', 'fa-ban'); ?>
+        <?php else: ?>
+            <?php foreach ($dncEntries as $d): ?>
+                <tr>
+                    <td><strong><code><?php echo $h($d['phone_number']); ?></code></strong></td>
+                    <td><?php echo $h($d['reason'] ?: '—'); ?></td>
+                    <td><span class="badge <?php echo $d['source'] === 'opt_out' ? 'badge-warning' : 'badge-secondary'; ?>"><?php echo $h(strtoupper((string)$d['source'])); ?></span></td>
+                    <td><?php echo !empty($d['campaign_id']) ? '#' . (int)$d['campaign_id'] : '—'; ?></td>
+                    <td class="u-fs-12"><?php echo $h($d['created_at'] ?? '—'); ?></td>
+                    <td>
+                        <form method="POST" class="u-m-0" onsubmit="return confirm('<?php echo $isTr ? 'Numara DNC listesinden kaldırılsın mı?' : 'Remove number from DNC list?'; ?>');">
+                            <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                            <input type="hidden" name="autodial_action" value="delete_dnc">
+                            <input type="hidden" name="dnc_id" value="<?php echo (int)$d['id']; ?>">
+                            <button type="submit" class="btn btn-danger btn-sm" title="<?php echo $isTr ? 'Sil' : 'Delete'; ?>">
+                                <i class="fas fa-trash"></i>
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+        <?php endif; ?>
+    <?php echo uiTableClose(); ?>
+</section>
+<?php endif; ?>
+
 <?php if ($selectedCampaign): ?>
 <section id="ad-results" class="u-pt-16 u-mb-20">
     <h2 class="u-fs-16 u-m-0-0-12">
@@ -506,7 +750,7 @@ if (!$adManagerView) {
     <?php endif; ?>
     <?php if (!$adManagerView): ?>
         <details class="u-p-12"<?php echo (!empty($selectedExt['legacy_read_unmatched']) || !empty($selectedExt['legacy_write_unmatched'])) ? ' open' : ''; ?>>
-            <summary class="u-fw-700"><i class="fas fa-sliders u-primary"></i> <?php echo $isTr ? 'Kaynak, yöneticiler ve sonuçlar' : 'Source, managers and results'; ?></summary>
+            <summary class="u-fw-700"><i class="fas fa-sliders u-primary"></i> <?php echo $isTr ? 'Zamanlama, hız, DTMF, fallback, kaynak ve yöneticiler' : 'Schedule, pacing, DTMF, fallback, source &amp; managers'; ?></summary>
             <form method="POST">
                 <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                 <input type="hidden" name="autodial_action" value="save_campaign_ext">
@@ -547,19 +791,21 @@ if (!$adManagerView) {
         $isTr ? 'Çağrı Sonucu' : 'Call Result',
         $isTr ? 'AMD Sonucu' : 'AMD Status',
         $isTr ? 'AMD Nedeni' : 'AMD Cause',
+        'DTMF',
         $isTr ? 'Temsilci' : 'Agent',
         $isTr ? 'Süre (sn)' : 'Duration (s)',
         $isTr ? 'Son Deneme' : 'Last Attempt',
     ]); ?>
                 <?php if (empty($campaignNumbers)): ?>
-                    <?php echo uiTableEmptyRow(11, $isTr ? 'Bu kampanyada henüz numara yok.' : 'No numbers in this campaign yet.', 'fa-list'); ?>
+                    <?php echo uiTableEmptyRow(12, $isTr ? 'Bu kampanyada henüz numara yok.' : 'No numbers in this campaign yet.', 'fa-list'); ?>
                 <?php else: ?>
                     <?php foreach ($campaignNumbers as $n): ?>
                         <?php
                         $nSt = (string)$n['status'];
-                        $nBadge = $nSt === 'completed' ? 'badge-success' : ($nSt === 'failed' ? 'badge-danger' : (in_array($nSt, ['dialing', 'answered'], true) ? 'badge-info' : 'badge-warning'));
+                        $nBadge = $nSt === 'completed' ? 'badge-success' : ($nSt === 'failed' ? 'badge-danger' : ($nSt === 'dnc' ? 'badge-secondary' : (in_array($nSt, ['dialing', 'answered'], true) ? 'badge-info' : 'badge-warning')));
                         $amdSt = (string)$n['amd_status'];
                         $amdBadge = $amdSt === 'HUMAN' ? 'badge-success' : ($amdSt === 'MACHINE' ? 'badge-warning' : 'badge-secondary');
+                        $dtmfVal = (string)($n['dtmf_digit'] ?? '');
                         ?>
                         <tr>
                             <td>#<?php echo (int)$n['id']; ?></td>
@@ -597,6 +843,13 @@ if (!$adManagerView) {
                                 <?php endif; ?>
                             </td>
                             <td class="u-fs-11"><code><?php echo $h($n['amd_cause'] ?: '—'); ?></code></td>
+                            <td>
+                                <?php if ($dtmfVal !== ''): ?>
+                                    <span class="badge <?php echo $dtmfVal === 'TIMEOUT' ? 'badge-secondary' : 'badge-primary'; ?>"><?php echo $h($dtmfVal); ?></span>
+                                <?php else: ?>
+                                    —
+                                <?php endif; ?>
+                            </td>
                             <td><?php echo $h($n['agent'] ?: '—'); ?></td>
                             <td><?php echo (int)$n['duration']; ?>s</td>
                             <td class="u-fs-12"><?php echo $h($n['last_attempt_at'] ?: '—'); ?></td>
@@ -604,6 +857,41 @@ if (!$adManagerView) {
                     <?php endforeach; ?>
                 <?php endif; ?>
     <?php echo uiTableClose(); ?>
+
+    <?php if (!empty($campaignAttempts)): ?>
+    <details class="u-mt-16">
+        <summary class="u-fw-700"><i class="fas fa-clock-rotate-left u-primary"></i> <?php echo $isTr ? 'Arama Deneme Geçmişi (Son 100)' : 'Call Attempt History (Last 100)'; ?></summary>
+        <div class="u-mt-12">
+        <?php echo uiTableOpen([
+            $isTr ? 'Telefon' : 'Phone',
+            $isTr ? 'Deneme' : 'Attempt',
+            'Caller ID',
+            $isTr ? 'Durum' : 'Status',
+            $isTr ? 'Sonuç' : 'Result',
+            'AMD',
+            'DTMF',
+            $isTr ? 'Temsilci' : 'Agent',
+            $isTr ? 'Süre' : 'Duration',
+            $isTr ? 'Başlangıç' : 'Started',
+        ]); ?>
+            <?php foreach ($campaignAttempts as $att): ?>
+                <tr>
+                    <td><code><?php echo $h($att['phone_number'] ?? ('#' . (int)$att['number_id'])); ?></code></td>
+                    <td>#<?php echo (int)$att['attempt_no']; ?></td>
+                    <td><code><?php echo $h($att['caller_id_used'] ?: '—'); ?></code></td>
+                    <td><span class="badge badge-secondary"><?php echo $h(strtoupper((string)$att['status'])); ?></span></td>
+                    <td><code><?php echo $h($att['call_result'] ?: '—'); ?></code></td>
+                    <td><?php echo $h($att['amd_status'] ?: '—'); ?></td>
+                    <td><?php echo $h($att['dtmf_digit'] ?: '—'); ?></td>
+                    <td><?php echo $h($att['agent'] ?: '—'); ?></td>
+                    <td><?php echo (int)$att['duration']; ?>s</td>
+                    <td class="u-fs-12"><?php echo $h($att['started_at'] ?? '—'); ?></td>
+                </tr>
+            <?php endforeach; ?>
+        <?php echo uiTableClose(); ?>
+        </div>
+    </details>
+    <?php endif; ?>
 </section>
 <?php endif; ?>
 

@@ -369,8 +369,14 @@ assertUpgrade(PluginSchemaMigrations::pending($db, 'auto-dialer', $ad['versions'
 
 // Verify new columns exist and legacy rows survived intact
 $cols = $db->query("SHOW COLUMNS FROM `plg_autodial_campaign_ext`")->fetchAll(PDO::FETCH_COLUMN, 0);
-assertUpgrade(in_array('query_key', $cols, true), 'auto-dialer: query_key missing after 1.3.6 upgrade');
-assertUpgrade(in_array('writeback_key', $cols, true), 'auto-dialer: writeback_key missing after 1.3.6 upgrade');
+foreach (['query_key', 'writeback_key', 'schedule_days', 'schedule_start_time', 'max_cpm', 'caller_id_pool', 'dtmf_enabled', 'dtmf_optout_digit', 'retry_busy_sec', 'fallback_channel'] as $needCol) {
+    assertUpgrade(in_array($needCol, $cols, true), "auto-dialer: {$needCol} missing after 1.3.6 upgrade");
+}
+$numCols = $db->query("SHOW COLUMNS FROM `plg_autodial_numbers`")->fetchAll(PDO::FETCH_COLUMN, 0);
+assertUpgrade(in_array('dtmf_digit', $numCols, true), 'auto-dialer: dtmf_digit missing after 1.3.6 upgrade');
+$dncExists = (int) $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'plg_autodial_dnc'")->fetchColumn();
+$attExists = (int) $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'plg_autodial_attempts'")->fetchColumn();
+assertUpgrade($dncExists === 1 && $attExists === 1, 'auto-dialer: plg_autodial_dnc or plg_autodial_attempts missing after 1.3.6 upgrade');
 
 $campCount = (int) $db->query("SELECT COUNT(*) FROM `plg_autodial_campaign_ext` WHERE `campaign_id` IN (10, 11)")->fetchColumn();
 $numCount = (int) $db->query("SELECT COUNT(*) FROM `plg_autodial_numbers` WHERE `id` IN (100, 101)")->fetchColumn();

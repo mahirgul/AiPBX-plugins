@@ -5,20 +5,22 @@
         "tr": "Otomatik Arama",
         "en": "Auto Dialer"
     },
-    "version": "1.4.3",
+    "version": "1.5.0",
     "author": "AiPBX Official Team",
     "category": "integration",
     "icon": "fas fa-phone-volume u-info",
-    "description": "Automated outbound calling campaigns with Asterisk Answering Machine Detection (AMD), queue free-agent pacing, voicemail drop, numbers from a list or an external database, campaign managers, and results by webhook or written back to your database.",
+    "description": "Automated outbound calling campaigns with Asterisk AMD, calling-window schedules, Do Not Call (DNC) suppression & opt-out, Press-1/DTMF capture, CPM pacing, Caller ID pool rotation, disposition-aware retries, queue free-agent pacing, voicemail drop, external database sources, and webhook/write-back results.",
     "description_i18n": {
-        "tr": "Asterisk Telesekreter Tespiti (AMD), kuyruk boşta operatör hız kontrolü, telesekretere sesli mesaj, numaraları listeden ya da dış veritabanından alma, kampanya yöneticileri ve sonuçları webhook ile gönderme ya da veritabanınıza geri yazma ile otomatik dış arama kampanyaları.",
-        "en": "Automated outbound calling campaigns with Asterisk Answering Machine Detection (AMD), queue free-agent pacing, voicemail drop, numbers from a list or an external database, campaign managers, and results by webhook or written back to your database."
+        "tr": "Asterisk AMD, çalışma saatleri zamanlama, DNC kara liste ve çağrı içi çıkış, Press-1/DTMF tuş yakalama, CPM hız sınırı, Caller ID havuzu rotasyonu, sonuca göre tekrar arama, kuyruk boşta operatör hız kontrolü, telesekretere ses bırakma, dış veritabanı kaynağı ve webhook/geri yazma ile otomatik dış arama kampanyaları.",
+        "en": "Automated outbound calling campaigns with Asterisk AMD, calling-window schedules, Do Not Call (DNC) suppression & opt-out, Press-1/DTMF capture, CPM pacing, Caller ID pool rotation, disposition-aware retries, queue free-agent pacing, voicemail drop, external database sources, and webhook/write-back results."
     },
     "tables": [
         "plg_autodial_campaigns",
         "plg_autodial_numbers",
         "plg_autodial_campaign_ext",
-        "plg_autodial_number_ext"
+        "plg_autodial_number_ext",
+        "plg_autodial_dnc",
+        "plg_autodial_attempts"
     ],
     "scopes": [
         "external_db.read",

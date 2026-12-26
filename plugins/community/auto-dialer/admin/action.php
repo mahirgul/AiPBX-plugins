@@ -23,7 +23,7 @@ return static function (string $slug, array $settings, bool $fromUserApp = false
     }
 
     if (!$fromUserApp && function_exists('hasModulePermission')) {
-        if ($action === 'delete_campaign' || $action === 'reset_numbers') {
+        if ($action === 'delete_campaign' || $action === 'reset_numbers' || $action === 'delete_dnc') {
             if (!hasModulePermission('plugins', 'delete')) {
                 return ['error' => t('auth.forbidden', 'Permission denied')];
             }
@@ -51,7 +51,7 @@ return static function (string $slug, array $settings, bool $fromUserApp = false
                 $out = fopen('php://output', 'w');
                 if ($out !== false) {
                     fwrite($out, "\xEF\xBB\xBF");
-                    fputcsv($out, ['ID', 'External ID', 'Phone Number', 'Contact Name', 'Notes', 'Status', 'Attempts', 'Call Result', 'AMD Status', 'AMD Cause', 'Agent', 'Duration (s)', 'Last Attempt', 'Write-back error'], ',', '"', '');
+                    fputcsv($out, ['ID', 'External ID', 'Phone Number', 'Contact Name', 'Notes', 'Status', 'Attempts', 'Call Result', 'AMD Status', 'AMD Cause', 'DTMF', 'Agent', 'Duration (s)', 'Last Attempt', 'Write-back error'], ',', '"', '');
                     foreach ($rows as $r) {
                         fputcsv($out, array_map($csvCell, [
                             $r['id'],
@@ -64,6 +64,7 @@ return static function (string $slug, array $settings, bool $fromUserApp = false
                             $r['call_result'],
                             $r['amd_status'],
                             $r['amd_cause'],
+                            $r['dtmf_digit'] ?? '',
                             $r['agent'],
                             $r['duration'],
                             $r['last_attempt_at'] ?? '',
@@ -182,6 +183,66 @@ return static function (string $slug, array $settings, bool $fromUserApp = false
                     ? "{$cnt} numara tekrar aranmak üzere sıfırlandı."
                     : "{$cnt} numbers reset to pending.",
             ];
+        }
+
+        if ($action === 'add_dnc') {
+            if ($fromUserApp) {
+                return ['error' => t('auth.forbidden', 'Permission denied')];
+            }
+            $phone = (string)($_POST['dnc_phone'] ?? '');
+            $reason = (string)($_POST['dnc_reason'] ?? '');
+            $added = AutoDialerService::addDnc($phone, $reason, 'manual');
+            if (!$added) {
+                return ['error' => $isTr ? 'Geçersiz telefon numarası veya numara zaten DNC listesinde.' : 'Invalid phone number or number is already in the DNC list.'];
+            }
+            if (function_exists('writeAuditLog')) {
+                writeAuditLog('plugins', 'autodial_dnc', 0, 'Auto-dialer DNC added: ' . AutoDialerNumberParser::normalizeDialablePhone($phone), 'create', $_SESSION['user_id'] ?? null);
+            }
+            return ['message' => $isTr ? 'Numara DNC kara listesine eklendi.' : 'Number added to the DNC suppression list.'];
+        }
+
+        if ($action === 'import_dnc') {
+            if ($fromUserApp) {
+                return ['error' => t('auth.forbidden', 'Permission denied')];
+            }
+            $text = (string)($_POST['dnc_bulk'] ?? '');
+            $reason = (string)($_POST['dnc_default_reason'] ?? '');
+            if (strlen($text) > AutoDialerNumberParser::MAX_INPUT_BYTES) {
+                throw new \InvalidArgumentException('DNC list exceeds maximum allowed size (4 MB).');
+            }
+            if (!empty($_FILES['dnc_csv']['tmp_name']) && is_uploaded_file($_FILES['dnc_csv']['tmp_name'])) {
+                $uploadSize = (int) ($_FILES['dnc_csv']['size'] ?? 0);
+                $actualSize = @filesize($_FILES['dnc_csv']['tmp_name']);
+                if ($uploadSize > AutoDialerNumberParser::MAX_INPUT_BYTES
+                    || ($actualSize !== false && $actualSize > AutoDialerNumberParser::MAX_INPUT_BYTES)
+                    || ($actualSize !== false && (strlen($text) + $actualSize + 1) > AutoDialerNumberParser::MAX_INPUT_BYTES)) {
+                    throw new \InvalidArgumentException('DNC list exceeds maximum allowed size (4 MB).');
+                }
+                $text .= "\n" . (string)file_get_contents($_FILES['dnc_csv']['tmp_name']);
+            }
+            $added = AutoDialerService::importDncFromText($text, $reason);
+            if (function_exists('writeAuditLog')) {
+                writeAuditLog('plugins', 'autodial_dnc', 0, "Auto-dialer DNC bulk import: {$added} numbers", 'create', $_SESSION['user_id'] ?? null);
+            }
+            return [
+                'message' => $isTr
+                    ? "{$added} numara DNC kara listesine eklendi."
+                    : "{$added} numbers added to the DNC suppression list.",
+            ];
+        }
+
+        if ($action === 'delete_dnc') {
+            if ($fromUserApp) {
+                return ['error' => t('auth.forbidden', 'Permission denied')];
+            }
+            $dncId = (int)($_POST['dnc_id'] ?? 0);
+            if (!AutoDialerService::removeDnc($dncId)) {
+                return ['error' => $isTr ? 'DNC kaydı bulunamadı.' : 'DNC entry not found.'];
+            }
+            if (function_exists('writeAuditLog')) {
+                writeAuditLog('plugins', 'autodial_dnc', $dncId, "Auto-dialer DNC #{$dncId} removed", 'delete', $_SESSION['user_id'] ?? null);
+            }
+            return ['message' => $isTr ? 'Numara DNC listesinden kaldırıldı.' : 'Number removed from the DNC list.'];
         }
 
         if ($action === 'delete_campaign') {

@@ -120,7 +120,8 @@ $seen = [];
 $glpi = ['enabled' => '1', 'connector' => 'glpi', 'base_url' => 'https://glpi.example.com/glpi', 'api_token' => 'usertok', 'app_token' => 'apptok'];
 $send = fake([
     'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
-    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['2' => 15]]]],
+    // As GLPI 10 answers: a user with several e-mails gets a list.
+    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['1' => 'mrossi', '2' => 15, '5' => ['m.rossi@example.com', 'Mario.Rossi@example.com']]]]],
     'POST /glpi/apirest.php/Ticket' => [201, ['id' => 321, 'message' => '']],
     'GET /glpi/apirest.php/Ticket/321' => [200, ['id' => 321, 'status' => 5]],
     'GET /glpi/apirest.php/killSession' => [200, []],
@@ -132,6 +133,10 @@ $create = array_values(array_filter($seen, static fn(array $q): bool => $q['meth
 $body = json_decode($create['body'], true);
 check(header_of($create, 'Session-Token') === 'abc123SESSION', 'GLPI uses the session');
 check($body['input']['_users_id_requester'] === 15 && $body['input']['urgency'] === 4, 'GLPI requester found by e-mail, high = urgency 4');
+$search = array_values(array_filter($seen, static fn(array $q): bool => str_contains($q['url'], '/search/User')))[0];
+parse_str((string) parse_url($search['url'], PHP_URL_QUERY), $sq);
+check(($sq['criteria'][0]['searchtype'] ?? '') === 'contains' && ($sq['criteria'][0]['value'] ?? '') === '^mario.rossi@example.com$'
+    && ($sq['criteria'][0]['field'] ?? '') === '5', 'GLPI user search: anchored "contains" on e-mails ("equals" finds nothing on GLPI 10)');
 check(str_contains($body['input']['content'], '&quot;urgent&quot;') && str_contains($body['input']['content'], '<br>'), 'GLPI content escaped HTML');
 check(end($seen)['url'] === 'https://glpi.example.com/glpi/apirest.php/killSession', 'GLPI session closed');
 $again = HelpdeskBridge::open($user, $input, $glpi, $send);
@@ -151,7 +156,25 @@ HelpdeskBridge::open($user, ['title' => 'Unknown user', 'reference' => ''] + $in
 $body = json_decode(array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'))[0]['body'], true);
 check(($body['input']['_users_id_requester_notif']['alternative_email'][0] ?? '') === 'mario.rossi@example.com', 'GLPI unknown user: e-mail as alternative requester');
 $seen = [];
+$loose = fake([
+    'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['2' => 16, '5' => 'xmario.rossi@example.com']]]],
+    'POST /glpi/apirest.php/Ticket' => [201, ['id' => 323]],
+    'GET /glpi/apirest.php/killSession' => [200, []],
+], $seen);
+HelpdeskBridge::open($user, ['title' => 'Loose match', 'reference' => ''] + $input, $glpi, $loose);
+$body = json_decode(array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'))[0]['body'], true);
+check(($body['input']['_users_id_requester'] ?? null) === 0, 'GLPI: a user whose e-mail is not exactly the requester\'s is not used');
+$seen = [];
 throws(static fn() => HelpdeskBridge::test($glpi, fake(['GET /glpi/apirest.php/initSession' => [401, ['ERROR_LOGIN_PARAMETERS_MISSING', 'bad']]], $seen)), 'refused', 'GLPI wrong token reported');
+$seen = [];
+$r = HelpdeskBridge::open($user, ['title' => 'API URL pasted', 'reference' => ''] + $input,
+    ['base_url' => 'https://glpi.example.com/glpi/apirest.php/'] + $glpi, fake([
+        'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+        'POST /glpi/apirest.php/Ticket' => [201, ['id' => 324]],
+    ], $seen));
+check($seen[0]['url'] === 'https://glpi.example.com/glpi/apirest.php/initSession'
+    && $r['ticket']['url'] === 'https://glpi.example.com/glpi/front/ticket.form.php?id=324', 'GLPI: the "URL of the API" shown by GLPI (…/apirest.php) works as the address');
 
 // --- Zammad ---------------------------------------------------------------------------
 $seen = [];

@@ -27,9 +27,18 @@ final class HelpdeskGlpi implements HelpdeskConnector
         return $h;
     }
 
+    /**
+     * GLPI's own API settings show the "URL of the API" ending in /apirest.php, so an address
+     * pasted from there is accepted too.
+     */
+    private static function base(array $cfg): string
+    {
+        return (string) preg_replace('#/apirest\.php$#i', '', rtrim((string) $cfg['base_url'], '/'));
+    }
+
     private static function api(array $cfg): string
     {
-        return rtrim((string) $cfg['base_url'], '/') . '/apirest.php';
+        return self::base($cfg) . '/apirest.php';
     }
 
     private static function open(array $cfg, callable $send): string
@@ -58,16 +67,30 @@ final class HelpdeskGlpi implements HelpdeskConnector
         if ($email === '') {
             return 0;
         }
-        // Search option 5 = e-mail, 2 = ID.
-        $q = http_build_query(['criteria' => [['field' => 5, 'searchtype' => 'equals', 'value' => $email]], 'forcedisplay' => [2], 'range' => '0-1']);
+        // Search option 5 = e-mail, 2 = ID. GLPI's "equals" only works on dropdown IDs and finds
+        // nothing on e-mails; "contains" with ^…$ anchors is an exact, case-insensitive match.
+        // The e-mail is compared again here, so a loose match can never pick another user.
+        $q = http_build_query(['criteria' => [['field' => 5, 'searchtype' => 'contains', 'value' => '^' . $email . '$']],
+            'forcedisplay' => [2, 5], 'range' => '0-9']);
         $res = $send(['method' => 'GET', 'url' => self::api($cfg) . '/search/User?' . $q, 'headers' => self::headers($cfg, $session),
             'allow_http' => ($cfg['allow_http'] ?? '') === '1']);
         if (empty($res['complete']) || (int) $res['status'] < 200 || (int) $res['status'] >= 300) {
             return 0;
         }
         $data = json_decode((string) $res['body'], true);
-        $row = is_array($data['data'] ?? null) ? ($data['data'][0] ?? null) : null;
-        return is_array($row) ? (int) ($row['2'] ?? $row[2] ?? 0) : 0;
+        foreach (is_array($data['data'] ?? null) ? $data['data'] : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            // A user with several e-mails comes back with a list.
+            $emails = is_array($row['5'] ?? null) ? $row['5'] : [$row['5'] ?? ''];
+            foreach ($emails as $candidate) {
+                if (is_scalar($candidate) && strcasecmp(trim((string) $candidate), $email) === 0) {
+                    return (int) ($row['2'] ?? 0);
+                }
+            }
+        }
+        return 0;
     }
 
     public static function create(array $ticket, array $cfg, callable $send): array
@@ -98,7 +121,7 @@ final class HelpdeskGlpi implements HelpdeskConnector
             if ($id <= 0) {
                 throw new RuntimeException('GLPI did not return the ticket number' . HelpdeskConnectorUtil::errorText($data));
             }
-            return ['id' => (string) $id, 'number' => (string) $id, 'url' => rtrim((string) $cfg['base_url'], '/') . '/front/ticket.form.php?id=' . $id];
+            return ['id' => (string) $id, 'number' => (string) $id, 'url' => self::base($cfg) . '/front/ticket.form.php?id=' . $id];
         } finally {
             self::close($cfg, $send, $session);
         }

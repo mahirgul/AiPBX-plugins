@@ -163,5 +163,14 @@
   "page.bg_ok": "Talep durumları arka planda 5 dakikada bir kontrol edilir. Son kontrol: %s (%d talep).",
   "page.bg_never": "Talep durumları arka planda 5 dakikada bir kontrol edilir; henüz kontrol yapılmadı.",
   "page.bg_paused": "Arka plandaki durum kontrolü %s tarihine kadar duraklatıldı: %s",
-  "page.bg_off": "Bu helpdesk talep durumlarını bildirmez: yalnızca bir kullanıcı istediğinde güncellenir."
+  "page.bg_off": "Bu helpdesk talep durumlarını bildirmez: yalnızca bir kullanıcı istediğinde güncellenir.",
+  "page.requester": "Talep eden",
+  "page.for_colleague": "%s için",
+  "page.for_me": "Kendim için: %s",
+  "page.colleague_no_email": "%s için santralde e-posta adresi yok: destek ekibi yanıt veremeyebilir.",
+  "page.opened_by": "Sizin için açan: %s",
+  "page.opened_for": "%s için açıldı",
+  "page.opened_for_line": "Talep, santralden %1$s tarafından %2$s için yazıldı.",
+  "page.chat_context": "Yazışma:",
+  "msg.colleague_unconfirmed": "İş arkadaşı doğrulanamadı: talebi kendiniz için açın ya da mesajdan veya aramadan yeniden başlayın."
 }

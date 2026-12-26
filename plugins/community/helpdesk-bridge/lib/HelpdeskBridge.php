@@ -107,10 +107,13 @@ final class HelpdeskBridge
      *
      * @param array<string, mixed> $user sys_users row (id, username, full_name, email, extension)
      * @param array<string, mixed> $input title, description, priority, source, reference
+     * @param array<string, mixed>|null $for the colleague the ticket is for (HelpdeskRequester::colleague()):
+     *        the requester the helpdesk sees; null when it is the user themselves
      * @return array<string, mixed>
      */
-    public static function buildTicket(array $user, array $input): array
+    public static function buildTicket(array $user, array $input, ?array $for = null): array
     {
+        $requester = $for ?? $user;
         $title = trim(preg_replace('/\s+/u', ' ', (string) ($input['title'] ?? '')) ?? '');
         $description = trim(str_replace("\r\n", "\n", (string) ($input['description'] ?? '')));
         if ($title === '' && $description !== '') {
@@ -138,10 +141,10 @@ final class HelpdeskBridge
             'source' => in_array($source, ['chat', 'call', 'manual'], true) ? $source : 'manual',
             'reference' => $reference,
             'requester' => [
-                'name' => (string) ($user['full_name'] ?? '') ?: (string) ($user['username'] ?? ''),
-                'email' => filter_var($user['email'] ?? '', FILTER_VALIDATE_EMAIL) ? (string) $user['email'] : '',
-                'login' => (string) ($user['username'] ?? ''),
-                'extension' => (string) ($user['extension'] ?? ''),
+                'name' => (string) ($requester['full_name'] ?? '') ?: (string) ($requester['username'] ?? ''),
+                'email' => filter_var($requester['email'] ?? '', FILTER_VALIDATE_EMAIL) ? (string) $requester['email'] : '',
+                'login' => (string) ($requester['username'] ?? ''),
+                'extension' => (string) ($requester['extension'] ?? ''),
             ],
         ];
     }
@@ -167,6 +170,9 @@ final class HelpdeskBridge
     /** Put an open ticket on the background check list, or take a closed one off. */
     private static function watch(array $t, int $checkedAt = 0, int $fails = 0): void
     {
+        if (!empty($t['copy_of'])) {
+            return;   // a colleague's copy follows the opener's ticket (mirror()), it is not checked itself
+        }
         $uid = (int) ($t['owner'] ?? 0);
         $key = (string) ($t['key'] ?? '');
         if ($uid <= 0 || $key === '') {
@@ -190,7 +196,7 @@ final class HelpdeskBridge
     public static function watchUnlisted(array $tickets): void
     {
         foreach ($tickets as $t) {
-            if (empty($t['closed']) && empty($t['watched']) && in_array((string) ($t['connector'] ?? ''), self::TRACKED, true)) {
+            if (empty($t['closed']) && empty($t['watched']) && empty($t['copy_of']) && in_array((string) ($t['connector'] ?? ''), self::TRACKED, true)) {
                 $t['watched'] = true;
                 $uid = (int) ($t['owner'] ?? 0);
                 $col = PluginManager::kvGet(self::SLUG, self::ticketCollection($uid), (string) $t['key']) !== null
@@ -203,18 +209,25 @@ final class HelpdeskBridge
 
     /**
      * Open a ticket for a user. The same reference (chat message, call) opens one ticket only.
+     * With $for (a colleague, checked by HelpdeskRequester) the colleague is the requester and the
+     * ticket is also listed among theirs, its state following the opener's.
      *
      * @return array{ticket: array<string, mixed>, existing: bool}
      */
-    public static function open(array $user, array $input, array $settings, ?callable $send = null): array
+    public static function open(array $user, array $input, array $settings, ?callable $send = null, ?array $for = null): array
     {
         if (($settings['enabled'] ?? '') !== '1') {
             throw new RuntimeException('Opening tickets is switched off.');
         }
         $class = self::connector($settings);
         $cfg = self::config($settings);
-        $ticket = self::buildTicket($user, $input);
         $uid = (int) ($user['id'] ?? 0);
+        $forUid = $for !== null ? (int) ($for['id'] ?? 0) : 0;
+        if ($forUid === $uid) {
+            $for = null;
+            $forUid = 0;
+        }
+        $ticket = self::buildTicket($user, $input, $for);
         $userCol = self::ticketCollection($uid);
         $refKey = $ticket['reference'] !== '' ? hash('sha256', $class::key() . '|' . $uid . '|' . $ticket['reference']) : '';
         if ($refKey !== '') {
@@ -229,7 +242,7 @@ final class HelpdeskBridge
             }
         }
         $send ??= static fn(array $req): array => HelpdeskHttp::send($req);
-        $entry = ['at' => time(), 'user' => $uid, 'extension' => $ticket['requester']['extension'], 'connector' => $class::key(),
+        $entry = ['at' => time(), 'user' => $uid, 'extension' => (string) ($user['extension'] ?? ''), 'connector' => $class::key(),
             'source' => $ticket['source'], 'title' => mb_substr($ticket['title'], 0, 80)];
         try {
             $res = $class::create($ticket, $cfg, $send);
@@ -240,16 +253,25 @@ final class HelpdeskBridge
         $key = $class::key() . '-' . preg_replace('/[^A-Za-z0-9-]/', '_', $res['id']);
         $stored = [
             'key' => $key, 'connector' => $class::key(), 'id' => $res['id'], 'number' => $res['number'], 'url' => $res['url'],
-            'owner' => $uid, 'extension' => $ticket['requester']['extension'], 'title' => $ticket['title'],
+            'owner' => $uid, 'extension' => (string) ($user['extension'] ?? ''), 'title' => $ticket['title'],
             'source' => $ticket['source'], 'reference' => $ticket['reference'], 'created_at' => time(),
             'state' => 'new', 'closed' => false, 'checked_at' => 0, 'watched' => true,
         ];
+        if ($forUid > 0) {
+            $stored['for_uid'] = $forUid;
+            $stored['for_name'] = self::label($for);
+            // The colleague's own list: the same ticket, marked as opened by someone else.
+            PluginManager::kvSet(self::SLUG, self::ticketCollection($forUid), $key, [
+                'owner' => $forUid, 'extension' => (string) ($for['extension'] ?? ''), 'copy_of' => $uid,
+                'opened_by' => self::label($user),
+            ] + $stored);
+        }
         PluginManager::kvSet(self::SLUG, $userCol, $key, $stored);
         self::watch($stored, time());
         if ($refKey !== '') {
             PluginManager::kvSet(self::SLUG, 'refs', $refKey, $key);
         }
-        self::log($entry + ['result' => 'created', 'number' => $res['number']]);
+        self::log($entry + ['result' => 'created', 'number' => $res['number']] + ($forUid > 0 ? ['for' => (string) ($for['extension'] ?? '')] : []));
         return ['ticket' => $stored, 'existing' => false];
     }
 
@@ -310,7 +332,33 @@ final class HelpdeskBridge
         $t['checked_at'] = $now ?? time();
         PluginManager::kvSet(self::SLUG, $col, $key, $t);
         self::watch($t, $t['checked_at']);
+        self::mirror($t, $key);
         return $t;
+    }
+
+    /** The other copy of a ticket opened for a colleague takes the state just read. */
+    private static function mirror(array $t, string $key): void
+    {
+        $other = (int) ($t['copy_of'] ?? $t['for_uid'] ?? 0);
+        if ($other <= 0) {
+            return;
+        }
+        $col = self::ticketCollection($other);
+        $copy = PluginManager::kvGet(self::SLUG, $col, $key)['value'] ?? null;
+        if (is_array($copy) && (int) ($copy['owner'] ?? 0) === $other) {
+            $copy['state'] = $t['state'] ?? ($copy['state'] ?? '');
+            $copy['closed'] = !empty($t['closed']);
+            $copy['checked_at'] = (int) ($t['checked_at'] ?? 0);
+            PluginManager::kvSet(self::SLUG, $col, $key, $copy);
+        }
+    }
+
+    /** "Name (ext)" for a user row. */
+    public static function label(array $u): string
+    {
+        $name = trim((string) ($u['full_name'] ?? '')) ?: (string) ($u['username'] ?? '');
+        $ext = (string) ($u['extension'] ?? '');
+        return $ext !== '' ? $name . ' (' . $ext . ')' : $name;
     }
 
     /**

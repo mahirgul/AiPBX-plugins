@@ -163,5 +163,14 @@
   "page.bg_ok": "Ärendenas status kontrolleras i bakgrunden var 5:e minut. Senaste kontroll: %s (%d ärenden).",
   "page.bg_never": "Ärendenas status kontrolleras i bakgrunden var 5:e minut; ingen kontroll har körts ännu.",
   "page.bg_paused": "Statuskontrollen i bakgrunden är pausad till %s: %s",
-  "page.bg_off": "Den här helpdesken rapporterar inte ärendenas status: den uppdateras bara när en användare ber om det."
+  "page.bg_off": "Den här helpdesken rapporterar inte ärendenas status: den uppdateras bara när en användare ber om det.",
+  "page.requester": "Beställare",
+  "page.for_colleague": "För %s",
+  "page.for_me": "För mig: %s",
+  "page.colleague_no_email": "%s har ingen e-postadress i växeln: supporten kanske inte kan svara.",
+  "page.opened_by": "Öppnat åt dig av %s",
+  "page.opened_for": "Öppnat för %s",
+  "page.opened_for_line": "Ärende skrivet av %1$s för %2$s från växeln.",
+  "page.chat_context": "Konversation:",
+  "msg.colleague_unconfirmed": "Kollegan kunde inte bekräftas: öppna ärendet för dig själv, eller börja om från meddelandet eller samtalet."
 }

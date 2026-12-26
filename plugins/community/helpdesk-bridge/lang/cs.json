@@ -163,5 +163,14 @@
   "page.bg_ok": "Stav tiketů se kontroluje na pozadí každých 5 minut. Poslední kontrola: %s (tikety: %d).",
   "page.bg_never": "Stav tiketů se kontroluje na pozadí každých 5 minut; zatím neproběhla žádná kontrola.",
   "page.bg_paused": "Kontrola stavů na pozadí je pozastavena do %s: %s",
-  "page.bg_off": "Tento helpdesk nesděluje stav tiketů: aktualizuje se jen na žádost uživatele."
+  "page.bg_off": "Tento helpdesk nesděluje stav tiketů: aktualizuje se jen na žádost uživatele.",
+  "page.requester": "Žadatel",
+  "page.for_colleague": "Pro %s",
+  "page.for_me": "Pro mě: %s",
+  "page.colleague_no_email": "%s nemá v ústředně e-mailovou adresu: helpdesk mu nemusí moci odpovědět.",
+  "page.opened_by": "Otevřel pro vás %s",
+  "page.opened_for": "Otevřeno pro %s",
+  "page.opened_for_line": "Tiket napsal %1$s pro %2$s z ústředny.",
+  "page.chat_context": "Konverzace:",
+  "msg.colleague_unconfirmed": "Kolegu se nepodařilo ověřit: otevřete tiket pro sebe, nebo začněte znovu od zprávy či hovoru."
 }

@@ -163,5 +163,14 @@
   "page.bg_ok": "Sagernes status kontrolleres i baggrunden hvert 5. minut. Seneste kontrol: %s (%d sager).",
   "page.bg_never": "Sagernes status kontrolleres i baggrunden hvert 5. minut; der er ikke kørt nogen kontrol endnu.",
   "page.bg_paused": "Statuskontrollen i baggrunden er sat på pause indtil %s: %s",
-  "page.bg_off": "Dette helpdesk oplyser ikke sagernes status: den opdateres kun, når en bruger beder om det."
+  "page.bg_off": "Dette helpdesk oplyser ikke sagernes status: den opdateres kun, når en bruger beder om det.",
+  "page.requester": "Anmoder",
+  "page.for_colleague": "For %s",
+  "page.for_me": "For mig: %s",
+  "page.colleague_no_email": "%s har ingen e-mailadresse i omstillingen: helpdesken kan muligvis ikke svare.",
+  "page.opened_by": "Oprettet for dig af %s",
+  "page.opened_for": "Oprettet for %s",
+  "page.opened_for_line": "Sag skrevet af %1$s for %2$s fra omstillingen.",
+  "page.chat_context": "Samtale:",
+  "msg.colleague_unconfirmed": "Kollegaen kunne ikke bekræftes: opret sagen for dig selv, eller start igen fra beskeden eller opkaldet."
 }

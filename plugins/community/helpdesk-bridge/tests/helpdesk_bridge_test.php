@@ -120,7 +120,8 @@ $seen = [];
 $glpi = ['enabled' => '1', 'connector' => 'glpi', 'base_url' => 'https://glpi.example.com/glpi', 'api_token' => 'usertok', 'app_token' => 'apptok'];
 $send = fake([
     'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
-    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['2' => 15]]]],
+    // As GLPI 10 answers: a user with several e-mails gets a list.
+    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['1' => 'mrossi', '2' => 15, '5' => ['m.rossi@example.com', 'Mario.Rossi@example.com']]]]],
     'POST /glpi/apirest.php/Ticket' => [201, ['id' => 321, 'message' => '']],
     'GET /glpi/apirest.php/Ticket/321' => [200, ['id' => 321, 'status' => 5]],
     'GET /glpi/apirest.php/killSession' => [200, []],
@@ -132,7 +133,12 @@ $create = array_values(array_filter($seen, static fn(array $q): bool => $q['meth
 $body = json_decode($create['body'], true);
 check(header_of($create, 'Session-Token') === 'abc123SESSION', 'GLPI uses the session');
 check($body['input']['_users_id_requester'] === 15 && $body['input']['urgency'] === 4, 'GLPI requester found by e-mail, high = urgency 4');
+$search = array_values(array_filter($seen, static fn(array $q): bool => str_contains($q['url'], '/search/User')))[0];
+parse_str((string) parse_url($search['url'], PHP_URL_QUERY), $sq);
+check(($sq['criteria'][0]['searchtype'] ?? '') === 'contains' && ($sq['criteria'][0]['value'] ?? '') === '^mario.rossi@example.com$'
+    && ($sq['criteria'][0]['field'] ?? '') === '5', 'GLPI user search: anchored "contains" on e-mails ("equals" finds nothing on GLPI 10)');
 check(str_contains($body['input']['content'], '&quot;urgent&quot;') && str_contains($body['input']['content'], '<br>'), 'GLPI content escaped HTML');
+check(str_ends_with($body['input']['content'], '— Mario Rossi (mario.rossi@example.com) · ☎ 1002'), 'GLPI: the extension follows the text');
 check(end($seen)['url'] === 'https://glpi.example.com/glpi/apirest.php/killSession', 'GLPI session closed');
 $again = HelpdeskBridge::open($user, $input, $glpi, $send);
 check($again['existing'] === true && $again['ticket']['number'] === '321', 'same chat message opens one ticket only');
@@ -151,7 +157,29 @@ HelpdeskBridge::open($user, ['title' => 'Unknown user', 'reference' => ''] + $in
 $body = json_decode(array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'))[0]['body'], true);
 check(($body['input']['_users_id_requester_notif']['alternative_email'][0] ?? '') === 'mario.rossi@example.com', 'GLPI unknown user: e-mail as alternative requester');
 $seen = [];
+$loose = fake([
+    'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['2' => 16, '5' => 'xmario.rossi@example.com']]]],
+    'POST /glpi/apirest.php/Ticket' => [201, ['id' => 323]],
+    'GET /glpi/apirest.php/killSession' => [200, []],
+], $seen);
+HelpdeskBridge::open($user, ['title' => 'Loose match', 'reference' => ''] + $input, $glpi, $loose);
+$body = json_decode(array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'))[0]['body'], true);
+check(($body['input']['_users_id_requester'] ?? null) === 0, 'GLPI: a user whose e-mail is not exactly the requester\'s is not used');
+$seen = [];
 throws(static fn() => HelpdeskBridge::test($glpi, fake(['GET /glpi/apirest.php/initSession' => [401, ['ERROR_LOGIN_PARAMETERS_MISSING', 'bad']]], $seen)), 'refused', 'GLPI wrong token reported');
+$glpiSession = ['GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']], 'GET /glpi/apirest.php/killSession' => [200, []]];
+check(HelpdeskBridge::test($glpi, fake($glpiSession + ['GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 3]]], $seen)) === 'GLPI accepted the tokens.', 'GLPI test: tokens and user search');
+check(str_contains(HelpdeskBridge::test($glpi, fake($glpiSession + ['GET /glpi/apirest.php/search/User' => [401, ['ERROR_RIGHT_MISSING', 'no right']]], $seen)), 'cannot read users'),
+    'GLPI test: a user that cannot read users is reported (requesters would silently become e-mails)');
+$seen = [];
+$r = HelpdeskBridge::open($user, ['title' => 'API URL pasted', 'reference' => ''] + $input,
+    ['base_url' => 'https://glpi.example.com/glpi/apirest.php/'] + $glpi, fake([
+        'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+        'POST /glpi/apirest.php/Ticket' => [201, ['id' => 324]],
+    ], $seen));
+check($seen[0]['url'] === 'https://glpi.example.com/glpi/apirest.php/initSession'
+    && $r['ticket']['url'] === 'https://glpi.example.com/glpi/front/ticket.form.php?id=324', 'GLPI: the "URL of the API" shown by GLPI (…/apirest.php) works as the address');
 
 // --- Zammad ---------------------------------------------------------------------------
 $seen = [];
@@ -169,6 +197,28 @@ check($body['priority_id'] === 3 && $body['article']['content_type'] === 'text/p
 $st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $zammad, $send);
 check($st['state'] === 'pending reminder' && $st['closed'] === false, 'Zammad state');
 check(str_contains(HelpdeskBridge::test($zammad, $send), 'agent@example.com'), 'Zammad test shows the login');
+// Zammad sets origin_by (the customer) only for sender "Customer" with type phone/note/web.
+check($body['article']['sender'] === 'Customer' && $body['article']['type'] === 'web' && $body['article']['internal'] === false,
+    'Zammad: the article is the customer\'s (web), not a note of the API agent');
+check(str_ends_with($body['article']['body'], '· ☎ 1002'), 'Zammad: the extension follows the text');
+$seen = [];
+HelpdeskBridge::open($user, ['reference' => '', 'source' => 'call'] + $input, $zammad, $send);
+check(json_decode($seen[0]['body'], true)['article']['type'] === 'phone', 'Zammad: a ticket from a call is a phone article');
+$seen = [];
+throws(static fn() => HelpdeskBridge::open(['email' => ''] + $user, ['reference' => ''] + $input, $zammad, $send), 'e-mail', 'Zammad needs an e-mail (it refuses tickets without a customer)');
+check($seen === [], 'Zammad: nothing sent without an e-mail');
+$zmeOk = ['GET /api/v1/users/me' => [200, ['login' => 'agent@example.com']]];
+throws(static fn() => HelpdeskBridge::test($zammad, fake($zmeOk + ['GET /api/v1/users/search' => [403, ['error' => 'Token authorization failed.']]], $seen)),
+    'ticket.agent', 'Zammad test: a token without ticket.agent is refused (it reads users/me but cannot open tickets)');
+throws(static fn() => HelpdeskBridge::test($zammad, fake($zmeOk + ['GET /api/v1/users/search' => [200, []], 'GET /api/v1/groups' => [200, [['id' => 1, 'name' => 'Users']]]], $seen)),
+    'no group "IT"', 'Zammad test: a group that does not exist is reported');
+check(str_contains(HelpdeskBridge::test($zammad, fake($zmeOk + ['GET /api/v1/users/search' => [200, []], 'GET /api/v1/groups' => [200, [['id' => 2, 'name' => 'IT']]]], $seen)), 'agent@example.com'),
+    'Zammad test: agent token and existing group');
+// Zammad answers 403 to an accepted token whose agent has no access to the group: not a credentials problem.
+throws(static fn() => HelpdeskBridge::open($user, ['reference' => ''] + $input, $zammad, fake(['POST /api/v1/tickets' => [403, ['error' => 'Not authorized']]], $seen)),
+    'lacks a permission (HTTP 403)', 'HTTP 403 reported as a missing permission, not as wrong credentials');
+throws(static fn() => HelpdeskBridge::open($user, ['reference' => ''] + $input, $zammad, fake(['POST /api/v1/tickets' => [401, ['error' => 'Invalid token']]], $seen)),
+    'refused the credentials (HTTP 401)', 'HTTP 401 reported as wrong credentials');
 
 // --- osTicket -------------------------------------------------------------------------
 $seen = [];
@@ -177,8 +227,33 @@ $send = fake(['POST /api/tickets.json' => [201, '458812']], $seen);
 $r = HelpdeskBridge::open($user, ['reference' => 'call:1700000000.12'] + $input, $ost, $send);
 $body = json_decode($seen[0]['body'], true);
 check($r['ticket']['number'] === '458812' && str_contains($r['ticket']['url'], 'query=458812'), 'osTicket number');
-check(header_of($seen[0], 'X-API-Key') === 'KEY1' && $body['email'] === 'mario.rossi@example.com' && $body['topicId'] === 2 && $body['phone'] === '1002', 'osTicket key, requester, topic, phone');
-check(str_starts_with($body['message'], 'data:text/plain;charset=utf-8,') && rawurldecode(substr($body['message'], 30)) === $input['description'], 'osTicket message as data URL');
+check(header_of($seen[0], 'X-API-Key') === 'KEY1' && $body['email'] === 'mario.rossi@example.com' && $body['topicId'] === 2 && $body['priorityId'] === 3, 'osTicket key, requester, topic, high = priority 3');
+// osTicket 1.17 refuses the first ticket of a new user when "phone" has fewer than 7 digits.
+check(!array_key_exists('phone', $body), 'osTicket: the extension is not sent as a phone number');
+// osTicket's Format::parseRfc2397, as it is (it reads "charset=" from the whole parameter list).
+$osticketRead = static function (string $data): string {
+    if (substr($data, 0, 5) !== 'data:') {
+        return $data;
+    }
+    [$meta, $contents] = explode(',', substr($data, 5), 2);
+    $extra = explode(';', $meta, 2)[1] ?? '';
+    $charset = 'iso-8859-1';
+    foreach (explode(';', $extra) as $unused) {
+        [$param, $value] = explode('=', $extra) + [1 => ''];
+        if ($param === 'charset') {
+            $charset = $value;
+        } elseif ($param === 'base64') {
+            $contents = base64_decode($contents);
+        }
+    }
+    return strcasecmp($charset, 'utf-8') === 0 ? $contents : 'unreadable';
+};
+check($osticketRead($body['message']) === $input['description'] . "\n\n— Mario Rossi (mario.rossi@example.com) · ☎ 1002",
+    'osTicket reads the message as written (not URL-encoded), extension after it');
+$seen = [];
+HelpdeskBridge::open($user, ['reference' => '', 'description' => "data:text/html,<b>x</b> 100% & more, à"] + $input, $ost, $send);
+check(str_starts_with($osticketRead(json_decode($seen[0]['body'], true)['message']), "data:text/html,<b>x</b> 100% & more, à"),
+    'osTicket: a description starting with "data:" stays plain text');
 check(HelpdeskBridge::refresh(7, $r['ticket']['key'], $ost, $send)['state'] === 'new', 'osTicket has no status: unchanged');
 $seen = [];
 check(str_contains(HelpdeskBridge::test($ost, fake(['POST /api/tickets.json' => [400, 'Required field missing']], $seen)), 'accepted'), 'osTicket test: 400 = key accepted');
@@ -188,18 +263,65 @@ throws(static fn() => HelpdeskBridge::open(['email' => ''] + $user, ['reference'
 // --- Redmine --------------------------------------------------------------------------
 $seen = [];
 $rm = ['enabled' => '1', 'connector' => 'redmine', 'base_url' => 'https://redmine.example.com', 'api_token' => 'RK', 'redmine_project' => 'helpdesk', 'redmine_tracker_id' => '3', 'redmine_switch_user' => '1'];
+// As Redmine 6 answers: an editable list, "Normal" is the default.
+$priorities = [200, ['issue_priorities' => [
+    ['id' => 1, 'name' => 'Low', 'is_default' => false, 'active' => true], ['id' => 2, 'name' => 'Normal', 'is_default' => true, 'active' => true],
+    ['id' => 3, 'name' => 'High', 'is_default' => false, 'active' => true], ['id' => 4, 'name' => 'Urgent', 'is_default' => false, 'active' => true],
+]]];
 $send = fake([
+    'GET /enumerations/issue_priorities.json' => $priorities,
     'POST /issues.json' => [201, ['issue' => ['id' => 901]]],
     'GET /issues/901.json' => [200, ['issue' => ['id' => 901, 'status' => ['id' => 5, 'name' => 'Closed', 'is_closed' => true]]]],
     'GET /users/current.json' => [200, ['user' => ['login' => 'admin']]],
 ], $seen);
+$posts = static fn(array $seen): array => array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'));
 $r = HelpdeskBridge::open($user, ['reference' => 'msg:r1'] + $input, $rm, $send);
-$body = json_decode($seen[0]['body'], true);
+$body = json_decode($posts($seen)[0]['body'], true);
 check($r['ticket']['url'] === 'https://redmine.example.com/issues/901' && $body['issue']['project_id'] === 'helpdesk' && $body['issue']['tracker_id'] === 3, 'Redmine issue');
-check(header_of($seen[0], 'X-Redmine-API-Key') === 'RK' && header_of($seen[0], 'X-Redmine-Switch-User') === 'mrossi', 'Redmine key and act-as user');
+check(header_of($posts($seen)[0], 'X-Redmine-API-Key') === 'RK' && header_of($posts($seen)[0], 'X-Redmine-Switch-User') === 'mrossi', 'Redmine key and act-as user');
+check(($body['issue']['priority_id'] ?? null) === 3, 'Redmine: high = the priority after the default one');
+check(str_ends_with($body['issue']['description'], "\n\n— Mario Rossi (mario.rossi@example.com) · ☎ 1002")
+    && str_starts_with($body['issue']['description'], 'It prints blank pages.'), 'Redmine: the requester and extension follow the description');
 $st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $rm, $send);
 check($st['state'] === 'Closed' && $st['closed'] === true, 'Redmine closed status');
 throws(static fn() => HelpdeskBridge::validateSettings(['redmine_project' => ''] + $rm), 'project', 'Redmine needs a project');
+$rmMe = static fn(bool $admin): array => ['GET /users/current.json' => [200, ['user' => ['login' => 'helpdesk-bot', 'admin' => $admin]]]];
+throws(static fn() => HelpdeskBridge::test($rm, fake($rmMe(false) + ['GET /projects/helpdesk.json' => [200, ['project' => ['id' => 1]]]], $seen)),
+    'administrator', 'Redmine test: "Act as requester" with a key that is not an administrator\'s is reported');
+throws(static fn() => HelpdeskBridge::test($rm, fake($rmMe(true) + ['GET /projects/helpdesk.json' => [404, '']], $seen)),
+    'project "helpdesk" not found', 'Redmine test: a project the key cannot see is reported');
+check(str_contains(HelpdeskBridge::test(['redmine_switch_user' => '0'] + $rm, fake($rmMe(false) + ['GET /projects/helpdesk.json' => [200, ['project' => ['id' => 1]]]], $seen)), 'helpdesk-bot'),
+    'Redmine test: a normal key is enough without "Act as requester"');
+$seen = [];
+HelpdeskBridge::open($user, ['reference' => '', 'priority' => 'low'] + $input, $rm, $send);
+check((json_decode($posts($seen)[0]['body'], true)['issue']['priority_id'] ?? null) === 1, 'Redmine: low = the priority before the default one');
+// Redmine answers 412 when no active user has the login: the issue is opened as the key's user.
+$seen = [];
+$tries = 0;
+$unknown = static function (array $req) use (&$seen, &$tries, $priorities): array {
+    $req = HelpdeskHttp::normalize($req);
+    $seen[] = $req;
+    if ($req['method'] === 'GET') {
+        return ['complete' => true, 'status' => 403, 'body' => ''];
+    }
+    $tries++;
+    return header_of($req, 'X-Redmine-Switch-User') !== null
+        ? ['complete' => true, 'status' => 412, 'body' => '']
+        : ['complete' => true, 'status' => 201, 'body' => '{"issue":{"id":902}}'];
+};
+$r = HelpdeskBridge::open($user, ['reference' => ''] + $input, $rm, $unknown);
+$second = $posts($seen)[1] ?? ['headers' => [], 'body' => '{}'];
+check($r['ticket']['id'] === '902' && $tries === 2 && header_of($second, 'X-Redmine-Switch-User') === null
+    && str_contains((string) json_decode($second['body'], true)['issue']['description'], 'Mario Rossi (mario.rossi@example.com)'),
+    'Redmine: unknown login (412) opens the issue as the key\'s user, requester in the description');
+check(!array_key_exists('priority_id', json_decode($second['body'], true)['issue']), 'Redmine: priorities not readable, Redmine\'s default');
+$seen = [];
+throws(static fn() => HelpdeskBridge::open($user, ['reference' => ''] + $input, ['redmine_switch_user' => '0'] + $rm,
+    fake(['POST /issues.json' => [412, '']], $seen)), 'HTTP 412', 'Redmine: 412 without act-as is an error');
+check(HelpdeskConnectorUtil::withRequester(['description' => 'x', 'requester' => ['name' => "Eve <script>\n", 'email' => 'not-an-email', 'extension' => '']])
+    === "x\n\n— Eve script", 'requester line: no markup brackets, control characters or invalid e-mail');
+check(HelpdeskConnectorUtil::withRequester(['description' => 'x', 'requester' => ['name' => '', 'login' => 'eve', 'email' => 'eve@example.com', 'extension' => '']])
+    === "x\n\n— eve (eve@example.com)" && HelpdeskConnectorUtil::withRequester(['description' => 'x', 'requester' => []]) === 'x', 'requester line: login when there is no name, nothing when nothing is known');
 
 // --- Custom HTTP (in-house helpdesk) --------------------------------------------------
 $seen = [];
@@ -254,6 +376,14 @@ check($it('Zammad accepted the token (user agent@example.com).') === 'Zammad ha 
 check($it('Read-only accounts cannot open tickets.') === 'Gli account in sola lettura non possono aprire ticket.', 'IT: read-only message translated');
 check($it('GLPI: The helpdesk server refused the connection.') === 'GLPI: il server helpdesk ha rifiutato la connessione.', 'IT: transport error with prefix');
 check($it('Something new') === 'Something new' && $en('The helpdesk answered HTTP 200.') === 'The helpdesk answered HTTP 200.', 'untranslated kept, English unchanged');
+check($it("Zammad needs the requester's e-mail: add it to the PBX user.") === "Zammad richiede l'email del richiedente: aggiungila all'utente del centralino.", 'IT: e-mail needed, helpdesk name kept');
+foreach (['GLPI accepted the tokens, but its user cannot read users: requesters are added by e-mail only.', 'Zammad: the token needs the ticket.agent permission (user a@b.c).',
+    'Zammad: there is no group "IT".', 'Redmine: "Act as requester" needs an administrator\'s API key (user bot is not one).',
+    'Redmine: project "hd" not found, or user bot cannot see it.'] as $m) {
+    check($it($m) !== $m && $en($m) === $m, "IT: translated: {$m}");
+}
+check($it('Zammad refused the request: the account lacks a permission (HTTP 403).') === "Zammad ha rifiutato la richiesta: all'account manca un permesso (HTTP 403).", 'IT: missing permission');
+check($it('Redmine: project "hd" not found, or user bot cannot see it.') === 'Redmine: progetto "hd" non trovato, oppure l\'utente bot non può vederlo.', 'IT: two placeholders');
 $w = (require dirname(__DIR__) . '/lib/i18n.php')('it');
 $wen = (require dirname(__DIR__) . '/lib/i18n.php')('en');
 check($w['st_new'] === 'nuovo' && $w['r_created'] === 'creato' && array_diff_key($wen, $w) === [], 'IT: page words complete');

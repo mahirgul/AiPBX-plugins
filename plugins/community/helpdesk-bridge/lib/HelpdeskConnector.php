@@ -54,8 +54,13 @@ final class HelpdeskConnectorUtil
         }
         $status = (int) ($res['status'] ?? 0);
         $data = json_decode((string) ($res['body'] ?? ''), true);
-        if ($status === 401 || $status === 403) {
+        if ($status === 401) {
             throw new RuntimeException("{$who} refused the credentials (HTTP {$status}).");
+        }
+        if ($status === 403) {
+            // The token was accepted, its account may not do this (Zammad group access, a
+            // customer-only token, a Redmine role without "Add issues", ...).
+            throw new RuntimeException("{$who} refused the request: the account lacks a permission (HTTP {$status}).");
         }
         if ($status < 200 || $status >= 300) {
             throw new RuntimeException("{$who} answered HTTP {$status}" . self::errorText($data));
@@ -101,6 +106,28 @@ final class HelpdeskConnectorUtil
             }
         }
         return $data;
+    }
+
+    /**
+     * The description followed by the requester, for helpdesks where the ticket author is the
+     * API account: "— Mario Rossi (mario.rossi@example.com) · ☎ 1002" (no words to translate; no
+     * angle brackets, which osTicket takes for an HTML tag and drops with the e-mail).
+     */
+    public static function withRequester(array $ticket): string
+    {
+        $r = is_array($ticket['requester'] ?? null) ? $ticket['requester'] : [];
+        $one = static fn(mixed $v): string => trim((string) preg_replace('/[\x00-\x1f\x7f<>\s]+/u', ' ', is_scalar($v) ? (string) $v : ''));
+        $who = $one($r['name'] ?? '') !== '' ? $one($r['name']) : $one($r['login'] ?? '');
+        $email = filter_var($r['email'] ?? '', FILTER_VALIDATE_EMAIL) ? (string) $r['email'] : '';
+        $parts = [];
+        if ($who !== '' || $email !== '') {
+            $parts[] = $who !== '' && $email !== '' ? $who . ' (' . $email . ')' : $who . $email;
+        }
+        if ($one($r['extension'] ?? '') !== '') {
+            $parts[] = '☎ ' . $one($r['extension']);
+        }
+        $text = (string) ($ticket['description'] ?? '');
+        return $parts === [] ? $text : $text . "\n\n— " . implode(' · ', $parts);
     }
 
     public static function requireCfg(array $cfg, array $keys, string $who): void

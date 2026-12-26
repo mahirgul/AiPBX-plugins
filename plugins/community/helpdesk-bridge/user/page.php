@@ -5,7 +5,9 @@ declare(strict_types=1);
 /**
  * /apps/helpdesk-bridge: open a ticket and follow the ones opened from the PBX.
  * The form can be pre-filled from the address (?title=&description=&source=chat&reference=…&author=…),
- * so a chat or call action only has to open this page. ?focus=<ticket key> shows that ticket first,
+ * so a chat or call action only has to open this page. A call (core call action, AiPBX 1.87+) also
+ * sends number, name, direction, queue, started_at, duration and call_id: they become the title and
+ * the first lines of the description. ?focus=<ticket key> shows that ticket first,
  * highlighted, with its state asked again (the operator panel's card links here).
  * Available: $slug, $settings, $user, $csrf_token.
  */
@@ -17,6 +19,7 @@ $escape = static fn(mixed $value): string => htmlspecialchars((string) $value, E
 $get = static fn(string $k, int $max): string => mb_substr(is_string($_GET[$k] ?? null) ? $_GET[$k] : '', 0, $max);
 $enabled = ($settings['enabled'] ?? '') === '1' && isset(HelpdeskBridge::CONNECTORS[(string) ($settings['connector'] ?? '')]);
 $tickets = HelpdeskBridge::ticketsOf((int) ($user['id'] ?? 0));
+HelpdeskBridge::watchUnlisted($tickets);
 $source = in_array($get('source', 10), ['chat', 'call'], true) ? $get('source', 10) : 'manual';
 $reference = preg_match('/^[A-Za-z0-9:._-]{1,100}$/', $get('reference', 100)) ? $get('reference', 100) : '';
 // A chat message written by someone else (core chat action, AiPBX 1.87+): say who wrote it.
@@ -24,6 +27,37 @@ $author = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $get('author', 
 $description = $get('description', 20000);
 if ($author !== '' && $description !== '') {
     $description = sprintf($w['chat_from'], $author) . "\n" . $description;
+}
+$title = $get('title', 200);
+// A call (core call action, AiPBX 1.87+): who, when, which queue. Every value is checked and plain text.
+if ($source === 'call') {
+    $line = static fn(string $v, int $max): string => mb_substr(trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $v)), 0, $max);
+    $number = preg_match('/^[0-9A-Za-z+*#._@:-]{1,64}$/D', $get('number', 64)) ? $get('number', 64) : '';
+    $name = $line($get('name', 120), 120);
+    $who = $name !== '' && $number !== '' && $name !== $number ? $name . ' (' . $number . ')' : ($number !== '' ? $number : $name);
+    $lines = [];
+    if ($who !== '') {
+        $lines[] = sprintf($get('direction', 3) === 'out' ? $w['call_to'] : $w['call_from'], $who);
+        if ($title === '') {
+            $title = $lines[0];
+        }
+    }
+    if (($queue = $line($get('queue', 80), 80)) !== '') {
+        $lines[] = sprintf($w['call_queue'], $queue);
+    }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/D', $get('started_at', 19))) {
+        $lines[] = sprintf($w['call_time'], str_replace('T', ' ', $get('started_at', 19)));
+    }
+    if (preg_match('/^\d{1,5}$/D', $get('duration', 5)) && (int) $get('duration', 5) <= 86400) {
+        $secs = (int) $get('duration', 5);
+        $lines[] = sprintf($w['call_duration'], sprintf('%d:%02d', intdiv($secs, 60), $secs % 60));
+    }
+    if (preg_match('/^[A-Za-z0-9._:-]{1,64}$/D', $get('call_id', 64))) {
+        $lines[] = sprintf($w['call_id'], $get('call_id', 64));
+    }
+    if ($lines !== []) {
+        $description = implode("\n", $lines) . "\n\n" . $description;
+    }
 }
 // ?focus=<ticket key> (the operator panel's card): that ticket is shown first and its state asked again.
 $focus = preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/D', $get('focus', 64)) ? $get('focus', 64) : '';
@@ -66,7 +100,7 @@ echo uiPageHeader('fas fa-ticket u-info', $w['page_title']);
                 <input type="hidden" name="reference" value="<?= $escape($reference) ?>">
                 <div class="form-group u-mb-12">
                     <label for="hb-title"><?= $escape($w['f_title']) ?></label>
-                    <input type="text" id="hb-title" name="title" class="form-control" maxlength="200" value="<?= $escape($get('title', 200)) ?>">
+                    <input type="text" id="hb-title" name="title" class="form-control" maxlength="200" value="<?= $escape($title) ?>">
                 </div>
                 <div class="form-group u-mb-12">
                     <label for="hb-description"><?= $escape($w['f_description']) ?></label>

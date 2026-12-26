@@ -146,5 +146,16 @@
   "user_page.chat_action": "创建工单",
   "user_page.operator_summary": "未关闭的工单",
   "page.chat_from": "来自 %s 的消息：",
-  "page.focus_missing": "此工单不属于您。"
+  "page.focus_missing": "此工单不属于您。",
+  "user_page.call_action": "创建工单",
+  "page.call_from": "来电：%s",
+  "page.call_to": "去电：%s",
+  "page.call_queue": "队列：%s",
+  "page.call_time": "日期和时间：%s",
+  "page.call_duration": "时长：%s",
+  "page.call_id": "通话 ID：%s",
+  "page.bg_ok": "工单状态每 5 分钟在后台检查一次。上次检查：%s（%d 个工单）。",
+  "page.bg_never": "工单状态每 5 分钟在后台检查一次；尚未执行任何检查。",
+  "page.bg_paused": "后台状态检查已暂停至 %s：%s",
+  "page.bg_off": "此服务台不提供工单状态：仅在用户请求时更新。"
 }

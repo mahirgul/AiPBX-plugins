@@ -146,5 +146,16 @@
   "user_page.chat_action": "Avaa tukipyyntö",
   "user_page.operator_summary": "Avoimet tukipyynnöt",
   "page.chat_from": "Viesti käyttäjältä %s:",
-  "page.focus_missing": "Tämä tukipyyntö ei ole sinun."
+  "page.focus_missing": "Tämä tukipyyntö ei ole sinun.",
+  "user_page.call_action": "Avaa tukipyyntö",
+  "page.call_from": "Saapuva puhelu: %s",
+  "page.call_to": "Lähtevä puhelu: %s",
+  "page.call_queue": "Jono: %s",
+  "page.call_time": "Päivä ja aika: %s",
+  "page.call_duration": "Kesto: %s",
+  "page.call_id": "Puhelun tunnus: %s",
+  "page.bg_ok": "Tukipyyntöjen tila tarkistetaan taustalla 5 minuutin välein. Viimeisin tarkistus: %s (%d tukipyyntöä).",
+  "page.bg_never": "Tukipyyntöjen tila tarkistetaan taustalla 5 minuutin välein; yhtään tarkistusta ei ole vielä tehty.",
+  "page.bg_paused": "Taustalla tehtävä tilan tarkistus on keskeytetty %s asti: %s",
+  "page.bg_off": "Tämä helpdesk ei kerro tukipyyntöjen tilaa: se päivitetään vain, kun käyttäjä pyytää."
 }

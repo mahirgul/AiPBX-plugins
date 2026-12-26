@@ -146,5 +146,16 @@
   "user_page.chat_action": "Apri ticket",
   "user_page.operator_summary": "Ticket aperti",
   "page.chat_from": "Messaggio di %s:",
-  "page.focus_missing": "Questo ticket non è tra i tuoi."
+  "page.focus_missing": "Questo ticket non è tra i tuoi.",
+  "user_page.call_action": "Apri ticket",
+  "page.call_from": "Chiamata da %s",
+  "page.call_to": "Chiamata a %s",
+  "page.call_queue": "Coda: %s",
+  "page.call_time": "Data e ora: %s",
+  "page.call_duration": "Durata: %s",
+  "page.call_id": "ID chiamata: %s",
+  "page.bg_ok": "Gli stati dei ticket vengono controllati in background ogni 5 minuti. Ultimo controllo: %s (%d ticket).",
+  "page.bg_never": "Gli stati dei ticket vengono controllati in background ogni 5 minuti; nessun controllo è ancora stato eseguito.",
+  "page.bg_paused": "Il controllo degli stati in background è sospeso fino alle %s: %s",
+  "page.bg_off": "Questo helpdesk non comunica lo stato dei ticket: viene aggiornato solo quando un utente lo chiede."
 }

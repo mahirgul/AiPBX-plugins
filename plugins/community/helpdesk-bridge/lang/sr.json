@@ -146,5 +146,16 @@
   "user_page.chat_action": "Otvori zahtev",
   "user_page.operator_summary": "Otvoreni zahtevi",
   "page.chat_from": "Poruka od %s:",
-  "page.focus_missing": "Ovaj zahtev nije među vašima."
+  "page.focus_missing": "Ovaj zahtev nije među vašima.",
+  "user_page.call_action": "Otvori zahtev",
+  "page.call_from": "Poziv od %s",
+  "page.call_to": "Poziv ka %s",
+  "page.call_queue": "Red čekanja: %s",
+  "page.call_time": "Datum i vreme: %s",
+  "page.call_duration": "Trajanje: %s",
+  "page.call_id": "ID poziva: %s",
+  "page.bg_ok": "Stanje zahteva proverava se u pozadini svakih 5 minuta. Poslednja provera: %s (zahteva: %d).",
+  "page.bg_never": "Stanje zahteva proverava se u pozadini svakih 5 minuta; još nije bilo nijedne provere.",
+  "page.bg_paused": "Provera stanja u pozadini je pauzirana do %s: %s",
+  "page.bg_off": "Ovaj helpdesk ne javlja stanje zahteva: ažurira se samo kad korisnik to zatraži."
 }

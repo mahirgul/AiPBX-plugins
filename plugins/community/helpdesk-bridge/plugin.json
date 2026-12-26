@@ -34,12 +34,17 @@
                 "label": "Open ticket",
                 "icon": "fas fa-ticket"
             },
+            "call_action": {
+                "label": "Open ticket",
+                "icon": "fas fa-ticket"
+            },
             "operator_summary": {
                 "label": "Open tickets",
                 "icon": "fas fa-ticket"
             }
         },
-        "settings_validate": true
+        "settings_validate": true,
+        "worker": true
     },
     "settings_schema": [
         {

@@ -146,5 +146,16 @@
   "user_page.chat_action": "Deschide tichet",
   "user_page.operator_summary": "Tichete deschise",
   "page.chat_from": "Mesaj de la %s:",
-  "page.focus_missing": "Acest tichet nu se numără printre ale tale."
+  "page.focus_missing": "Acest tichet nu se numără printre ale tale.",
+  "user_page.call_action": "Deschide tichet",
+  "page.call_from": "Apel de la %s",
+  "page.call_to": "Apel către %s",
+  "page.call_queue": "Coadă: %s",
+  "page.call_time": "Data și ora: %s",
+  "page.call_duration": "Durată: %s",
+  "page.call_id": "ID apel: %s",
+  "page.bg_ok": "Starea tichetelor este verificată în fundal la fiecare 5 minute. Ultima verificare: %s (%d tichete).",
+  "page.bg_never": "Starea tichetelor este verificată în fundal la fiecare 5 minute; nu a rulat încă nicio verificare.",
+  "page.bg_paused": "Verificarea stărilor în fundal este suspendată până la %s: %s",
+  "page.bg_off": "Acest helpdesk nu comunică starea tichetelor: se actualizează doar când un utilizator o cere."
 }

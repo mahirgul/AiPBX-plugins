@@ -146,5 +146,16 @@
   "user_page.chat_action": "Ticket eröffnen",
   "user_page.operator_summary": "Offene Tickets",
   "page.chat_from": "Nachricht von %s:",
-  "page.focus_missing": "Dieses Ticket gehört nicht zu Ihren."
+  "page.focus_missing": "Dieses Ticket gehört nicht zu Ihren.",
+  "user_page.call_action": "Ticket eröffnen",
+  "page.call_from": "Anruf von %s",
+  "page.call_to": "Anruf an %s",
+  "page.call_queue": "Warteschlange: %s",
+  "page.call_time": "Datum und Uhrzeit: %s",
+  "page.call_duration": "Dauer: %s",
+  "page.call_id": "Anruf-ID: %s",
+  "page.bg_ok": "Der Status der Tickets wird alle 5 Minuten im Hintergrund geprüft. Letzte Prüfung: %s (%d Tickets).",
+  "page.bg_never": "Der Status der Tickets wird alle 5 Minuten im Hintergrund geprüft; bisher lief noch keine Prüfung.",
+  "page.bg_paused": "Die Statusprüfung im Hintergrund ist bis %s ausgesetzt: %s",
+  "page.bg_off": "Dieses Helpdesk meldet keinen Ticketstatus: er wird nur aktualisiert, wenn ein Benutzer danach fragt."
 }

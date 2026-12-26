@@ -146,5 +146,16 @@
   "user_page.chat_action": "Jegy nyitása",
   "user_page.operator_summary": "Nyitott jegyek",
   "page.chat_from": "Üzenet tőle: %s",
-  "page.focus_missing": "Ez a jegy nem az Öné."
+  "page.focus_missing": "Ez a jegy nem az Öné.",
+  "user_page.call_action": "Jegy nyitása",
+  "page.call_from": "Bejövő hívás: %s",
+  "page.call_to": "Kimenő hívás: %s",
+  "page.call_queue": "Sor: %s",
+  "page.call_time": "Dátum és idő: %s",
+  "page.call_duration": "Időtartam: %s",
+  "page.call_id": "Hívásazonosító: %s",
+  "page.bg_ok": "A jegyek állapotát a háttérben 5 percenként ellenőrizzük. Utolsó ellenőrzés: %s (%d jegy).",
+  "page.bg_never": "A jegyek állapotát a háttérben 5 percenként ellenőrizzük; még nem volt ellenőrzés.",
+  "page.bg_paused": "A háttérben futó állapotellenőrzés %s-ig szünetel: %s",
+  "page.bg_off": "Ez a helpdesk nem közli a jegyek állapotát: csak akkor frissül, ha egy felhasználó kéri."
 }

@@ -11,6 +11,7 @@ final class PluginManager
 {
     /** @var array<string, mixed> */
     public static array $kv = [];
+    public static int $writes = 0;
 
     public static function kvGet(string $slug, string $collection, string $key): ?array
     {
@@ -20,6 +21,7 @@ final class PluginManager
 
     public static function kvSet(string $slug, string $collection, string $key, mixed $value): void
     {
+        self::$writes++;
         self::$kv["{$slug}/{$collection}/{$key}"] = json_decode((string) json_encode($value), true);
     }
 
@@ -33,6 +35,14 @@ final class PluginManager
             }
         }
         return array_slice($out, 0, $limit);
+    }
+
+    public static function kvDelete(string $slug, string $collection, string $key): bool
+    {
+        $k = "{$slug}/{$collection}/{$key}";
+        $had = array_key_exists($k, self::$kv);
+        unset(self::$kv[$k]);
+        return $had;
     }
 
     public static function isServiceEnforced(string $slug): bool
@@ -278,12 +288,174 @@ $up = $manifest['hooks']['user_page'] ?? [];
 check(($up['group'] ?? '') === 'call_center' && is_array($up['chat_message_action'] ?? null) && is_array($up['operator_summary'] ?? null),
     'manifest: user page under Call Center, chat action and operator card declared');
 
+check(is_array($up['call_action'] ?? null) && ($manifest['hooks']['worker'] ?? false) === true && is_file(dirname(__DIR__) . '/worker/tick.php'),
+    'manifest: call action and background worker declared');
+
+// --- background state check (worker/tick.php) ---------------------------------------------
+PluginManager::$kv = [];
+HelpdeskBridge::resetClock();
+$zs = ['enabled' => '1', 'connector' => 'zammad', 'base_url' => 'https://zammad.example.com', 'api_token' => 'ztok'];
+$states = [];   // Zammad ticket id => state the fake answers
+$down = false;  // the fake helpdesk does not answer
+$bgSeen = [];
+$zfake = static function (array $req) use (&$states, &$down, &$bgSeen): array {
+    $req = HelpdeskHttp::normalize($req);
+    $bgSeen[] = $req;
+    if ($down) {
+        return ['complete' => false, 'status' => 0, 'body' => '', 'error' => 'The helpdesk server did not answer in time.'];
+    }
+    if ($req['method'] === 'POST') {
+        $id = count($states) + 100;
+        $states[$id] = 'new';
+        return ['complete' => true, 'status' => 201, 'body' => json_encode(['id' => $id, 'number' => (string) (5000 + $id)])];
+    }
+    $id = (int) basename((string) parse_url($req['url'], PHP_URL_PATH));
+    return isset($states[$id])
+        ? ['complete' => true, 'status' => 200, 'body' => json_encode(['id' => $id, 'state' => $states[$id]])]
+        : ['complete' => true, 'status' => 404, 'body' => '{"error":"not found"}'];
+};
+$t0 = time();
+$mk = static function (int $uid, string $ref) use ($zs, $zfake): array {
+    return HelpdeskBridge::open(['id' => $uid, 'username' => 'u' . $uid, 'extension' => (string) (2000 + $uid)],
+        ['title' => 'Ticket ' . $ref, 'reference' => $ref], $zs, $zfake)['ticket'];
+};
+$a = $mk(21, 'call-1.1');
+$b = $mk(22, 'call-1.2');
+$c = $mk(29, 'call-1.3'); // 29 % 8 = 5: another shard
+check(count(array_filter(array_keys(PluginManager::$kv), static fn(string $k): bool => str_starts_with($k, 'helpdesk-bridge/watch_'))) === 3,
+    'bg: new tickets join the check list, spread over the shards');
+$noStates = true;
+foreach ([['connector' => 'email', 'email_to' => 'h@example.com'], ['connector' => 'custom', 'custom_status_url' => ''], ['enabled' => '0']] as $cfg) {
+    HelpdeskBridge::resetClock();
+    $bgSeen = [];
+    $noStates = $noStates && HelpdeskBridge::tick($cfg + $zs, $zfake, $t0) === null && $bgSeen === [];
+}
+check($noStates && HelpdeskBridge::backgroundState() === [], 'bg: nothing to do for helpdesks without states or when switched off');
+HelpdeskBridge::resetClock();
+$bgSeen = [];
+check(HelpdeskBridge::tick($zs, $zfake, $t0) !== null && $bgSeen === [], 'bg: tickets checked moments ago are not asked again');
+HelpdeskBridge::resetClock();
+check(HelpdeskBridge::tick($zs, $zfake, $t0 + 100) === null, 'bg: one round every 5 minutes (stored clock)');
+$states[(int) $a['id']] = 'open';
+$states[(int) $b['id']] = 'closed';
+$bgSeen = [];
+$r1 = HelpdeskBridge::tick($zs, $zfake, $t0 + HelpdeskBridge::ROUND_EVERY + HelpdeskBridge::MIN_AGE + 1);
+check(is_array($r1) && $r1['checked'] === 3 && $r1['closed'] === 1 && $r1['error'] === '', 'bg: due tickets checked, one found closed');
+check(count($bgSeen) === 3 && max(array_column($bgSeen, 'timeout_ms')) <= HelpdeskBridge::ROUND_TIMEOUT_MS, 'bg: short request timeouts in the worker');
+$ta = HelpdeskBridge::ticketsOf(21)[0];
+$tb = HelpdeskBridge::ticketsOf(22)[0];
+check($ta['state'] === 'open' && empty($ta['closed']) && $tb['state'] === 'closed' && !empty($tb['closed']), 'bg: states stored for the card and "My tickets"');
+check(PluginManager::kvGet('helpdesk-bridge', 'watch_' . (22 % 8), $b['key']) === null
+    && PluginManager::kvGet('helpdesk-bridge', 'watch_' . (21 % 8), $a['key']) !== null, 'bg: closed ticket leaves the check list, open one stays');
+$card = (require dirname(__DIR__) . '/user/summary.php')('helpdesk-bridge', $zs, ['id' => 21]);
+check(str_starts_with($card['items'][0]['subtitle'], 'open'), 'bg: the operator card shows the state the worker read');
+check(HelpdeskBridge::tick($zs, $zfake, $t0 + HelpdeskBridge::ROUND_EVERY + HelpdeskBridge::MIN_AGE + 2) === null, 'bg: in-process clock skips the next ticks');
+
+// The helpdesk stops answering: the round stops at the first ticket and waits longer each time.
+$down = true;
+$now = $t0 + 10_000;
+HelpdeskBridge::resetClock();
+$bgSeen = [];
+$r2 = HelpdeskBridge::tick($zs, $zfake, $now);
+check(is_array($r2) && $r2['error'] !== '' && $r2['next_at'] === $now + 2 * HelpdeskBridge::ROUND_EVERY && count($bgSeen) === 1, 'bg: helpdesk down: stop and wait 10 minutes');
+HelpdeskBridge::resetClock();
+$r3 = HelpdeskBridge::tick($zs, $zfake, $r2['next_at']);
+check(is_array($r3) && $r3['next_at'] === $r2['next_at'] + 4 * HelpdeskBridge::ROUND_EVERY, 'bg: then 20 minutes');
+for ($i = 0, $r = $r3; $i < 6; $i++) {
+    HelpdeskBridge::resetClock();
+    $r = HelpdeskBridge::tick($zs, $zfake, $r['next_at']);
+}
+check(is_array($r) && $r['delay'] === HelpdeskBridge::BACKOFF_MAX, 'bg: at most an hour between rounds');
+check(PluginManager::kvGet('helpdesk-bridge', 'watch_' . (21 % 8), $a['key']) !== null, 'bg: an unreachable helpdesk does not empty the check list');
+$down = false;
+HelpdeskBridge::resetClock();
+$r4 = HelpdeskBridge::tick($zs, $zfake, $r['next_at']);
+check(is_array($r4) && $r4['error'] === '' && $r4['delay'] === HelpdeskBridge::ROUND_EVERY, 'bg: back to every 5 minutes once it answers');
+$admin = HelpdeskBridge::backgroundState();
+check(($admin['ok_at'] ?? 0) === $r['next_at'] && isset($admin['checked']), 'bg: last result kept for the administrator');
+
+// Wrong settings (no request possible) also pause the rounds instead of dropping tickets.
+HelpdeskBridge::resetClock();
+$bad = HelpdeskBridge::tick(['base_url' => 'ftp://zammad.example.com'] + $zs, $zfake, $r4['next_at'] + HelpdeskBridge::MIN_AGE);
+check(is_array($bad) && $bad['error'] !== '' && PluginManager::kvGet('helpdesk-bridge', 'watch_' . (21 % 8), $a['key']) !== null, 'bg: bad settings pause, tickets kept');
+
+// A ticket deleted on the helpdesk (404) is tried 3 times, then dropped; one gone from the PBX at once.
+unset($states[(int) $c['id']]);
+$gone = ['uid' => 30, 'key' => 'zammad-999', 'connector' => 'zammad', 'checked_at' => 0, 'fails' => 0];
+PluginManager::kvSet('helpdesk-bridge', 'watch_' . (30 % 8), 'zammad-999', $gone);
+$now = $bad['next_at'];
+for ($i = 1; $i <= 3; $i++) {
+    HelpdeskBridge::resetClock();
+    $ri = HelpdeskBridge::tick($zs, $zfake, $now);
+    check(is_array($ri) && $ri['error'] === '', "bg: a 404 is not a helpdesk outage (round {$i})");
+    if ($i === 1) {
+        check(PluginManager::kvGet('helpdesk-bridge', 'watch_' . (30 % 8), 'zammad-999') === null, 'bg: ticket gone from the PBX dropped at once');
+        check((PluginManager::kvGet('helpdesk-bridge', 'watch_' . (29 % 8), $c['key'])['value']['fails'] ?? 0) === 1, 'bg: 404 counted');
+    }
+    $now = $ri['next_at'] + HelpdeskBridge::MIN_AGE;
+}
+check(PluginManager::kvGet('helpdesk-bridge', 'watch_' . (29 % 8), $c['key']) === null, 'bg: ticket refused 3 times dropped');
+
+// At most ROUND_MAX tickets a round, the longest unchecked first.
+for ($i = 0; $i < 25; $i++) {
+    $states[1000 + $i] = 'open';
+    PluginManager::kvSet('helpdesk-bridge', 'tickets_40', 'zammad-' . (1000 + $i), ['key' => 'zammad-' . (1000 + $i), 'connector' => 'zammad',
+        'id' => (string) (1000 + $i), 'number' => (string) $i, 'owner' => 40, 'title' => 'T', 'created_at' => $t0, 'state' => 'new', 'closed' => false]);
+}
+$legacy = HelpdeskBridge::ticketsOf(40, 100);
+HelpdeskBridge::watchUnlisted($legacy);
+check(count(PluginManager::kvList('helpdesk-bridge', 'watch_0', 500)) === 25 && !empty(HelpdeskBridge::ticketsOf(40, 1)[0]['watched']),
+    'bg: tickets from before the check join it from the card or page');
+$writes = PluginManager::$writes;
+HelpdeskBridge::watchUnlisted(HelpdeskBridge::ticketsOf(40, 100));
+check(PluginManager::$writes === $writes, 'bg: and only once');
+HelpdeskBridge::resetClock();
+$bgSeen = [];
+$rm = HelpdeskBridge::tick($zs, $zfake, $now + HelpdeskBridge::BACKOFF_MAX);
+check(is_array($rm) && $rm['checked'] === HelpdeskBridge::ROUND_MAX && count($bgSeen) === HelpdeskBridge::ROUND_MAX, 'bg: at most 20 tickets a round');
+$tick = require dirname(__DIR__) . '/worker/tick.php';
+HelpdeskBridge::resetClock();
+$tick('helpdesk-bridge', ['enabled' => '1', 'connector' => 'glpi', 'base_url' => 'not a url']);
+check(true, 'bg: worker/tick.php never throws');
+
+// --- a call opens the form pre-filled (core call action, AiPBX 1.87+) --------------------------
+if (!function_exists('uiPageHeader')) {
+    function uiPageHeader(string $icon, string $title): string { return '<h1>' . htmlspecialchars($title) . '</h1>'; }
+    function uiTableOpen(array $cols): string { return '<table>'; }
+    function uiTableClose(): string { return '</table>'; }
+}
+$renderPage = static function (array $get) use ($zs): string {
+    $_GET = $get;
+    $slug = 'helpdesk-bridge';
+    $settings = $zs;
+    $user = ['id' => 50, 'username' => 'op', 'email' => 'op@example.com', 'extension' => '2050'];
+    $csrf_token = 'tok';
+    ob_start();
+    require dirname(__DIR__) . '/user/page.php';
+    return (string) ob_get_clean();
+};
+$html = $renderPage(['source' => 'call', 'reference' => 'call-1766740502.1234', 'number' => '+390811234567',
+    'name' => 'Eve <script>alert(1)</script>', 'direction' => 'in', 'queue' => 'Support', 'started_at' => '2026-12-26 09:15:02',
+    'duration' => '184', 'call_id' => '1766740502.1234']);
+check(!str_contains($html, '<script>alert(1)') && str_contains($html, 'Call from Eve &lt;script&gt;alert(1)&lt;/script&gt; (+390811234567)'),
+    'call: title from the caller, escaped');
+check(str_contains($html, "Queue: Support\nDate and time: 2026-12-26 09:15:02\nDuration: 3:04\nCall ID: 1766740502.1234"), 'call: details in the description');
+check(str_contains($html, 'name="reference" value="call-1766740502.1234"') && str_contains($html, 'name="source" value="call"'), 'call: reference and source kept');
+$html = $renderPage(['source' => 'call', 'number' => '1001 OR 1=1', 'name' => '', 'direction' => 'out', 'started_at' => 'now', 'duration' => '-1',
+    'call_id' => '../x', 'queue' => "Q\r\nX"]);
+check(!str_contains($html, '1001 OR') && !str_contains($html, 'Call ID') && !str_contains($html, 'Duration') && !str_contains($html, 'Date and time')
+    && str_contains($html, 'Queue: Q X'), 'call: odd values left out or cleaned');
+$html = $renderPage(['source' => 'call', 'number' => '1001', 'direction' => 'out', 'title' => 'My own title']);
+check(str_contains($html, 'value="My own title"') && str_contains($html, 'Call to 1001'), 'call: a given title wins, outgoing call worded');
+$_GET = [];
+
 // --- every language has every English text, with the same placeholders ---------------------
 $enLang = json_decode((string) file_get_contents(dirname(__DIR__) . '/lang/en.json'), true);
 $marks = static function (string $s): array {
-    preg_match_all('/\{[a-z_]+\}|\$\d|%s/', $s, $m);
+    preg_match_all('/\{[a-z_]+\}|\$\d|%[sd]/', $s, $m);
+    preg_match_all('/%[sd]/', $s, $p);
     sort($m[0]);
-    return $m[0];
+    return [$m[0], $p[0]]; // the % placeholders in order: sprintf() reads them that way
 };
 $langFiles = glob(dirname(__DIR__) . '/lang/*.json') ?: [];
 check(count($langFiles) === 24, '24 languages (got ' . count($langFiles) . ')');

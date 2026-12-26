@@ -163,5 +163,14 @@
   "page.bg_ok": "Ticket states are checked in the background every 5 minutes. Last check: %s (%d tickets).",
   "page.bg_never": "Ticket states are checked in the background every 5 minutes; no check has run yet.",
   "page.bg_paused": "The background state check is paused until %s: %s",
-  "page.bg_off": "This helpdesk does not report ticket states: they are updated only when a user asks."
+  "page.bg_off": "This helpdesk does not report ticket states: they are updated only when a user asks.",
+  "page.requester": "Requester",
+  "page.for_colleague": "For %s",
+  "page.for_me": "For me: %s",
+  "page.colleague_no_email": "%s has no e-mail address in the PBX: the helpdesk may not be able to answer them.",
+  "page.opened_by": "Opened for you by %s",
+  "page.opened_for": "Opened for %s",
+  "page.opened_for_line": "Ticket written by %1$s for %2$s from the PBX.",
+  "page.chat_context": "Conversation:",
+  "msg.colleague_unconfirmed": "The colleague could not be confirmed: open the ticket for yourself, or start again from the message or the call."
 }

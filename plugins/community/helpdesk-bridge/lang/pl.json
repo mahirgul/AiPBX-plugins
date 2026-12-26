@@ -163,5 +163,14 @@
   "page.bg_ok": "Stan zgłoszeń jest sprawdzany w tle co 5 minut. Ostatnie sprawdzenie: %s (zgłoszenia: %d).",
   "page.bg_never": "Stan zgłoszeń jest sprawdzany w tle co 5 minut; nie wykonano jeszcze żadnego sprawdzenia.",
   "page.bg_paused": "Sprawdzanie stanów w tle jest wstrzymane do %s: %s",
-  "page.bg_off": "Ten helpdesk nie podaje stanu zgłoszeń: jest on aktualizowany tylko na prośbę użytkownika."
+  "page.bg_off": "Ten helpdesk nie podaje stanu zgłoszeń: jest on aktualizowany tylko na prośbę użytkownika.",
+  "page.requester": "Zgłaszający",
+  "page.for_colleague": "Dla %s",
+  "page.for_me": "Dla mnie: %s",
+  "page.colleague_no_email": "%s nie ma adresu e-mail w centrali: helpdesk może nie móc odpowiedzieć.",
+  "page.opened_by": "Otwarte dla Ciebie przez %s",
+  "page.opened_for": "Otwarte dla %s",
+  "page.opened_for_line": "Zgłoszenie napisane przez %1$s dla %2$s z centrali.",
+  "page.chat_context": "Rozmowa:",
+  "msg.colleague_unconfirmed": "Nie udało się potwierdzić współpracownika: otwórz zgłoszenie dla siebie albo zacznij ponownie od wiadomości lub połączenia."
 }

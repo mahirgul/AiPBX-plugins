@@ -104,7 +104,7 @@ $fieldsFor = [
         <?php foreach ($log as $row): $v = is_array($row['value'] ?? null) ? $row['value'] : []; ?>
             <tr>
                 <td><?= $escape(date('Y-m-d H:i:s', (int) ($v['at'] ?? 0))) ?></td>
-                <td><?= $escape($v['extension'] ?? '') ?></td>
+                <td><?= $escape(($v['extension'] ?? '') . (($v['for'] ?? '') !== '' ? ' → ' . $v['for'] : '')) ?></td>
                 <td><?= $escape($names[$v['connector'] ?? ''] ?? ($v['connector'] ?? '')) ?></td>
                 <td><?= $escape($w['src_' . ($v['source'] ?? 'manual')] ?? '') ?></td>
                 <td><?= $escape($v['title'] ?? '') ?></td>

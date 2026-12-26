@@ -163,5 +163,14 @@
   "page.bg_ok": "Starea tichetelor este verificată în fundal la fiecare 5 minute. Ultima verificare: %s (%d tichete).",
   "page.bg_never": "Starea tichetelor este verificată în fundal la fiecare 5 minute; nu a rulat încă nicio verificare.",
   "page.bg_paused": "Verificarea stărilor în fundal este suspendată până la %s: %s",
-  "page.bg_off": "Acest helpdesk nu comunică starea tichetelor: se actualizează doar când un utilizator o cere."
+  "page.bg_off": "Acest helpdesk nu comunică starea tichetelor: se actualizează doar când un utilizator o cere.",
+  "page.requester": "Solicitant",
+  "page.for_colleague": "Pentru %s",
+  "page.for_me": "Pentru mine: %s",
+  "page.colleague_no_email": "%s nu are adresă de e-mail în centrală: suportul s-ar putea să nu-i poată răspunde.",
+  "page.opened_by": "Deschis pentru dvs. de %s",
+  "page.opened_for": "Deschis pentru %s",
+  "page.opened_for_line": "Tichet scris de %1$s pentru %2$s din centrală.",
+  "page.chat_context": "Conversație:",
+  "msg.colleague_unconfirmed": "Colegul nu a putut fi confirmat: deschideți tichetul pentru dvs. sau reîncepeți de la mesaj ori de la apel."
 }

@@ -163,5 +163,14 @@
   "page.bg_ok": "工单状态每 5 分钟在后台检查一次。上次检查：%s（%d 个工单）。",
   "page.bg_never": "工单状态每 5 分钟在后台检查一次；尚未执行任何检查。",
   "page.bg_paused": "后台状态检查已暂停至 %s：%s",
-  "page.bg_off": "此服务台不提供工单状态：仅在用户请求时更新。"
+  "page.bg_off": "此服务台不提供工单状态：仅在用户请求时更新。",
+  "page.requester": "申请人",
+  "page.for_colleague": "为 %s",
+  "page.for_me": "为我自己：%s",
+  "page.colleague_no_email": "%s 在电话系统中没有电子邮件地址：服务台可能无法回复其本人。",
+  "page.opened_by": "由 %s 为您创建",
+  "page.opened_for": "为 %s 创建",
+  "page.opened_for_line": "工单由 %1$s 通过电话系统为 %2$s 创建。",
+  "page.chat_context": "对话：",
+  "msg.colleague_unconfirmed": "无法确认该同事：请为自己创建工单，或从消息或通话重新开始。"
 }

@@ -608,6 +608,159 @@ $html = $renderPage(['source' => 'call', 'number' => '1001', 'direction' => 'out
 check(str_contains($html, 'value="My own title"') && str_contains($html, 'Call to 1001'), 'call: a given title wins, outgoing call worded');
 $_GET = [];
 
+// --- a ticket for the colleague of a chat message or call (HelpdeskRequester) -------------------
+require_once dirname(__DIR__) . '/lib/HelpdeskRequester.php';
+$hdb = new PDO('sqlite::memory:');
+$hdb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$hdb->exec("CREATE TABLE sys_users (id INTEGER PRIMARY KEY, username TEXT, full_name TEXT, email TEXT, extension TEXT, role TEXT,
+    extension_type TEXT, is_active INTEGER, is_device INTEGER)");
+$hdb->exec("CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, conversation_id INTEGER, sender_ext TEXT, msg_type TEXT, message TEXT,
+    is_deleted INTEGER DEFAULT 0, created_at TEXT)");
+$hdb->exec("CREATE TABLE chat_participants (id INTEGER PRIMARY KEY, conversation_id INTEGER, extension TEXT, left_at TEXT)");
+$hdb->exec("INSERT INTO sys_users VALUES
+    (50, 'op', 'Olga Operator', 'op@example.com', '2050', 'cc_agent', 'standard', 1, 0),
+    (61, 'amorgan', 'Alex Morgan', 'alex.morgan@example.com', '2051', 'user', 'standard', 1, 0),
+    (62, 'fax', 'Fax', '', '2052', 'user', 'fax', 1, 0),
+    (63, 'gone', 'Gone User', 'g@example.com', '2053', 'user', 'standard', 0, 0),
+    (64, 'nomail', 'No Mail', '', '2054', 'user', 'standard', 1, 0)");
+$hdb->exec("INSERT INTO chat_participants (conversation_id, extension, left_at) VALUES (9, '2050', NULL), (9, '2051', NULL),
+    (10, '2051', NULL), (10, '2054', NULL), (11, '2050', '2026-12-20 10:00:00'), (11, '2051', NULL)");
+$hdb->exec("INSERT INTO chat_messages (id, conversation_id, sender_ext, msg_type, message, is_deleted, created_at) VALUES
+    (100, 9, '2051', 'text', 'old chat from yesterday', 0, '2026-12-25 18:00:00'),
+    (101, 9, '2051', 'text', 'hi, are you there?', 0, '2026-12-26 18:58:00'),
+    (102, 9, '2050', 'text', 'yes, tell me', 0, '2026-12-26 18:59:00'),
+    (103, 9, '2051', 'image', '', 0, '2026-12-26 18:59:30'),
+    (104, 9, '2051', 'text', 'deleted one', 1, '2026-12-26 19:00:00'),
+    (105, 9, '2051', 'text', 'my monitor is black', 0, '2026-12-26 19:01:00'),
+    (106, 9, '2051', 'text', 'later message', 0, '2026-12-26 19:05:00'),
+    (200, 10, '2051', 'text', 'not your conversation', 0, '2026-12-26 19:01:00'),
+    (300, 11, '2051', 'text', 'you left this one', 0, '2026-12-26 19:01:00')");
+$op = ['id' => 50, 'username' => 'op', 'full_name' => 'Olga Operator', 'email' => 'op@example.com', 'extension' => '2050', 'role' => 'cc_agent'];
+$alex = HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-105');
+check(($alex['id'] ?? 0) === 61 && $alex['email'] === 'alex.morgan@example.com', 'colleague: the author of a message in my conversation');
+check(HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-200') === null, 'colleague: not for a conversation I am not in');
+check(HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-300') === null, 'colleague: not for a conversation I left');
+check(HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-102') === null, 'colleague: my own message is for me');
+check(HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-104') === null, 'colleague: not from a deleted message');
+check(HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-105 OR 1=1') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'chat', 'msg:105') === null, 'colleague: odd references refused');
+check((HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2051')['id'] ?? 0) === 61, 'colleague: the internal caller, for a support role');
+check(HelpdeskRequester::colleague($hdb, $op, 'call', '', '2051') === null, 'colleague: a call without reference is refused');
+check(HelpdeskRequester::colleague($hdb, ['role' => 'user'] + $op, 'call', 'call-x', '2051') === null, 'colleague: not from a call for other roles');
+check(HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2052') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2053') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '+390811234567') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2050') === null, 'colleague: no fax, inactive user, outside number or myself');
+check(HelpdeskRequester::colleague($hdb, $op, 'manual', '', '2051') === null, 'colleague: none for a ticket typed by hand');
+$ctx = HelpdeskRequester::chatContext($hdb, $op, 'chat-msg-105');
+check(array_column($ctx, 'text') === ['hi, are you there?', 'yes, tell me', 'my monitor is black'],
+    'context: the text messages of the last half hour up to the one clicked, oldest first');
+check($ctx[0]['name'] === 'Alex Morgan (2051)' && $ctx[1]['name'] === 'Olga Operator (2050)' && $ctx[2]['at'] === '19:01', 'context: who and when');
+check(HelpdeskRequester::contextText($ctx) === "[18:58] Alex Morgan (2051): hi, are you there?\n[18:59] Olga Operator (2050): yes, tell me\n[19:01] Alex Morgan (2051): my monitor is black",
+    'context: as text');
+check(HelpdeskRequester::chatContext($hdb, $op, 'chat-msg-200') === [], 'context: none from a conversation I am not in');
+
+// Opened for the colleague: the requester the helpdesk sees, the colleague's own list, one state.
+$seen = [];
+$send = fake([
+    'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['1' => 'amorgan', '2' => 61, '5' => 'alex.morgan@example.com']]]],
+    'POST /glpi/apirest.php/Ticket' => [201, ['id' => 777, 'message' => '']],
+    'GET /glpi/apirest.php/Ticket/777' => [200, ['id' => 777, 'status' => 5]],
+    'GET /glpi/apirest.php/killSession' => [200, []],
+], $seen);
+$r = HelpdeskBridge::open($op, ['title' => 'Monitor', 'description' => 'black', 'source' => 'chat', 'reference' => 'chat-msg-105'], $glpi, $send, $alex);
+$create = array_values(array_filter($seen, static fn(array $q): bool => $q['method'] === 'POST'))[0];
+$body = json_decode($create['body'], true);
+check(str_ends_with($body['input']['content'], '— Alex Morgan (alex.morgan@example.com) · ☎ 2051') && $body['input']['_users_id_requester'] === 61,
+    'for colleague: GLPI requester is the colleague');
+check($r['ticket']['extension'] === '2050', 'for colleague: the opener\'s copy keeps the opener\'s extension');
+check(($r['ticket']['for_uid'] ?? 0) === 61 && ($r['ticket']['for_name'] ?? '') === 'Alex Morgan (2051)', 'for colleague: the opener\'s copy says for whom');
+$theirs = HelpdeskBridge::ticketsOf(61);
+check(count($theirs) === 1 && $theirs[0]['owner'] === 61 && $theirs[0]['extension'] === '2051' && $theirs[0]['copy_of'] === 50 && $theirs[0]['opened_by'] === 'Olga Operator (2050)',
+    'for colleague: listed among the colleague\'s tickets, opened by the operator');
+$watched = [];
+for ($i = 0; $i < HelpdeskBridge::WATCH_SHARDS; $i++) {
+    foreach (PluginManager::kvList('helpdesk-bridge', 'watch_' . $i, 500) as $row) {
+        if (($row['value']['key'] ?? '') === $r['ticket']['key']) {
+            $watched[] = (int) $row['value']['uid'];
+        }
+    }
+}
+check($watched === [50], 'for colleague: the state is checked once, on the opener\'s copy');
+HelpdeskBridge::refresh(50, $r['ticket']['key'], $glpi, $send);
+$theirs = HelpdeskBridge::ticketsOf(61);
+check($theirs[0]['state'] === 'solved' && $theirs[0]['closed'] === true, 'for colleague: their copy follows the state');
+$mine = HelpdeskBridge::refresh(61, $r['ticket']['key'], $glpi, $send);
+check($mine['state'] === 'solved', 'for colleague: they may refresh their own copy');
+// Colleague refreshing a newly-closed ticket also unwatches the opener's copy immediately.
+$openForCol = HelpdeskBridge::open($op, ['title' => 'Close via colleague', 'description' => 'x', 'source' => 'chat', 'reference' => 'chat-msg-106'], $glpi, fake([
+    'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+    'GET /glpi/apirest.php/search/User' => [200, ['totalcount' => 1, 'data' => [['1' => 'amorgan', '2' => 61, '5' => 'alex.morgan@example.com']]]],
+    'POST /glpi/apirest.php/Ticket' => [201, ['id' => 778, 'message' => '']],
+    'GET /glpi/apirest.php/killSession' => [200, []],
+], $seen), $alex);
+HelpdeskBridge::refresh(61, $openForCol['ticket']['key'], $glpi, fake([
+    'GET /glpi/apirest.php/initSession' => [200, ['session_token' => 'abc123SESSION']],
+    'GET /glpi/apirest.php/Ticket/778' => [200, ['id' => 778, 'status' => 6]],
+    'GET /glpi/apirest.php/killSession' => [200, []],
+], $seen));
+$stillWatched = false;
+for ($i = 0; $i < HelpdeskBridge::WATCH_SHARDS; $i++) {
+    foreach (PluginManager::kvList('helpdesk-bridge', 'watch_' . $i, 500) as $row) {
+        if (($row['value']['key'] ?? '') === $openForCol['ticket']['key']) {
+            $stillWatched = true;
+        }
+    }
+}
+check(!$stillWatched, 'for colleague: closing via colleague refresh unwatches opener copy');
+throws(static fn() => HelpdeskBridge::refresh(64, $r['ticket']['key'], $glpi, $send), 'not found', 'for colleague: nobody else can read it');
+$again = HelpdeskBridge::open($op, ['title' => 'Monitor', 'source' => 'chat', 'reference' => 'chat-msg-105'], $glpi, $send, $alex);
+check($again['existing'] === true, 'for colleague: the same message opens one ticket only');
+$self = HelpdeskBridge::open($op, ['title' => 'Mine', 'source' => 'manual', 'reference' => ''], $glpi, $send, ['id' => 50] + $op);
+check(!isset($self['ticket']['for_uid']), 'for colleague: "for myself" is a normal ticket');
+
+// The page offers the colleague and starts from the conversation; the form posts to the bare address.
+if (!function_exists('getDB')) {
+    function getDB(): PDO { return $GLOBALS['hdb']; }
+}
+$renderAs = static function (array $get, array $who) use ($zs): string {
+    $_GET = $get;
+    $slug = 'helpdesk-bridge';
+    $settings = $zs;
+    $user = $who;
+    $csrf_token = 'tok';
+    ob_start();
+    require dirname(__DIR__) . '/user/page.php';
+    return (string) ob_get_clean();
+};
+$html = $renderAs(['source' => 'chat', 'reference' => 'chat-msg-105', 'title' => 'my monitor is black',
+    'description' => 'my monitor is black', 'author' => 'Alex Morgan (2051)'], $op);
+check(str_contains($html, 'name="for" value="colleague" checked') && str_contains($html, 'For Alex Morgan (2051)')
+    && str_contains($html, 'alex.morgan@example.com') && str_contains($html, 'For me: Olga Operator (2050)'), 'page: requester choice, the colleague first');
+check(str_contains($html, "Conversation:\n[18:58] Alex Morgan (2051): hi, are you there?"), 'page: the description starts from the conversation');
+check(str_contains($html, '<form method="post" action="/apps/helpdesk-bridge">'), 'page: the form posts to the address without the pre-filled fields');
+$html = $renderAs(['source' => 'chat', 'reference' => 'chat-msg-200', 'description' => 'x'], $op);
+check(!str_contains($html, 'name="for"') && !str_contains($html, 'Conversation:'), 'page: nothing offered for a conversation I am not in');
+$html = $renderAs(['source' => 'call', 'reference' => 'call-live-1', 'number' => '2054', 'direction' => 'in'], $op);
+check(str_contains($html, 'For No Mail (2054)') && str_contains($html, 'No Mail (2054) has no e-mail address'), 'page: a colleague without e-mail is pointed out');
+$html = $renderAs([], ['id' => 61, 'username' => 'amorgan', 'full_name' => 'Alex Morgan', 'email' => 'alex.morgan@example.com', 'extension' => '2051']);
+check(str_contains($html, 'Opened for you by Olga Operator (2050)'), 'page: the colleague sees who opened it for them');
+$_GET = [];
+
+// The form's "for colleague" is checked again on the server: a forged reference is refused.
+$act = require dirname(__DIR__) . '/user/action.php';
+$_POST = ['hb_action' => 'open', 'title' => 'x', 'source' => 'chat', 'reference' => 'chat-msg-200', 'for' => 'colleague', 'format' => 'json'];
+$res = $act('helpdesk-bridge', $glpi, $op);
+check(($res['json']['success'] ?? true) === false && str_contains((string) $res['json']['error'], 'could not be confirmed'), 'action: an unconfirmed colleague is refused');
+$w = (require dirname(__DIR__) . '/lib/i18n.php')('en');
+check(HelpdeskRequester::withOpenerLine("see chat\n", $w['opened_for_line'], $op, $alex) === "see chat\n\nTicket written by Olga Operator (2050) for Alex Morgan (2051) from the PBX.",
+    'action: the ticket says who wrote it for whom');
+$wIt = (require dirname(__DIR__) . '/lib/i18n.php')('it');
+check(str_ends_with(HelpdeskRequester::withOpenerLine('x', $wIt['opened_for_line'], $op, $alex), 'Ticket scritto da Olga Operator (2050) per Alex Morgan (2051) dal centralino.'),
+    'action: the line in the user\'s language, names in order');
+$_POST = [];
+
 // --- every language has every English text, with the same placeholders ---------------------
 $enLang = json_decode((string) file_get_contents(dirname(__DIR__) . '/lang/en.json'), true);
 $marks = static function (string $s): array {

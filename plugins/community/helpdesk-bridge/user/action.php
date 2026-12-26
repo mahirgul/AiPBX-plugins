@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 /**
  * /apps/helpdesk-bridge forms (the core has checked CSRF): open a ticket as the signed-in user,
- * or update the state of one of their own tickets. With format=json the answer is JSON, for
+ * or update the state of one of their own tickets. for=colleague opens it for the colleague of the
+ * chat message or call, checked again here from the reference (HelpdeskRequester), never from the
+ * form: when they cannot be confirmed the ticket is refused. With format=json the answer is JSON, for
  * scripts such as a chat "Open ticket" action.
  */
 require_once dirname(__DIR__) . '/lib/HelpdeskBridge.php';
+require_once dirname(__DIR__) . '/lib/HelpdeskRequester.php';
 
 return static function (string $slug, array $settings, array $user): array {
     $action = (string) ($_POST['hb_action'] ?? '');
@@ -26,13 +29,26 @@ return static function (string $slug, array $settings, array $user): array {
         if (strtolower(trim((string) ($user['role'] ?? ''))) === 'read_only_admin') {
             throw new RuntimeException('Read-only accounts cannot open tickets.');
         }
+        $source = (string) ($_POST['source'] ?? 'manual');
+        $reference = (string) ($_POST['reference'] ?? '');
+        $description = (string) ($_POST['description'] ?? '');
+        $for = null;
+        if (($_POST['for'] ?? '') === 'colleague') {
+            $for = function_exists('getDB') ? HelpdeskRequester::colleague(getDB(), $user, $source, $reference,
+                (string) ($_POST['number'] ?? '')) : null;
+            if ($for === null) {
+                throw new RuntimeException('The colleague could not be confirmed: open the ticket for yourself, or start again from the message or the call.');
+            }
+            // The helpdesk sees the colleague as requester; this line says who wrote the ticket.
+            $description = HelpdeskRequester::withOpenerLine($description, $w['opened_for_line'], $user, $for);
+        }
         $res = HelpdeskBridge::open($user, [
             'title' => (string) ($_POST['title'] ?? ''),
-            'description' => (string) ($_POST['description'] ?? ''),
+            'description' => $description,
             'priority' => (string) ($_POST['priority'] ?? 'normal'),
-            'source' => (string) ($_POST['source'] ?? 'manual'),
-            'reference' => (string) ($_POST['reference'] ?? ''),
-        ], $settings);
+            'source' => $source,
+            'reference' => $reference,
+        ], $settings, null, $for);
         $text = sprintf($res['existing'] ? $w['existing'] : $w['created'], (string) $res['ticket']['number']);
         return $json
             ? ['json' => ['success' => true, 'existing' => $res['existing'], 'message' => $text, 'ticket' => $res['ticket']]]

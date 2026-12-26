@@ -163,5 +163,14 @@
   "page.bg_ok": "Gli stati dei ticket vengono controllati in background ogni 5 minuti. Ultimo controllo: %s (%d ticket).",
   "page.bg_never": "Gli stati dei ticket vengono controllati in background ogni 5 minuti; nessun controllo è ancora stato eseguito.",
   "page.bg_paused": "Il controllo degli stati in background è sospeso fino alle %s: %s",
-  "page.bg_off": "Questo helpdesk non comunica lo stato dei ticket: viene aggiornato solo quando un utente lo chiede."
+  "page.bg_off": "Questo helpdesk non comunica lo stato dei ticket: viene aggiornato solo quando un utente lo chiede.",
+  "page.requester": "Richiedente",
+  "page.for_colleague": "Per %s",
+  "page.for_me": "Per me: %s",
+  "page.colleague_no_email": "%s non ha un indirizzo email nel centralino: l'helpdesk potrebbe non riuscire a rispondergli.",
+  "page.opened_by": "Aperto per te da %s",
+  "page.opened_for": "Aperto per %s",
+  "page.opened_for_line": "Ticket scritto da %1$s per %2$s dal centralino.",
+  "page.chat_context": "Conversazione:",
+  "msg.colleague_unconfirmed": "Non è stato possibile verificare il collega: apri il ticket per te stesso, oppure riparti dal messaggio o dalla chiamata."
 }

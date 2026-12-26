@@ -1,0 +1,73 @@
+{
+  "slug": "call-mail-notification",
+  "name": "Call Mail Notification",
+  "version": "1.0.2",
+  "type": "community",
+  "author": "phb911",
+  "category": "integration",
+  "description": "English call start/end notifications with talk duration and pre-answer waiting time via local Postfix SMTP.",
+  "requires_aipbx": "1.72.0",
+  "scopes": [],
+  "tables": [
+    "plg_call_mail_calls",
+    "plg_call_mail_queue"
+  ],
+  "service": {
+    "runtime": "php",
+    "entry": "service/runner.php",
+    "network": "loopback",
+    "memory_max": "256M",
+    "cpu_quota": "20%",
+    "public_http": false
+    },
+  "hooks": {
+    "events": [
+      "call.ringing",
+      "call.offered",
+      "call.answered",
+      "call.completed"
+    ],
+    "worker": true,
+    "admin_page": {
+      "group": "integrations"
+    }
+  },
+  "settings_schema": [
+    {
+      "key": "enabled_notifications",
+      "type": "boolean",
+      "default": "0",
+      "label": "Enable notifications"
+    },
+    {
+      "key": "admin_email",
+      "type": "text",
+      "default": "",
+      "label": "Administrator email address"
+    },
+    {
+      "key": "sender_email",
+      "type": "text",
+      "default": "",
+      "label": "Sender email address (accepted by relay)"
+    },
+    {
+      "key": "notify_extensions",
+      "type": "boolean",
+      "default": "1",
+      "label": "Notify extension owners"
+    },
+    {
+      "key": "notify_start",
+      "type": "boolean",
+      "default": "1",
+      "label": "Send call start notifications"
+    },
+    {
+      "key": "notify_end",
+      "type": "boolean",
+      "default": "1",
+      "label": "Send call end notifications"
+    }
+  ]
+}

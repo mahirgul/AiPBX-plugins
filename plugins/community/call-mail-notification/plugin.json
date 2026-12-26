@@ -1,0 +1,133 @@
+{
+    "slug": "call-mail-notification",
+    "name": "Call Mail Notification",
+    "version": "1.0.3",
+    "requires_aipbx": "1.82.0",
+    "type": "community",
+    "category": "integration",
+    "author": "phb911",
+    "icon": "fas fa-envelope-open-text u-info",
+    "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/call-mail-notification",
+    "description": "Real-time ticker-tape email notifications at call start and end with talk duration, pre-answer wait time, direction/missed filters, and delivery log via isolated local Postfix SMTP.",
+    "scopes": [],
+    "tables": [
+        "plg_call_mail_calls",
+        "plg_call_mail_queue"
+    ],
+    "service": {
+        "runtime": "php",
+        "entry": "service/runner.php",
+        "network": "loopback",
+        "memory_max": "64M",
+        "cpu_quota": "20%",
+        "public_http": false,
+        "hooks": [
+            "sendMail"
+        ]
+    },
+    "hooks": {
+        "events": [
+            "call.ringing",
+            "call.offered",
+            "call.answered",
+            "call.completed"
+        ],
+        "worker": true,
+        "settings_validate": true,
+        "admin_page": {
+            "group": "integrations",
+            "label": "Call Mail Notification"
+        }
+    },
+    "settings_schema": [
+        {
+            "key": "enabled_notifications",
+            "type": "boolean",
+            "default": "0",
+            "label": "Enable notifications",
+            "help": "Turn on call start and end email notifications after configuring recipients."
+        },
+        {
+            "key": "admin_email",
+            "type": "text",
+            "default": "",
+            "label": "Administrator email address(es)",
+            "help": "One email address or a comma-separated list (up to 10 recipients) for the central call ticker."
+        },
+        {
+            "key": "sender_email",
+            "type": "text",
+            "default": "",
+            "label": "Sender email address",
+            "help": "Envelope From address accepted by your local relay. Leave empty to use the PBX portal sender address."
+        },
+        {
+            "key": "timezone",
+            "type": "text",
+            "default": "",
+            "label": "Timezone",
+            "placeholder": "System default (e.g. Europe/Berlin)",
+            "help": "IANA timezone for timestamps in subjects and bodies. Leave empty to use the PBX system timezone."
+        },
+        {
+            "key": "notify_extensions",
+            "type": "boolean",
+            "default": "1",
+            "label": "Notify extension owners",
+            "help": "Also send notifications to the email address of each involved user extension."
+        },
+        {
+            "key": "notify_start",
+            "type": "boolean",
+            "default": "1",
+            "label": "Send call start notifications",
+            "help": "Send an email as soon as a call starts ringing (skipped when 'Missed calls only' is enabled)."
+        },
+        {
+            "key": "notify_end",
+            "type": "boolean",
+            "default": "1",
+            "label": "Send call end notifications",
+            "help": "Send a summary email when a call finishes with talk duration, wait time, and outcome."
+        },
+        {
+            "key": "notify_inbound",
+            "type": "boolean",
+            "default": "1",
+            "label": "Include inbound calls"
+        },
+        {
+            "key": "notify_outbound",
+            "type": "boolean",
+            "default": "1",
+            "label": "Include outbound calls"
+        },
+        {
+            "key": "notify_internal",
+            "type": "boolean",
+            "default": "1",
+            "label": "Include internal calls"
+        },
+        {
+            "key": "only_missed",
+            "type": "boolean",
+            "default": "0",
+            "label": "Missed calls only",
+            "help": "Only send end notifications for missed, abandoned, busy, or failed calls (disables start emails)."
+        },
+        {
+            "key": "min_talk_seconds",
+            "type": "number",
+            "default": "0",
+            "label": "Minimum talk duration (seconds)",
+            "help": "Skip end notifications for answered calls shorter than this value (0 = include all; missed calls are not skipped)."
+        },
+        {
+            "key": "retention_days",
+            "type": "number",
+            "default": "30",
+            "label": "Log retention (days)",
+            "help": "Automatically prune completed call state and finished delivery log entries older than this many days (1–365)."
+        }
+    ]
+}

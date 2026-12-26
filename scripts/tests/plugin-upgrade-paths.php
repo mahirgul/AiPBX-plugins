@@ -178,6 +178,11 @@ $seedSpecs = [
         'insert' => "INSERT INTO `plg_hubspot_deliveries` (`call_key`, `status`, `remote_id`) VALUES (REPEAT('a', 64), 'sent', 'hs-101')",
         'where' => "`call_key` = REPEAT('a', 64)",
     ],
+    'call-mail-notification' => [
+        'table' => 'plg_call_mail_calls',
+        'insert' => "INSERT INTO `plg_call_mail_calls` (`linkedid`, `data_json`, `extensions_json`, `completed`) VALUES ('1766740502.1', '{}', '{}', 1)",
+        'where' => "`linkedid` = '1766740502.1'",
+    ],
     'messenger' => [
         'table' => 'plg_msg_pages',
         'insert' => "INSERT INTO `plg_msg_pages` (`page_id`, `page_name`, `label`, `enabled`) VALUES ('100020003000', 'Support Page', 'Main', 1)",

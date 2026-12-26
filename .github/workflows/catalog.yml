@@ -139,6 +139,7 @@ jobs:
           php plugins/community/zendesk/tests/zendesk_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/zammad/tests/zammad_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/helpdesk-bridge/tests/helpdesk_bridge_test.php
+          CALL_MAIL_TEST_DSN="$SMS_TEST_DSN" CALL_MAIL_TEST_USER="$SMS_TEST_USER" CALL_MAIL_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/call-mail-notification/tests/call_mail_notification_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/ai-engineer/tests/ai_engineer_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-isolation-runners.php

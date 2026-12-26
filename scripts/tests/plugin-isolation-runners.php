@@ -40,6 +40,7 @@ $isolatedSlugs = [
     'messenger'         => 'outbound_public',
     'voip-billing'      => 'outbound_public',
     'helpdesk-bridge'   => 'outbound',
+    'call-mail-notification' => 'loopback',
 ];
 
 $tmpRoot = sys_get_temp_dir() . '/aipbx-community-iso-' . bin2hex(random_bytes(6));
@@ -462,6 +463,32 @@ try {
                 $res = $client->callHook($slug, 'httpRequest', ['method' => 'POST', 'url' => 'https://127.0.0.1/api', 'headers' => []]);
                 if (!$res['ok'] || !empty($res['json']['ok'])) {
                     failIsolationCheck('voip-billing runner accepted private IP');
+                }
+                break;
+
+            case 'call-mail-notification':
+                $badEmail = $client->callHook($slug, 'sendMail', [
+                    'to'      => "victim@example.com\r\nRCPT TO:<evil@example.com>",
+                    'from'    => 'pbx@example.com',
+                    'subject' => 'test',
+                    'body'    => 'hello',
+                ]);
+                $badSubject = $client->callHook($slug, 'sendMail', [
+                    'to'      => 'ops@example.com',
+                    'from'    => 'pbx@example.com',
+                    'subject' => "test\nBcc: evil@example.com",
+                    'body'    => 'hello',
+                ]);
+                $badLine = $client->callHook($slug, 'sendMail', [
+                    'to'      => 'ops@example.com',
+                    'from'    => 'pbx@example.com',
+                    'subject' => 'test',
+                    'body'    => str_repeat('A', 1000),
+                ]);
+                if (!$badEmail['ok'] || !empty($badEmail['json']['ok'])
+                    || !$badSubject['ok'] || !empty($badSubject['json']['ok'])
+                    || !$badLine['ok'] || !empty($badLine['json']['ok'])) {
+                    failIsolationCheck('call-mail-notification runner accepted unsafe SMTP payload');
                 }
                 break;
         }

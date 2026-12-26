@@ -105,7 +105,8 @@ final class HelpdeskConnectorUtil
 
     /**
      * The description followed by the requester, for helpdesks where the ticket author is the
-     * API account: "— Mario Rossi <mario.rossi@example.com> · ☎ 1002" (no words to translate).
+     * API account: "— Mario Rossi (mario.rossi@example.com) · ☎ 1002" (no words to translate; no
+     * angle brackets, which osTicket takes for an HTML tag and drops with the e-mail).
      */
     public static function withRequester(array $ticket): string
     {
@@ -115,7 +116,7 @@ final class HelpdeskConnectorUtil
         $email = filter_var($r['email'] ?? '', FILTER_VALIDATE_EMAIL) ? (string) $r['email'] : '';
         $parts = [];
         if ($who !== '' || $email !== '') {
-            $parts[] = trim($who . ($email !== '' ? ' <' . $email . '>' : ''));
+            $parts[] = $who !== '' && $email !== '' ? $who . ' (' . $email . ')' : $who . $email;
         }
         if ($one($r['extension'] ?? '') !== '') {
             $parts[] = '☎ ' . $one($r['extension']);

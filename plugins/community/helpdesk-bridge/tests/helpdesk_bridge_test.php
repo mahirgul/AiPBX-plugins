@@ -200,8 +200,33 @@ $send = fake(['POST /api/tickets.json' => [201, '458812']], $seen);
 $r = HelpdeskBridge::open($user, ['reference' => 'call:1700000000.12'] + $input, $ost, $send);
 $body = json_decode($seen[0]['body'], true);
 check($r['ticket']['number'] === '458812' && str_contains($r['ticket']['url'], 'query=458812'), 'osTicket number');
-check(header_of($seen[0], 'X-API-Key') === 'KEY1' && $body['email'] === 'mario.rossi@example.com' && $body['topicId'] === 2 && $body['phone'] === '1002', 'osTicket key, requester, topic, phone');
-check(str_starts_with($body['message'], 'data:text/plain;charset=utf-8,') && rawurldecode(substr($body['message'], 30)) === $input['description'], 'osTicket message as data URL');
+check(header_of($seen[0], 'X-API-Key') === 'KEY1' && $body['email'] === 'mario.rossi@example.com' && $body['topicId'] === 2 && $body['priorityId'] === 3, 'osTicket key, requester, topic, high = priority 3');
+// osTicket 1.17 refuses the first ticket of a new user when "phone" has fewer than 7 digits.
+check(!array_key_exists('phone', $body), 'osTicket: the extension is not sent as a phone number');
+// osTicket's Format::parseRfc2397, as it is (it reads "charset=" from the whole parameter list).
+$osticketRead = static function (string $data): string {
+    if (substr($data, 0, 5) !== 'data:') {
+        return $data;
+    }
+    [$meta, $contents] = explode(',', substr($data, 5), 2);
+    $extra = explode(';', $meta, 2)[1] ?? '';
+    $charset = 'iso-8859-1';
+    foreach (explode(';', $extra) as $unused) {
+        [$param, $value] = explode('=', $extra) + [1 => ''];
+        if ($param === 'charset') {
+            $charset = $value;
+        } elseif ($param === 'base64') {
+            $contents = base64_decode($contents);
+        }
+    }
+    return strcasecmp($charset, 'utf-8') === 0 ? $contents : 'unreadable';
+};
+check($osticketRead($body['message']) === $input['description'] . "\n\n— Mario Rossi (mario.rossi@example.com) · ☎ 1002",
+    'osTicket reads the message as written (not URL-encoded), extension after it');
+$seen = [];
+HelpdeskBridge::open($user, ['reference' => '', 'description' => "data:text/html,<b>x</b> 100% & more, à"] + $input, $ost, $send);
+check(str_starts_with($osticketRead(json_decode($seen[0]['body'], true)['message']), "data:text/html,<b>x</b> 100% & more, à"),
+    'osTicket: a description starting with "data:" stays plain text');
 check(HelpdeskBridge::refresh(7, $r['ticket']['key'], $ost, $send)['state'] === 'new', 'osTicket has no status: unchanged');
 $seen = [];
 check(str_contains(HelpdeskBridge::test($ost, fake(['POST /api/tickets.json' => [400, 'Required field missing']], $seen)), 'accepted'), 'osTicket test: 400 = key accepted');
@@ -228,7 +253,7 @@ $body = json_decode($posts($seen)[0]['body'], true);
 check($r['ticket']['url'] === 'https://redmine.example.com/issues/901' && $body['issue']['project_id'] === 'helpdesk' && $body['issue']['tracker_id'] === 3, 'Redmine issue');
 check(header_of($posts($seen)[0], 'X-Redmine-API-Key') === 'RK' && header_of($posts($seen)[0], 'X-Redmine-Switch-User') === 'mrossi', 'Redmine key and act-as user');
 check(($body['issue']['priority_id'] ?? null) === 3, 'Redmine: high = the priority after the default one');
-check(str_ends_with($body['issue']['description'], "\n\n— Mario Rossi <mario.rossi@example.com> · ☎ 1002")
+check(str_ends_with($body['issue']['description'], "\n\n— Mario Rossi (mario.rossi@example.com) · ☎ 1002")
     && str_starts_with($body['issue']['description'], 'It prints blank pages.'), 'Redmine: the requester and extension follow the description');
 $st = HelpdeskBridge::refresh(7, $r['ticket']['key'], $rm, $send);
 check($st['state'] === 'Closed' && $st['closed'] === true, 'Redmine closed status');
@@ -253,7 +278,7 @@ $unknown = static function (array $req) use (&$seen, &$tries, $priorities): arra
 $r = HelpdeskBridge::open($user, ['reference' => ''] + $input, $rm, $unknown);
 $second = $posts($seen)[1] ?? ['headers' => [], 'body' => '{}'];
 check($r['ticket']['id'] === '902' && $tries === 2 && header_of($second, 'X-Redmine-Switch-User') === null
-    && str_contains((string) json_decode($second['body'], true)['issue']['description'], 'Mario Rossi <mario.rossi@example.com>'),
+    && str_contains((string) json_decode($second['body'], true)['issue']['description'], 'Mario Rossi (mario.rossi@example.com)'),
     'Redmine: unknown login (412) opens the issue as the key\'s user, requester in the description');
 check(!array_key_exists('priority_id', json_decode($second['body'], true)['issue']), 'Redmine: priorities not readable, Redmine\'s default');
 $seen = [];
@@ -261,6 +286,8 @@ throws(static fn() => HelpdeskBridge::open($user, ['reference' => ''] + $input, 
     fake(['POST /issues.json' => [412, '']], $seen)), 'HTTP 412', 'Redmine: 412 without act-as is an error');
 check(HelpdeskConnectorUtil::withRequester(['description' => 'x', 'requester' => ['name' => "Eve <script>\n", 'email' => 'not-an-email', 'extension' => '']])
     === "x\n\n— Eve script", 'requester line: no markup brackets, control characters or invalid e-mail');
+check(HelpdeskConnectorUtil::withRequester(['description' => 'x', 'requester' => ['name' => '', 'login' => 'eve', 'email' => 'eve@example.com', 'extension' => '']])
+    === "x\n\n— eve (eve@example.com)" && HelpdeskConnectorUtil::withRequester(['description' => 'x', 'requester' => []]) === 'x', 'requester line: login when there is no name, nothing when nothing is known');
 
 // --- Custom HTTP (in-house helpdesk) --------------------------------------------------
 $seen = [];

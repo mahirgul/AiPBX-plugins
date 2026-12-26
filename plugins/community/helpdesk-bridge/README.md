@@ -45,8 +45,8 @@ address (osTicket and e-mail cannot report states):
 
 - one round every 5 minutes, only tickets that are not closed, each at most every 10 minutes, the
   longest unchecked first;
-- at most 20 tickets and 6 seconds per round, 4 seconds per request, so the worker's other jobs
-  are not held up;
+- at most 20 tickets per round, in slices of 2 per worker tick with 1.5 seconds per request, so the
+  worker, which also delivers the PBX's events, is held for about two seconds at worst;
 - when the helpdesk does not answer, refuses the credentials or the settings are wrong, the round
   stops and the next one waits twice as long (10, 20, 40 minutes, at most an hour); the
   *Delivery* tab shows the last check or the error;

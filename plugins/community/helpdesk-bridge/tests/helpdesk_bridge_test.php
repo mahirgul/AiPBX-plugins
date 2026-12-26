@@ -336,11 +336,31 @@ $bgSeen = [];
 check(HelpdeskBridge::tick($zs, $zfake, $t0) !== null && $bgSeen === [], 'bg: tickets checked moments ago are not asked again');
 HelpdeskBridge::resetClock();
 check(HelpdeskBridge::tick($zs, $zfake, $t0 + 100) === null, 'bg: one round every 5 minutes (stored clock)');
+// A whole round, slice by slice (one tick every 2 s): the last state, and the most requests one tick made.
+$fullRound = static function (array $zs, callable $send, int $now) use (&$bgSeen): array {
+    $most = 0;
+    for ($i = 0; $i < 50; $i++) {
+        HelpdeskBridge::resetClock();
+        $before = count($bgSeen);
+        $r = HelpdeskBridge::tick($zs, $send, $now);
+        $most = max($most, count($bgSeen) - $before);
+        if (!is_array($r) || $r['error'] !== '' || (int) $r['left'] === 0) {
+            return [$r, $most, $now];
+        }
+        $now += 2;
+    }
+    return [$r, $most, $now];
+};
 $states[(int) $a['id']] = 'open';
 $states[(int) $b['id']] = 'closed';
 $bgSeen = [];
-$r1 = HelpdeskBridge::tick($zs, $zfake, $t0 + HelpdeskBridge::ROUND_EVERY + HelpdeskBridge::MIN_AGE + 1);
-check(is_array($r1) && $r1['checked'] === 3 && $r1['closed'] === 1 && $r1['error'] === '', 'bg: due tickets checked, one found closed');
+HelpdeskBridge::resetClock();
+$first = HelpdeskBridge::tick($zs, $zfake, $t0 + HelpdeskBridge::ROUND_EVERY + HelpdeskBridge::MIN_AGE + 1);
+check(is_array($first) && count($bgSeen) === HelpdeskBridge::SLICE && $first['left'] > 0
+    && $first['next_at'] === $t0 + HelpdeskBridge::ROUND_EVERY + HelpdeskBridge::MIN_AGE + 2, 'bg: a round goes in slices, the next one at the next tick');
+[$r1, $most, $r1at] = $fullRound($zs, $zfake, $t0 + HelpdeskBridge::ROUND_EVERY + HelpdeskBridge::MIN_AGE + 3);
+check(is_array($r1) && $r1['checked'] === 3 && $r1['closed'] === 1 && $r1['error'] === '' && $r1['left'] === 0, 'bg: due tickets checked, one found closed');
+check($r1['next_at'] === $t0 + 2 * HelpdeskBridge::ROUND_EVERY + HelpdeskBridge::MIN_AGE + 1, 'bg: the next round 5 minutes after this one started');
 check(count($bgSeen) === 3 && max(array_column($bgSeen, 'timeout_ms')) <= HelpdeskBridge::ROUND_TIMEOUT_MS, 'bg: short request timeouts in the worker');
 $ta = HelpdeskBridge::ticketsOf(21)[0];
 $tb = HelpdeskBridge::ticketsOf(22)[0];
@@ -349,7 +369,7 @@ check(PluginManager::kvGet('helpdesk-bridge', 'watch_' . (22 % 8), $b['key']) ==
     && PluginManager::kvGet('helpdesk-bridge', 'watch_' . (21 % 8), $a['key']) !== null, 'bg: closed ticket leaves the check list, open one stays');
 $card = (require dirname(__DIR__) . '/user/summary.php')('helpdesk-bridge', $zs, ['id' => 21]);
 check(str_starts_with($card['items'][0]['subtitle'], 'open'), 'bg: the operator card shows the state the worker read');
-check(HelpdeskBridge::tick($zs, $zfake, $t0 + HelpdeskBridge::ROUND_EVERY + HelpdeskBridge::MIN_AGE + 2) === null, 'bg: in-process clock skips the next ticks');
+check(HelpdeskBridge::tick($zs, $zfake, $r1at + 2) === null, 'bg: in-process clock skips the next ticks');
 
 // The helpdesk stops answering: the round stops at the first ticket and waits longer each time.
 $down = true;
@@ -385,8 +405,7 @@ $gone = ['uid' => 30, 'key' => 'zammad-999', 'connector' => 'zammad', 'checked_a
 PluginManager::kvSet('helpdesk-bridge', 'watch_' . (30 % 8), 'zammad-999', $gone);
 $now = $bad['next_at'];
 for ($i = 1; $i <= 3; $i++) {
-    HelpdeskBridge::resetClock();
-    $ri = HelpdeskBridge::tick($zs, $zfake, $now);
+    [$ri] = $fullRound($zs, $zfake, $now);
     check(is_array($ri) && $ri['error'] === '', "bg: a 404 is not a helpdesk outage (round {$i})");
     if ($i === 1) {
         check(PluginManager::kvGet('helpdesk-bridge', 'watch_' . (30 % 8), 'zammad-999') === null, 'bg: ticket gone from the PBX dropped at once');
@@ -409,10 +428,20 @@ check(count(PluginManager::kvList('helpdesk-bridge', 'watch_0', 500)) === 25 && 
 $writes = PluginManager::$writes;
 HelpdeskBridge::watchUnlisted(HelpdeskBridge::ticketsOf(40, 100));
 check(PluginManager::$writes === $writes, 'bg: and only once');
+$bgSeen = [];
+[$rm, $most] = $fullRound($zs, $zfake, $now + HelpdeskBridge::BACKOFF_MAX);
+check(is_array($rm) && $rm['checked'] === HelpdeskBridge::ROUND_MAX && count($bgSeen) === HelpdeskBridge::ROUND_MAX, 'bg: at most 20 tickets a round');
+check($most <= HelpdeskBridge::SLICE, 'bg: never more than 2 requests in one worker tick');
+
+// A slow helpdesk: the second ticket of a slice waits for the next tick.
+$slow = static function (array $req) use ($zfake): array { usleep(600000); return $zfake($req); };
+foreach (HelpdeskBridge::ticketsOf(40, 100) as $t) {
+    PluginManager::kvSet('helpdesk-bridge', 'watch_0', $t['key'], ['uid' => 40, 'key' => $t['key'], 'connector' => 'zammad', 'checked_at' => 0]);
+}
 HelpdeskBridge::resetClock();
 $bgSeen = [];
-$rm = HelpdeskBridge::tick($zs, $zfake, $now + HelpdeskBridge::BACKOFF_MAX);
-check(is_array($rm) && $rm['checked'] === HelpdeskBridge::ROUND_MAX && count($bgSeen) === HelpdeskBridge::ROUND_MAX, 'bg: at most 20 tickets a round');
+$rs = HelpdeskBridge::tick($zs, $slow, $rm['next_at'] + HelpdeskBridge::MIN_AGE);
+check(is_array($rs) && $rs['checked'] === 1 && $rs['left'] > 0, 'bg: a slow answer ends the slice after one ticket');
 $tick = require dirname(__DIR__) . '/worker/tick.php';
 HelpdeskBridge::resetClock();
 $tick('helpdesk-bridge', ['enabled' => '1', 'connector' => 'glpi', 'base_url' => 'not a url']);

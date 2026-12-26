@@ -40,11 +40,17 @@ final class HelpdeskBridge
     public const ROUND_EVERY = 300;
     /** A ticket is asked again at most every 10 minutes. */
     public const MIN_AGE = 600;
-    /** At most this many tickets per round, and no more than ROUND_BUDGET seconds. */
+    /** At most this many tickets per round. */
     public const ROUND_MAX = 20;
-    public const ROUND_BUDGET = 6.0;
-    /** Each background request may take at most this long (the worker serves other plugins too). */
-    public const ROUND_TIMEOUT_MS = 4000;
+    /**
+     * A round goes in slices, one per worker tick (~2 s apart): at most SLICE tickets and SLICE_BUDGET
+     * seconds each, so the worker, which also delivers the PBX's events to webhooks and other
+     * plugins, is held for about two seconds at worst (a second ticket only after a quick first one).
+     */
+    public const SLICE = 2;
+    public const SLICE_BUDGET = 0.5;
+    /** Each background request may take at most this long. */
+    public const ROUND_TIMEOUT_MS = 1500;
     /** After an error the next round waits twice as long, up to an hour. */
     public const BACKOFF_MAX = 3600;
     /** A ticket the helpdesk keeps refusing (404…) is no longer checked after this many tries. */
@@ -279,7 +285,7 @@ final class HelpdeskBridge
      *
      * @return array<string, mixed>
      */
-    public static function refresh(int $uid, string $key, array $settings, ?callable $send = null): array
+    public static function refresh(int $uid, string $key, array $settings, ?callable $send = null, ?int $now = null): array
     {
         $userCol = self::ticketCollection($uid);
         $col = $userCol;
@@ -301,7 +307,7 @@ final class HelpdeskBridge
             $t['state'] = mb_substr($st['state'], 0, 40);
             $t['closed'] = $st['closed'];
         }
-        $t['checked_at'] = time();
+        $t['checked_at'] = $now ?? time();
         PluginManager::kvSet(self::SLUG, $col, $key, $t);
         self::watch($t, $t['checked_at']);
         return $t;
@@ -310,8 +316,8 @@ final class HelpdeskBridge
     /**
      * The worker's tick (worker/tick.php, every ~2 s): at most one round every ROUND_EVERY seconds,
      * later after errors. A round asks the helpdesk for the state of the open tickets checked the
-     * longest ago (at most ROUND_MAX, at least MIN_AGE since their last check, within ROUND_BUDGET
-     * seconds), so the operator card and "My tickets" stay current without a request per page view.
+     * longest ago (at most ROUND_MAX, at least MIN_AGE since their last check), SLICE tickets per tick,
+     * so the operator card and "My tickets" stay current without a request per page view.
      * Never throws: an error in the worker would count towards the plugin's Safe Mode.
      *
      * @return array<string, mixed>|null the round's result, or null when no round was due
@@ -333,14 +339,33 @@ final class HelpdeskBridge
                 self::$nextRound = (int) $state['next_at'];
                 return null;
             }
-            // Claim the round first: a second worker process reading the state now skips it.
+            // A round still going on (its next slice), or a new one.
+            $left = (int) ($state['left'] ?? 0);
+            $fresh = $left <= 0;
+            $roundAt = $fresh ? $now : (int) ($state['round_at'] ?? $now);
+            $left = $fresh ? self::ROUND_MAX : $left;
+            // Claim the slice first: a second worker process reading the state now skips it.
             $delay = max(self::ROUND_EVERY, (int) ($state['delay'] ?? self::ROUND_EVERY));
             PluginManager::kvSet(self::SLUG, 'bg', 'state', ['next_at' => $now + $delay] + $state);
-            $result = self::round($settings, $send, $now);
-            $delay = $result['error'] === '' ? self::ROUND_EVERY : min(self::BACKOFF_MAX, max(2 * self::ROUND_EVERY, 2 * (int) ($state['delay'] ?? 0)));
+            $result = self::round($settings, $send, $now, min(self::SLICE, $left));
+            $checked = ($fresh ? 0 : (int) ($state['checked'] ?? 0)) + $result['checked'];
+            $closed = ($fresh ? 0 : (int) ($state['closed'] ?? 0)) + $result['closed'];
+            $left -= $result['tried'];
+            if ($result['error'] !== '') {
+                $delay = min(self::BACKOFF_MAX, max(2 * self::ROUND_EVERY, 2 * (int) ($state['delay'] ?? 0)));
+                $next = $now + $delay;
+                $left = 0;
+            } elseif ($result['more'] && $left > 0) {
+                $delay = self::ROUND_EVERY;
+                $next = $now + 1;   // the next slice at the next tick
+            } else {
+                $delay = self::ROUND_EVERY;
+                $next = max($now + 1, $roundAt + self::ROUND_EVERY);
+                $left = 0;
+            }
             $state = [
-                'at' => $now, 'next_at' => $now + $delay, 'delay' => $result['error'] === '' ? self::ROUND_EVERY : $delay,
-                'checked' => $result['checked'], 'closed' => $result['closed'], 'error' => $result['error'],
+                'at' => $now, 'next_at' => $next, 'delay' => $delay, 'round_at' => $roundAt, 'left' => $left,
+                'checked' => $checked, 'closed' => $closed, 'error' => $result['error'],
                 'ok_at' => $result['error'] === '' ? $now : (int) ($state['ok_at'] ?? 0),
             ];
             PluginManager::kvSet(self::SLUG, 'bg', 'state', $state);
@@ -366,11 +391,11 @@ final class HelpdeskBridge
     }
 
     /**
-     * One round of the background check.
+     * One slice of a round of the background check: at most $max tickets.
      *
-     * @return array{checked: int, closed: int, error: string}
+     * @return array{checked: int, closed: int, tried: int, more: bool, error: string}
      */
-    private static function round(array $settings, ?callable $send, int $now): array
+    private static function round(array $settings, ?callable $send, int $now, int $max): array
     {
         $connector = (string) ($settings['connector'] ?? '');
         $due = [];
@@ -392,14 +417,15 @@ final class HelpdeskBridge
             return $last = $base($req);
         };
         $started = microtime(true);
-        $checked = $closed = 0;
-        foreach (array_slice($due, 0, self::ROUND_MAX) as $w) {
-            if (microtime(true) - $started > self::ROUND_BUDGET) {
+        $checked = $closed = $tried = 0;
+        foreach (array_slice($due, 0, $max) as $w) {
+            if ($tried > 0 && microtime(true) - $started > self::SLICE_BUDGET) {
                 break;
             }
+            $tried++;
             $last = null;
             try {
-                $t = self::refresh((int) $w['uid'], $w['key'], $settings, $send);
+                $t = self::refresh((int) $w['uid'], $w['key'], $settings, $send, $now);
                 $checked++;
                 $closed += empty($t['closed']) ? 0 : 1;
             } catch (Throwable $e) {
@@ -408,7 +434,7 @@ final class HelpdeskBridge
                 if (!$gone && ($last === null || empty($last['complete']) || $status >= 500 || in_array($status, [401, 403, 429], true))) {
                     // The helpdesk does not answer, refuses the credentials or the settings are wrong:
                     // stop here and wait longer before the next round.
-                    return ['checked' => $checked, 'closed' => $closed, 'error' => mb_substr($e->getMessage(), 0, 200)];
+                    return ['checked' => $checked, 'closed' => $closed, 'tried' => $tried, 'more' => false, 'error' => mb_substr($e->getMessage(), 0, 200)];
                 }
                 // This ticket only (gone from the PBX, deleted on the helpdesk…): try it later, then give up.
                 $fails = (int) ($w['fails'] ?? 0) + 1;
@@ -420,7 +446,7 @@ final class HelpdeskBridge
                 }
             }
         }
-        return ['checked' => $checked, 'closed' => $closed, 'error' => ''];
+        return ['checked' => $checked, 'closed' => $closed, 'tried' => $tried, 'more' => count($due) > $tried, 'error' => ''];
     }
 
     public static function test(array $settings, ?callable $send = null): string

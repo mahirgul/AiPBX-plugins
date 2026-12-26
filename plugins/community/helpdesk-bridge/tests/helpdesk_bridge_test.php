@@ -316,7 +316,7 @@ $zfake = static function (array $req) use (&$states, &$down, &$bgSeen): array {
 };
 $t0 = time();
 $mk = static function (int $uid, string $ref) use ($zs, $zfake): array {
-    return HelpdeskBridge::open(['id' => $uid, 'username' => 'u' . $uid, 'extension' => (string) (2000 + $uid)],
+    return HelpdeskBridge::open(['id' => $uid, 'username' => 'u' . $uid, 'email' => 'u' . $uid . '@example.com', 'extension' => (string) (2000 + $uid)],
         ['title' => 'Ticket ' . $ref, 'reference' => $ref], $zs, $zfake)['ticket'];
 };
 $a = $mk(21, 'call-1.1');

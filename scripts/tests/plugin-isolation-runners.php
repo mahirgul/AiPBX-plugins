@@ -76,15 +76,9 @@ try {
         file_put_contents($badFile, bin2hex(random_bytes(32)));
 
         $sockPath = $runDir . '/' . $slug . '/plugin.sock';
-        $cmd = sprintf(
-            '%s %s --plugin=%s --entry=%s --socket=%s --token-file=%s',
-            escapeshellarg(PHP_BINARY),
-            escapeshellarg($runner),
-            escapeshellarg($slug),
-            escapeshellarg($entryPath),
-            escapeshellarg($sockPath),
-            escapeshellarg($tokenFile)
-        );
+        // An argument list, not a shell string: proc_terminate() then stops the runner itself
+        // instead of a /bin/sh parent, which left every runner running after the check.
+        $cmd = [PHP_BINARY, $runner, '--plugin=' . $slug, '--entry=' . $entryPath, '--socket=' . $sockPath, '--token-file=' . $tokenFile];
         $proc = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         if (!is_resource($proc)) {
             failIsolationCheck("{$slug}: failed to start runner process");

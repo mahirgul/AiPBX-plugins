@@ -27,9 +27,18 @@ final class HelpdeskGlpi implements HelpdeskConnector
         return $h;
     }
 
+    /**
+     * GLPI's own API settings show the "URL of the API" ending in /apirest.php, so an address
+     * pasted from there is accepted too.
+     */
+    private static function base(array $cfg): string
+    {
+        return (string) preg_replace('#/apirest\.php$#i', '', rtrim((string) $cfg['base_url'], '/'));
+    }
+
     private static function api(array $cfg): string
     {
-        return rtrim((string) $cfg['base_url'], '/') . '/apirest.php';
+        return self::base($cfg) . '/apirest.php';
     }
 
     private static function open(array $cfg, callable $send): string
@@ -58,16 +67,30 @@ final class HelpdeskGlpi implements HelpdeskConnector
         if ($email === '') {
             return 0;
         }
-        // Search option 5 = e-mail, 2 = ID.
-        $q = http_build_query(['criteria' => [['field' => 5, 'searchtype' => 'equals', 'value' => $email]], 'forcedisplay' => [2], 'range' => '0-1']);
+        // Search option 5 = e-mail, 2 = ID. GLPI's "equals" only works on dropdown IDs and finds
+        // nothing on e-mails; "contains" with ^…$ anchors is an exact, case-insensitive match.
+        // The e-mail is compared again here, so a loose match can never pick another user.
+        $q = http_build_query(['criteria' => [['field' => 5, 'searchtype' => 'contains', 'value' => '^' . $email . '$']],
+            'forcedisplay' => [2, 5], 'range' => '0-9']);
         $res = $send(['method' => 'GET', 'url' => self::api($cfg) . '/search/User?' . $q, 'headers' => self::headers($cfg, $session),
             'allow_http' => ($cfg['allow_http'] ?? '') === '1']);
         if (empty($res['complete']) || (int) $res['status'] < 200 || (int) $res['status'] >= 300) {
             return 0;
         }
         $data = json_decode((string) $res['body'], true);
-        $row = is_array($data['data'] ?? null) ? ($data['data'][0] ?? null) : null;
-        return is_array($row) ? (int) ($row['2'] ?? $row[2] ?? 0) : 0;
+        foreach (is_array($data['data'] ?? null) ? $data['data'] : [] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            // A user with several e-mails comes back with a list.
+            $emails = is_array($row['5'] ?? null) ? $row['5'] : [$row['5'] ?? ''];
+            foreach ($emails as $candidate) {
+                if (is_scalar($candidate) && strcasecmp(trim((string) $candidate), $email) === 0) {
+                    return (int) ($row['2'] ?? 0);
+                }
+            }
+        }
+        return 0;
     }
 
     public static function create(array $ticket, array $cfg, callable $send): array
@@ -77,7 +100,8 @@ final class HelpdeskGlpi implements HelpdeskConnector
             $email = (string) ($ticket['requester']['email'] ?? '');
             $input = [
                 'name' => (string) $ticket['title'],
-                'content' => nl2br(htmlspecialchars((string) $ticket['description'], ENT_QUOTES, 'UTF-8'), false),
+                // The extension is in the text too: GLPI has nowhere else to keep it.
+                'content' => nl2br(htmlspecialchars(HelpdeskConnectorUtil::withRequester($ticket), ENT_QUOTES, 'UTF-8'), false),
                 'urgency' => ['low' => 2, 'normal' => 3, 'high' => 4][$ticket['priority'] ?? 'normal'] ?? 3,
                 'type' => 1, // incident
             ];
@@ -98,7 +122,7 @@ final class HelpdeskGlpi implements HelpdeskConnector
             if ($id <= 0) {
                 throw new RuntimeException('GLPI did not return the ticket number' . HelpdeskConnectorUtil::errorText($data));
             }
-            return ['id' => (string) $id, 'number' => (string) $id, 'url' => rtrim((string) $cfg['base_url'], '/') . '/front/ticket.form.php?id=' . $id];
+            return ['id' => (string) $id, 'number' => (string) $id, 'url' => self::base($cfg) . '/front/ticket.form.php?id=' . $id];
         } finally {
             self::close($cfg, $send, $session);
         }
@@ -123,7 +147,16 @@ final class HelpdeskGlpi implements HelpdeskConnector
     public static function test(array $cfg, callable $send): string
     {
         $session = self::open($cfg, $send);
-        self::close($cfg, $send, $session);
-        return 'GLPI accepted the tokens.';
+        try {
+            // Without the right to read users the requester cannot be looked up, and GLPI adds
+            // the e-mail as an alternative requester instead, silently.
+            $res = $send(['method' => 'GET', 'url' => self::api($cfg) . '/search/User?' . http_build_query(['range' => '0-0', 'forcedisplay' => [2]]),
+                'headers' => self::headers($cfg, $session), 'allow_http' => ($cfg['allow_http'] ?? '') === '1']);
+            $canSearch = !empty($res['complete']) && (int) ($res['status'] ?? 0) >= 200 && (int) ($res['status'] ?? 0) < 300;
+        } finally {
+            self::close($cfg, $send, $session);
+        }
+        return $canSearch ? 'GLPI accepted the tokens.'
+            : 'GLPI accepted the tokens, but its user cannot read users: requesters are added by e-mail only.';
     }
 }

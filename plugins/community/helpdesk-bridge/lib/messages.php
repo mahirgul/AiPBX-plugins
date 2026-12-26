@@ -11,6 +11,11 @@ declare(strict_types=1);
 return static function (string $lang): Closure {
     $patterns = [
         'glpi_ok' => '/^GLPI accepted the tokens\.$/',
+        'glpi_ok_no_users' => '/^GLPI accepted the tokens, but its user cannot read users: requesters are added by e-mail only\.$/',
+        'zammad_agent' => '/^Zammad: the token needs the ticket\.agent permission \(user (.*)\)\.$/',
+        'zammad_group' => '/^Zammad: there is no group "(.*)"\.$/',
+        'redmine_not_admin' => '/^Redmine: "Act as requester" needs an administrator\'s API key \(user (.*) is not one\)\.$/',
+        'redmine_no_project' => '/^Redmine: project "(.*)" not found, or user (.*) cannot see it\.$/',
         'zammad_ok' => '/^Zammad accepted the token \(user (.*)\)\.$/',
         'osticket_ok' => '/^osTicket accepted the API key\.$/',
         'redmine_ok' => '/^Redmine accepted the key \(user (.*)\)\.$/',
@@ -18,6 +23,7 @@ return static function (string $lang): Closure {
         'http_answer' => '/^The helpdesk answered HTTP (\d+)\.$/',
         'email_ok' => '/^Messages go to (.*) with the PBX e-mail settings\.$/',
         'refused_credentials' => '/^(.*) refused the credentials \(HTTP (\d+)\)\.$/',
+        'refused_permission' => '/^(.*) refused the request: the account lacks a permission \(HTTP (\d+)\)\.$/',
         'answered_http' => '/^(.*) answered HTTP (\d+)(.*)$/',
         'not_json' => '/^(.*) did not answer with JSON\.$/',
         'setting_empty' => '/^(.*): setting "(.*)" is empty\.$/',
@@ -31,7 +37,7 @@ return static function (string $lang): Closure {
         'curl' => '/^(.*): Connection to the helpdesk failed \(cURL (\d+)\)\.$/',
         'osticket_unexpected' => '/^Unexpected answer from osTicket \(HTTP (\d+)\)\.$/',
         'osticket_key' => '/^osTicket refused the API key \(it must be created for the PBX\'s IP address\)\.$/',
-        'osticket_email' => '/^osTicket needs the requester\'s e-mail: add it to the PBX user\.$/',
+        'needs_email' => '/^(osTicket|Zammad) needs the requester\'s e-mail: add it to the PBX user\.$/',
         'no_ticket' => '/^(.*) did not return (?:the ticket number|the ticket|the issue|a session)(.*)$/',
         'no_ticket_id' => '/^Helpdesk: no ticket id at "(.*)" in the answer\.$/',
         'custom_body_json' => '/^Custom HTTP: the body template is not valid JSON once filled in\.$/',

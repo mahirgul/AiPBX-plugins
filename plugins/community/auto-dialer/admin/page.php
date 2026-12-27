@@ -239,7 +239,7 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adW
     <div class="form-group">
         <label class="form-label"><?php echo $isTr ? 'Sonucu geri yaz: kayıtlı yazma sorgusu (opsiyonel)' : 'Write the result back: saved write query (optional)'; ?></label>
         <?php echo $querySelect('writeback_key', (string)($ext['writeback_key'] ?? ''), $adWriteQueries); ?>
-        <small class="u-hint">:result :attempts :duration :amd :dtmf :agent :called_at :campaign :phone :name :external_id :fallback_message</small>
+        <small class="u-hint">:result :attempts :duration :ring_sec :hangup_cause :sip_code :amd :dtmf :agent :called_at :campaign :phone :name :external_id :fallback_message</small>
     </div>
     <?php if (!empty($ext['legacy_read_unmatched']) || !empty($ext['legacy_write_unmatched'])): ?>
         <div class="alert alert-warning u-mb-12 u-fs-12">
@@ -263,8 +263,110 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adW
     <?php endif; ?>
     <?php return (string)ob_get_clean();
 };
-$campaignNumbers = $selectedCampaign ? AutoDialerService::listNumbers($selectedCampId, reviewFirst: true) : [];
+$campaignNumbers = $selectedCampaign ? AutoDialerService::listNumbers($selectedCampId, 500, reviewFirst: true) : [];
 $campaignAttempts = $selectedCampaign ? AutoDialerService::listAttempts($selectedCampId, 100) : [];
+$attemptsByNumber = $selectedCampaign ? AutoDialerService::attemptsGroupedByNumber($selectedCampId, 2000) : [];
+$adUniqueIds = [];
+foreach ($campaignNumbers as $cn) {
+    if (!empty($cn['uniqueid'])) {
+        $adUniqueIds[] = (string)$cn['uniqueid'];
+    }
+}
+foreach ($attemptsByNumber as $attList) {
+    foreach ($attList as $attRow) {
+        if (!empty($attRow['uniqueid'])) {
+            $adUniqueIds[] = (string)$attRow['uniqueid'];
+        }
+    }
+}
+$adRecordingMap = $selectedCampaign ? AutoDialerService::recordingMapForUniqueIds($adUniqueIds, $adUser) : [];
+$adStats = [
+    'total' => count($campaignNumbers),
+    'processed' => 0,
+    'answered' => 0,
+    'machine' => 0,
+    'noanswer' => 0,
+    'rejected' => 0,
+    'busy' => 0,
+    'invalid' => 0,
+    'dnc' => 0,
+    'dialing' => 0,
+    'review' => 0,
+    'pending' => 0,
+];
+$adActiveChannels = [];
+$adNumberDetails = [];
+foreach ($campaignNumbers as $cn) {
+    $nid = (int)$cn['id'];
+    $cat = AutoDialerDisposition::outcomeCategory($cn);
+    if (isset($adStats[$cat])) {
+        $adStats[$cat]++;
+    }
+    if ((string)$cn['status'] !== 'pending' || (int)$cn['attempts'] > 0) {
+        $adStats['processed']++;
+    }
+    if (in_array((string)$cn['status'], ['dialing', 'answered'], true)) {
+        $adActiveChannels[] = $cn;
+    }
+    $hc = (int)($cn['hangup_cause'] ?? 0);
+    $uid = (string)($cn['uniqueid'] ?? '');
+    $numAtts = [];
+    foreach ($attemptsByNumber[$nid] ?? [] as $ar) {
+        $ahc = (int)($ar['hangup_cause'] ?? 0);
+        $auid = (string)($ar['uniqueid'] ?? '');
+        $numAtts[] = [
+            'attempt_no' => (int)($ar['attempt_no'] ?? 0),
+            'caller_id' => (string)($ar['caller_id_used'] ?? ''),
+            'status' => strtoupper((string)($ar['status'] ?? '')),
+            'call_result' => (string)($ar['call_result'] ?? ''),
+            'sip_code' => (string)($ar['sip_code'] ?? ''),
+            'hangup_cause' => $ahc,
+            'q850_label' => $ahc > 0 ? AutoDialerDisposition::q850Label($ahc, $isTr) : '',
+            'amd_status' => (string)($ar['amd_status'] ?? ''),
+            'dtmf_digit' => (string)($ar['dtmf_digit'] ?? ''),
+            'agent' => (string)($ar['agent'] ?? ''),
+            'ring_sec' => (int)($ar['ring_sec'] ?? 0),
+            'duration' => (int)($ar['duration'] ?? 0),
+            'started_at' => (string)($ar['started_at'] ?? ''),
+            'ended_at' => (string)($ar['ended_at'] ?? ''),
+            'cdr_id' => ($auid !== '' && isset($adRecordingMap[$auid])) ? (int)$adRecordingMap[$auid] : 0,
+        ];
+    }
+    $recCdrId = ($uid !== '' && isset($adRecordingMap[$uid])) ? (int)$adRecordingMap[$uid] : 0;
+    if ($recCdrId === 0) {
+        for ($ai = count($numAtts) - 1; $ai >= 0; $ai--) {
+            if ($numAtts[$ai]['cdr_id'] > 0) {
+                $recCdrId = $numAtts[$ai]['cdr_id'];
+                break;
+            }
+        }
+    }
+    $adNumberDetails[(string)$nid] = [
+        'id' => $nid,
+        'phone' => (string)$cn['phone_number'],
+        'name' => (string)($cn['contact_name'] ?? ''),
+        'notes' => (string)($cn['notes'] ?? ''),
+        'external_id' => (string)($cn['external_id'] ?? ''),
+        'status' => strtoupper((string)$cn['status']),
+        'category' => $cat,
+        'call_result' => (string)($cn['call_result'] ?? ''),
+        'sip_code' => (string)($cn['sip_code'] ?? ''),
+        'hangup_cause' => $hc,
+        'q850_label' => $hc > 0 ? AutoDialerDisposition::q850Label($hc, $isTr) : '',
+        'amd_status' => (string)($cn['amd_status'] ?? ''),
+        'amd_cause' => (string)($cn['amd_cause'] ?? ''),
+        'dtmf_digit' => (string)($cn['dtmf_digit'] ?? ''),
+        'agent' => (string)($cn['agent'] ?? ''),
+        'attempts' => (int)$cn['attempts'],
+        'ring_sec' => (int)($cn['ring_sec'] ?? 0),
+        'duration' => (int)$cn['duration'],
+        'last_attempt_at' => (string)($cn['last_attempt_at'] ?? ''),
+        'report_error' => (string)($cn['report_error'] ?? ''),
+        'cdr_id' => $recCdrId,
+        'timeline' => $numAtts,
+    ];
+}
+$adProgressPct = $adStats['total'] > 0 ? min(100, (int)round(($adStats['processed'] / $adStats['total']) * 100)) : 0;
 $adCampaignExtMap = [];
 foreach ($campaigns as $cRow) {
     $adCampaignExtMap[(int)$cRow['id']] = AutoDialerService::campaignExt((int)$cRow['id']);
@@ -717,26 +819,162 @@ if (!$adManagerView) {
 <?php endif; ?>
 
 <?php if ($selectedCampaign): ?>
+<style>
+.ad-overview-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: 14px; }
+@media (max-width: 900px) { .ad-overview-grid { grid-template-columns: 1fr; } }
+.ad-panel { background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e2e8f0); border-radius: 10px; padding: 14px; }
+.ad-progress-track { height: 8px; border-radius: 999px; background: var(--bg-secondary, rgba(148,163,184,0.2)); overflow: hidden; margin-top: 8px; }
+.ad-progress-fill { height: 100%; border-radius: 999px; background: var(--primary, #2563eb); transition: width 0.25s ease; }
+.ad-live-list { display: flex; flex-direction: column; gap: 6px; max-height: 92px; overflow-y: auto; margin-top: 8px; }
+.ad-live-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 6px; background: var(--bg-secondary, rgba(148,163,184,0.12)); font-size: 12px; }
+.ad-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.ad-kpi-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-color, #e2e8f0); background: var(--card-bg, #fff); color: var(--text-primary, inherit); cursor: pointer; text-align: left; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.ad-kpi-card:hover { border-color: var(--primary, #2563eb); }
+.ad-kpi-card.is-selected { border-color: var(--primary, #2563eb); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.22); }
+.ad-kpi-label { font-size: 11px; color: var(--text-muted, #64748b); display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.ad-kpi-count { font-size: 20px; font-weight: 700; line-height: 1.1; }
+.ad-kpi-answered .ad-kpi-label i { color: #10b981; }
+.ad-kpi-machine .ad-kpi-label i { color: #8b5cf6; }
+.ad-kpi-noanswer .ad-kpi-label i { color: #f59e0b; }
+.ad-kpi-rejected .ad-kpi-label i { color: #e11d48; }
+.ad-kpi-busy .ad-kpi-label i { color: #ea580c; }
+.ad-kpi-invalid .ad-kpi-label i { color: #64748b; }
+.ad-kpi-dnc .ad-kpi-label i { color: #94a3b8; }
+.ad-filter-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+#ad-numbers-table tbody tr[data-ad-num-id] { cursor: pointer; }
+.ad-modal-backdrop { position: fixed; inset: 0; z-index: 9990; background: rgba(15, 23, 42, 0.62); display: none; align-items: center; justify-content: center; padding: 16px; }
+.ad-modal-backdrop.is-open { display: flex; }
+.ad-modal { width: 100%; max-width: 680px; max-height: 86vh; display: flex; flex-direction: column; border-radius: 12px; border: 1px solid var(--border-color, #e2e8f0); background: var(--card-bg, #fff); color: var(--text-primary, inherit); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35); overflow: hidden; }
+.ad-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border-color, #e2e8f0); }
+.ad-modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.ad-modal-foot { padding: 10px 18px; border-top: 1px solid var(--border-color, #e2e8f0); display: flex; justify-content: flex-end; gap: 8px; }
+.ad-tech-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 600px) { .ad-tech-grid { grid-template-columns: 1fr; } }
+.ad-tech-box { border: 1px solid var(--border-color, #e2e8f0); border-radius: 8px; padding: 9px 12px; background: var(--bg-secondary, rgba(148,163,184,0.08)); }
+.ad-tech-k { font-size: 11px; color: var(--text-muted, #64748b); display: block; margin-bottom: 2px; }
+.ad-tech-v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; font-weight: 600; word-break: break-word; }
+.ad-rec-box { border: 1px solid var(--border-color, #e2e8f0); border-radius: 8px; padding: 12px; background: var(--bg-secondary, rgba(37,99,235,0.06)); display: flex; flex-direction: column; gap: 8px; }
+.ad-timeline { border-left: 2px solid var(--border-color, #cbd5e1); margin-left: 6px; padding-left: 14px; display: flex; flex-direction: column; gap: 10px; }
+.ad-tl-item { position: relative; font-size: 12px; }
+.ad-tl-dot { position: absolute; left: -20px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--primary, #2563eb); }
+</style>
+
 <section id="ad-results" class="u-pt-16 u-mb-20">
-    <h2 class="u-fs-16 u-m-0-0-12">
-        <?php echo $isTr ? 'Kampanya Numaraları ve Arama Sonuçları:' : 'Campaign Numbers &amp; Call Results:'; ?>
-        #<?php echo (int)$selectedCampaign['id']; ?> · <?php echo $h($selectedCampaign['name']); ?>
-    </h2>
-    <div class="u-flex-gap u-wrap u-mb-12">
-            <?php if ($selectedExt['source_type'] === 'db'): ?>
+    <?php
+    $selSt = (string)$selectedCampaign['status'];
+    $selBadge = $selSt === 'running' ? 'badge-success' : ($selSt === 'completed' ? 'badge-info' : 'badge-warning');
+    ?>
+    <div class="ad-overview-grid">
+        <div class="ad-panel">
+            <div class="u-d-flex u-ai-center u-jc-space-between u-wrap u-flex-gap">
+                <div>
+                    <strong class="u-fs-15"><?php echo $h($selectedCampaign['name']); ?></strong>
+                    <span class="badge <?php echo $selBadge; ?> u-ml-8"><?php echo $h(strtoupper($selSt)); ?></span>
+                </div>
+                <span class="u-fs-12 u-fw-700">
+                    <?php echo (int)$adStats['processed']; ?> / <?php echo (int)$adStats['total']; ?>
+                    (<?php echo $adProgressPct; ?>%)
+                </span>
+            </div>
+            <div class="ad-progress-track">
+                <div class="ad-progress-fill" style="width: <?php echo $adProgressPct; ?>%"></div>
+            </div>
+            <div class="u-flex-gap u-wrap u-mt-10 u-ai-center">
                 <form method="POST" class="u-m-0">
                     <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
-                    <input type="hidden" name="autodial_action" value="import_db">
+                    <input type="hidden" name="autodial_action" value="set_status">
                     <input type="hidden" name="campaign_id" value="<?php echo (int)$selectedCampaign['id']; ?>">
-                    <button type="submit" class="btn btn-secondary btn-sm"><i class="fas fa-database"></i> <?php echo $isTr ? 'Kaynağı şimdi oku' : 'Read the source now'; ?></button>
+                    <?php if ($selSt === 'running'): ?>
+                        <input type="hidden" name="new_status" value="paused">
+                        <button type="submit" class="btn btn-icon btn-compact-icon btn-warning" data-tip="<?php echo $isTr ? 'Duraklat' : 'Pause'; ?>" aria-label="<?php echo $isTr ? 'Duraklat' : 'Pause'; ?>"><i class="fas fa-pause"></i></button>
+                    <?php else: ?>
+                        <input type="hidden" name="new_status" value="running">
+                        <button type="submit" class="btn btn-icon btn-compact-icon btn-success" data-tip="<?php echo $isTr ? 'Başlat' : 'Start'; ?>" aria-label="<?php echo $isTr ? 'Başlat' : 'Start'; ?>"><i class="fas fa-play"></i></button>
+                    <?php endif; ?>
                 </form>
-            <?php endif; ?>
-            <form method="POST" class="u-m-0">
-                <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
-                <input type="hidden" name="autodial_action" value="export_csv">
-                <input type="hidden" name="campaign_id" value="<?php echo (int)$selectedCampaign['id']; ?>">
-                <button type="submit" class="btn btn-secondary btn-sm"><i class="fas fa-download"></i> <?php echo $isTr ? 'Sonuçları CSV İndir' : 'Export Results CSV'; ?></button>
-            </form>
+                <?php if ($selectedExt['source_type'] === 'db'): ?>
+                    <form method="POST" class="u-m-0">
+                        <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                        <input type="hidden" name="autodial_action" value="import_db">
+                        <input type="hidden" name="campaign_id" value="<?php echo (int)$selectedCampaign['id']; ?>">
+                        <button type="submit" class="btn btn-icon btn-compact-icon btn-secondary" data-tip="<?php echo $isTr ? 'Veritabanı kaynağını şimdi oku' : 'Read database source now'; ?>" aria-label="<?php echo $isTr ? 'Veritabanı kaynağını şimdi oku' : 'Read database source now'; ?>"><i class="fas fa-database"></i></button>
+                    </form>
+                <?php endif; ?>
+                <form method="POST" class="u-m-0" id="ad-export-csv-form">
+                    <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                    <input type="hidden" name="autodial_action" value="export_csv">
+                    <input type="hidden" name="campaign_id" value="<?php echo (int)$selectedCampaign['id']; ?>">
+                    <input type="hidden" name="filter_category" id="ad-export-filter-cat" value="all">
+                    <button type="submit" class="btn btn-icon btn-compact-icon btn-secondary" id="ad-export-csv-btn" data-tip="<?php echo $isTr ? 'Filtrelenmiş sonuçları CSV indir' : 'Export filtered results as CSV'; ?>" aria-label="<?php echo $isTr ? 'Filtrelenmiş sonuçları CSV indir' : 'Export filtered results as CSV'; ?>"><i class="fas fa-file-csv"></i></button>
+                </form>
+                <span class="text-muted u-fs-12">
+                    <i class="fas fa-gauge-high"></i>
+                    <?php echo (int)$selectedCampaign['max_concurrent']; ?> <?php echo $isTr ? 'kanal' : 'ch'; ?>
+                    <?php if (!empty($selectedExt['max_cpm'])): ?> · <?php echo (int)$selectedExt['max_cpm']; ?> CPM<?php endif; ?>
+                    · <?php echo $h(AutoDialerCampaignPolicy::scheduleSummary($selectedExt, $isTr)); ?>
+                </span>
+            </div>
+        </div>
+
+        <div class="ad-panel">
+            <div class="u-d-flex u-ai-center u-jc-space-between">
+                <span class="u-fs-12 u-fw-700 text-muted">
+                    <i class="fas fa-tower-broadcast <?php echo !empty($adActiveChannels) ? 'u-success' : ''; ?>"></i>
+                    <?php echo $isTr ? 'Canlı Aktif Kanallar' : 'Live Active Channels'; ?>
+                </span>
+                <span class="badge <?php echo !empty($adActiveChannels) ? 'badge-info' : 'badge-secondary'; ?>">
+                    <?php echo count($adActiveChannels); ?> / <?php echo (int)$selectedCampaign['max_concurrent']; ?>
+                </span>
+            </div>
+            <div class="ad-live-list">
+                <?php if (empty($adActiveChannels)): ?>
+                    <span class="text-muted u-fs-12 u-mt-8">
+                        <?php echo $selSt === 'running'
+                            ? ($isTr ? 'Aktif çalan kanal yok — sıradaki arama döngüsü bekleniyor.' : 'No channels dialing right now — awaiting next dial cycle.')
+                            : ($isTr ? 'Aktif çağrı yok.' : 'No active calls.'); ?>
+                    </span>
+                <?php else: ?>
+                    <?php foreach (array_slice($adActiveChannels, 0, 8) as $ch): ?>
+                        <div class="ad-live-row">
+                            <span><code><?php echo $h($ch['phone_number']); ?></code> <?php if (!empty($ch['contact_name'])): ?><span class="text-muted"><?php echo $h($ch['contact_name']); ?></span><?php endif; ?></span>
+                            <span class="badge badge-info"><?php echo $h(strtoupper((string)$ch['status'])); ?></span>
+                        </div>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+
+    <div class="ad-kpi-grid" role="group" aria-label="<?php echo $isTr ? 'Sonuç Filtreleri' : 'Outcome Filters'; ?>">
+        <?php
+        $adKpis = [
+            ['key' => 'all',      'cls' => '',                 'icon' => 'fa-layer-group',       'label' => $isTr ? 'Tümü' : 'All',                          'count' => $adStats['total']],
+            ['key' => 'answered', 'cls' => 'ad-kpi-answered',  'icon' => 'fa-user-check',        'label' => $isTr ? 'Açtı (İnsan)' : 'Answered (Human)',     'count' => $adStats['answered']],
+            ['key' => 'machine',  'cls' => 'ad-kpi-machine',   'icon' => 'fa-robot',             'label' => $isTr ? 'Telesekreter (AMD)' : 'Machine (AMD)',  'count' => $adStats['machine']],
+            ['key' => 'noanswer', 'cls' => 'ad-kpi-noanswer',  'icon' => 'fa-phone-slash',       'label' => $isTr ? 'Açmadı (480)' : 'No Answer (480)',      'count' => $adStats['noanswer']],
+            ['key' => 'rejected', 'cls' => 'ad-kpi-rejected',  'icon' => 'fa-circle-xmark',      'label' => $isTr ? 'Meşgule Attı (603)' : 'Rejected (603)', 'count' => $adStats['rejected']],
+            ['key' => 'busy',     'cls' => 'ad-kpi-busy',      'icon' => 'fa-phone-volume',      'label' => $isTr ? 'Hat Meşgul (486)' : 'Busy (486)',       'count' => $adStats['busy']],
+            ['key' => 'invalid',  'cls' => 'ad-kpi-invalid',   'icon' => 'fa-triangle-exclamation', 'label' => $isTr ? 'Hatalı / Kapalı (404)' : 'Invalid (404)', 'count' => $adStats['invalid']],
+        ];
+        if ($adStats['dnc'] > 0) {
+            $adKpis[] = ['key' => 'dnc', 'cls' => 'ad-kpi-dnc', 'icon' => 'fa-ban', 'label' => 'DNC', 'count' => $adStats['dnc']];
+        }
+        if ($adStats['pending'] > 0) {
+            $adKpis[] = ['key' => 'pending', 'cls' => '', 'icon' => 'fa-clock', 'label' => $isTr ? 'Bekleyen' : 'Pending', 'count' => $adStats['pending']];
+        }
+        if ($adStats['review'] > 0) {
+            $adKpis[] = ['key' => 'review', 'cls' => 'ad-kpi-noanswer', 'icon' => 'fa-magnifying-glass', 'label' => $isTr ? 'İnceleme' : 'Review', 'count' => $adStats['review']];
+        }
+        ?>
+        <?php foreach ($adKpis as $kpi): ?>
+            <button type="button"
+                    class="ad-kpi-card <?php echo $kpi['cls']; ?><?php echo $kpi['key'] === 'all' ? ' is-selected' : ''; ?>"
+                    data-ad-filter="<?php echo $kpi['key']; ?>"
+                    onclick="adSetCategoryFilter('<?php echo $kpi['key']; ?>')">
+                <span class="ad-kpi-label"><i class="fas <?php echo $kpi['icon']; ?>"></i> <?php echo $kpi['label']; ?></span>
+                <span class="ad-kpi-count"><?php echo (int)$kpi['count']; ?></span>
+            </button>
+        <?php endforeach; ?>
     </div>
 
     <?php if ($selectedExt['source_type'] === 'db'): ?>
@@ -775,74 +1013,109 @@ if (!$adManagerView) {
                 <input type="file" name="numbers_csv" accept=".csv,.txt" class="form-control">
                 <div class="u-mt-10 u-d-flex u-jc-flex-end">
                     <button type="submit" class="btn btn-primary btn-sm">
-                        <i class="fas fa-upload"></i> <?php echo $isTr ? 'Numaraları Kampanyaya Ekle' : 'Add Numbers to Campaign'; ?>
+                        <i class="fas fa-upload"></i> <?php echo $isTr ? 'Ekle' : 'Add'; ?>
                     </button>
                 </div>
             </div>
         </div>
     </form>
 
+    <div class="ad-filter-bar">
+        <input type="search" id="ad-numbers-search" class="form-control u-maxw-300"
+               placeholder="<?php echo $isTr ? 'Numara, kişi, SIP veya Q.850 ara...' : 'Search phone, contact, SIP or Q.850...'; ?>"
+               oninput="adApplyTableFilters()">
+        <span class="text-muted u-fs-12" id="ad-filter-summary">
+            <?php echo (int)$adStats['total']; ?> / <?php echo (int)$adStats['total']; ?> <?php echo $isTr ? 'kayıt' : 'records'; ?>
+        </span>
+    </div>
+
+    <div id="ad-numbers-table">
     <?php echo uiTableOpen([
-        'ID',
         $isTr ? 'Telefon' : 'Phone',
         $isTr ? 'Kişi / Not' : 'Contact / Notes',
-        $isTr ? 'Durum' : 'Status',
-        $isTr ? 'Deneme' : 'Attempts',
-        $isTr ? 'Çağrı Sonucu' : 'Call Result',
-        $isTr ? 'AMD Sonucu' : 'AMD Status',
-        $isTr ? 'AMD Nedeni' : 'AMD Cause',
+        $isTr ? 'Sonuç' : 'Result',
+        'SIP / Q.850',
+        'AMD',
         'DTMF',
         $isTr ? 'Temsilci' : 'Agent',
-        $isTr ? 'Süre (sn)' : 'Duration (s)',
+        $isTr ? 'Çalma / Konuşma' : 'Ring / Talk',
         $isTr ? 'Son Deneme' : 'Last Attempt',
+        $isTr ? 'İşlemler' : 'Actions',
     ]); ?>
                 <?php if (empty($campaignNumbers)): ?>
-                    <?php echo uiTableEmptyRow(12, $isTr ? 'Bu kampanyada henüz numara yok.' : 'No numbers in this campaign yet.', 'fa-list'); ?>
+                    <?php echo uiTableEmptyRow(10, $isTr ? 'Bu kampanyada henüz numara yok.' : 'No numbers in this campaign yet.', 'fa-list'); ?>
                 <?php else: ?>
                     <?php foreach ($campaignNumbers as $n): ?>
                         <?php
+                        $nid = (int)$n['id'];
                         $nSt = (string)$n['status'];
-                        $nBadge = $nSt === 'completed' ? 'badge-success' : ($nSt === 'failed' ? 'badge-danger' : ($nSt === 'dnc' ? 'badge-secondary' : (in_array($nSt, ['dialing', 'answered'], true) ? 'badge-info' : 'badge-warning')));
+                        $nCat = AutoDialerDisposition::outcomeCategory($n);
+                        $nBadge = $nCat === 'answered' ? 'badge-success' : (in_array($nCat, ['rejected', 'invalid'], true) ? 'badge-danger' : ($nCat === 'dnc' ? 'badge-secondary' : (in_array($nCat, ['dialing'], true) ? 'badge-info' : 'badge-warning')));
                         $amdSt = (string)$n['amd_status'];
                         $amdBadge = $amdSt === 'HUMAN' ? 'badge-success' : ($amdSt === 'MACHINE' ? 'badge-warning' : 'badge-secondary');
                         $dtmfVal = (string)($n['dtmf_digit'] ?? '');
+                        $sipCode = (string)($n['sip_code'] ?? '');
+                        $hc = (int)($n['hangup_cause'] ?? 0);
+                        $q850Lbl = $hc > 0 ? AutoDialerDisposition::q850Label($hc, $isTr) : '';
+                        $ringSec = (int)($n['ring_sec'] ?? 0);
+                        $hasRec = !empty($adNumberDetails[(string)$nid]['cdr_id']);
+                        $searchHaystack = strtolower(trim(implode(' ', [
+                            (string)$n['phone_number'],
+                            (string)$n['contact_name'],
+                            (string)$n['notes'],
+                            (string)$n['external_id'],
+                            (string)$n['call_result'],
+                            $sipCode,
+                            $q850Lbl,
+                            $amdSt,
+                            (string)$n['agent'],
+                        ])));
                         ?>
-                        <tr>
-                            <td>#<?php echo (int)$n['id']; ?></td>
+                        <tr data-ad-num-id="<?php echo $nid; ?>" data-ad-cat="<?php echo $h($nCat); ?>" data-ad-search="<?php echo $h($searchHaystack); ?>" onclick="adHandleRowClick(event, <?php echo $nid; ?>)">
                             <td>
                                 <strong><code><?php echo $h($n['phone_number']); ?></code></strong>
-                                <?php if ($n['external_id'] !== ''): ?><div class="text-muted u-fs-11">ID <?php echo $h($n['external_id']); ?></div><?php endif; ?>
-                                <?php if ($n['report_error'] !== ''): ?><div class="u-fs-11 u-danger" title="<?php echo $h($n['report_error']); ?>"><i class="fas fa-triangle-exclamation"></i> <?php echo $isTr ? 'Geri yazılamadı' : 'Write-back failed'; ?></div><?php endif; ?>
+                                <?php if ($n['external_id'] !== ''): ?><div class="text-muted u-fs-11">EXT <?php echo $h($n['external_id']); ?></div><?php endif; ?>
+                                <?php if ($n['report_error'] !== ''): ?><div class="u-fs-11 u-danger" data-tip="<?php echo $h($n['report_error']); ?>"><i class="fas fa-triangle-exclamation"></i> <?php echo $isTr ? 'Geri yazılamadı' : 'Write-back failed'; ?></div><?php endif; ?>
                             </td>
                             <td>
-                                <?php echo $h($n['contact_name']); ?>
+                                <?php echo $h($n['contact_name'] ?: '—'); ?>
                                 <?php if (!empty($n['notes'])): ?>
                                     <div class="text-muted u-fs-11"><?php echo $h($n['notes']); ?></div>
                                 <?php endif; ?>
                             </td>
-                            <td><span class="badge <?php echo $nBadge; ?>"><?php echo $h(strtoupper($nSt)); ?></span></td>
-                            <td><?php echo (int)$n['attempts']; ?></td>
                             <td>
-                                <code><?php echo $h($n['call_result'] ?: '—'); ?></code>
+                                <span class="badge <?php echo $nBadge; ?>"><?php echo $h(strtoupper($n['call_result'] ?: $nSt)); ?></span>
                                 <?php if ($nSt === 'review'): ?>
-                                    <form method="POST" class="u-mt-8">
+                                    <form method="POST" class="u-mt-8" onclick="event.stopPropagation();">
                                         <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                                         <input type="hidden" name="autodial_action" value="close_attempt_review">
                                         <input type="hidden" name="campaign_id" value="<?php echo $selectedCampId; ?>">
-                                        <input type="hidden" name="number_id" value="<?php echo (int) $n['id']; ?>">
+                                        <input type="hidden" name="number_id" value="<?php echo $nid; ?>">
                                         <input type="hidden" name="attempt" value="<?php echo (int) $n['attempts']; ?>">
-                                        <button type="submit" class="btn btn-secondary btn-sm"><?php echo $isTr ? 'Yeniden aramadan kapat' : 'Close without redial'; ?></button>
+                                        <button type="submit" class="btn btn-secondary btn-sm"><?php echo $isTr ? 'Kapat' : 'Close'; ?></button>
                                     </form>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if ($sipCode !== '' || $hc > 0): ?>
+                                    <div class="u-fs-12"><code><?php echo $h($sipCode ?: '—'); ?></code></div>
+                                    <?php if ($hc > 0): ?>
+                                        <div class="text-muted u-fs-11" data-tip="<?php echo $h($q850Lbl); ?>">Q.850: <?php echo $hc; ?></div>
+                                    <?php endif; ?>
+                                <?php else: ?>
+                                    —
                                 <?php endif; ?>
                             </td>
                             <td>
                                 <?php if ($amdSt !== ''): ?>
                                     <span class="badge <?php echo $amdBadge; ?>"><?php echo $h($amdSt); ?></span>
+                                    <?php if (!empty($n['amd_cause'])): ?>
+                                        <div class="text-muted u-fs-11"><code><?php echo $h($n['amd_cause']); ?></code></div>
+                                    <?php endif; ?>
                                 <?php else: ?>
                                     —
                                 <?php endif; ?>
                             </td>
-                            <td class="u-fs-11"><code><?php echo $h($n['amd_cause'] ?: '—'); ?></code></td>
                             <td>
                                 <?php if ($dtmfVal !== ''): ?>
                                     <span class="badge <?php echo $dtmfVal === 'TIMEOUT' ? 'badge-secondary' : 'badge-primary'; ?>"><?php echo $h($dtmfVal); ?></span>
@@ -851,12 +1124,68 @@ if (!$adManagerView) {
                                 <?php endif; ?>
                             </td>
                             <td><?php echo $h($n['agent'] ?: '—'); ?></td>
-                            <td><?php echo (int)$n['duration']; ?>s</td>
-                            <td class="u-fs-12"><?php echo $h($n['last_attempt_at'] ?: '—'); ?></td>
+                            <td class="u-fs-12">
+                                <span><?php echo $ringSec; ?>s</span> / <strong><?php echo (int)$n['duration']; ?>s</strong>
+                            </td>
+                            <td class="u-fs-12">
+                                <div><?php echo $h($n['last_attempt_at'] ?: '—'); ?></div>
+                                <?php if ((int)$n['attempts'] > 0): ?>
+                                    <div class="text-muted u-fs-11"><?php echo (int)$n['attempts']; ?>x</div>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <div class="table-actions-cell">
+                                    <?php if ($hasRec): ?>
+                                        <button type="button" class="btn btn-icon btn-compact-icon btn-secondary"
+                                                onclick="event.stopPropagation(); adOpenDetailModal(<?php echo $nid; ?>);"
+                                                data-tip="<?php echo $isTr ? 'Ses kaydını dinle ve detayları gör' : 'Listen to recording & view details'; ?>"
+                                                aria-label="<?php echo $isTr ? 'Ses kaydını dinle' : 'Listen to recording'; ?>">
+                                            <i class="fas fa-volume-high"></i>
+                                        </button>
+                                    <?php endif; ?>
+                                    <button type="button" class="btn btn-icon btn-compact-icon btn-secondary"
+                                            onclick="event.stopPropagation(); adOpenDetailModal(<?php echo $nid; ?>);"
+                                            data-tip="<?php echo $isTr ? 'Çağrı detayı ve zaman çizelgesi' : 'Call details & attempt timeline'; ?>"
+                                            aria-label="<?php echo $isTr ? 'Detay' : 'Details'; ?>">
+                                        <i class="fas fa-eye"></i>
+                                    </button>
+                                </div>
+                            </td>
                         </tr>
                     <?php endforeach; ?>
                 <?php endif; ?>
     <?php echo uiTableClose(); ?>
+    </div>
+
+    <div id="adCallDetailModal" class="ad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ad-md-title" onclick="if (event.target === this) adCloseDetailModal();">
+        <div class="ad-modal">
+            <div class="ad-modal-head">
+                <div>
+                    <h3 id="ad-md-title" class="u-fs-16 u-m-0"></h3>
+                    <div id="ad-md-sub" class="text-muted u-fs-12"></div>
+                </div>
+                <button type="button" class="btn btn-icon btn-compact-icon btn-secondary" onclick="adCloseDetailModal()" data-tip="<?php echo $isTr ? 'Kapat' : 'Close'; ?>" aria-label="<?php echo $isTr ? 'Kapat' : 'Close'; ?>">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="ad-modal-body">
+                <div class="u-d-flex u-ai-center u-jc-space-between u-wrap u-flex-gap">
+                    <div id="ad-md-badges" class="u-flex-gap u-wrap"></div>
+                    <div id="ad-md-metrics" class="u-fs-12 text-muted"></div>
+                </div>
+                <div id="ad-md-notes" class="text-muted u-fs-12" style="display:none;"></div>
+                <div class="ad-tech-grid" id="ad-md-tech"></div>
+                <div id="ad-md-rec" class="ad-rec-box" style="display:none;"></div>
+                <div>
+                    <strong class="u-fs-13"><i class="fas fa-clock-rotate-left"></i> <?php echo $isTr ? 'Arama Deneme Zaman Çizelgesi' : 'Call Attempt Timeline'; ?></strong>
+                    <div id="ad-md-timeline" class="ad-timeline u-mt-8"></div>
+                </div>
+            </div>
+            <div class="ad-modal-foot">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="adCloseDetailModal()"><?php echo $isTr ? 'Kapat' : 'Close'; ?></button>
+            </div>
+        </div>
+    </div>
 
     <?php if (!empty($campaignAttempts)): ?>
     <details class="u-mt-16">
@@ -868,23 +1197,32 @@ if (!$adManagerView) {
             'Caller ID',
             $isTr ? 'Durum' : 'Status',
             $isTr ? 'Sonuç' : 'Result',
+            'SIP / Q.850',
             'AMD',
             'DTMF',
             $isTr ? 'Temsilci' : 'Agent',
-            $isTr ? 'Süre' : 'Duration',
+            $isTr ? 'Çalma / Konuşma' : 'Ring / Talk',
             $isTr ? 'Başlangıç' : 'Started',
         ]); ?>
             <?php foreach ($campaignAttempts as $att): ?>
+                <?php
+                $ahc = (int)($att['hangup_cause'] ?? 0);
+                $asip = (string)($att['sip_code'] ?? '');
+                ?>
                 <tr>
                     <td><code><?php echo $h($att['phone_number'] ?? ('#' . (int)$att['number_id'])); ?></code></td>
                     <td>#<?php echo (int)$att['attempt_no']; ?></td>
                     <td><code><?php echo $h($att['caller_id_used'] ?: '—'); ?></code></td>
                     <td><span class="badge badge-secondary"><?php echo $h(strtoupper((string)$att['status'])); ?></span></td>
                     <td><code><?php echo $h($att['call_result'] ?: '—'); ?></code></td>
+                    <td class="u-fs-11">
+                        <code><?php echo $h($asip ?: '—'); ?></code>
+                        <?php if ($ahc > 0): ?><div class="text-muted">Q.850: <?php echo $ahc; ?></div><?php endif; ?>
+                    </td>
                     <td><?php echo $h($att['amd_status'] ?: '—'); ?></td>
                     <td><?php echo $h($att['dtmf_digit'] ?: '—'); ?></td>
                     <td><?php echo $h($att['agent'] ?: '—'); ?></td>
-                    <td><?php echo (int)$att['duration']; ?>s</td>
+                    <td class="u-fs-12"><?php echo (int)($att['ring_sec'] ?? 0); ?>s / <strong><?php echo (int)$att['duration']; ?>s</strong></td>
                     <td class="u-fs-12"><?php echo $h($att['started_at'] ?? '—'); ?></td>
                 </tr>
             <?php endforeach; ?>
@@ -897,6 +1235,9 @@ if (!$adManagerView) {
 
 <script>
 const AUTO_DIAL_DEST_OPTIONS = <?php echo json_encode($destOptions, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE); ?>;
+const AUTO_DIAL_DETAILS = <?php echo json_encode($adNumberDetails, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE); ?>;
+const AUTO_DIAL_IS_TR = <?php echo $isTr ? 'true' : 'false'; ?>;
+let adActiveCategory = 'all';
 
 function updateAutoDialDestOptions() {
     const typeSel = document.getElementById('ad_dest_type');
@@ -925,6 +1266,165 @@ function toggleMachineSoundField() {
     if (!actSel || !wrap) return;
     wrap.style.display = (actSel.value === 'play_sound') ? 'block' : 'none';
 }
+
+function adSetCategoryFilter(cat) {
+    adActiveCategory = (adActiveCategory === cat && cat !== 'all') ? 'all' : cat;
+    document.querySelectorAll('.ad-kpi-card[data-ad-filter]').forEach(btn => {
+        btn.classList.toggle('is-selected', btn.getAttribute('data-ad-filter') === adActiveCategory);
+    });
+    const exportInput = document.getElementById('ad-export-filter-cat');
+    if (exportInput) exportInput.value = adActiveCategory;
+    adApplyTableFilters();
+}
+
+function adApplyTableFilters() {
+    const searchEl = document.getElementById('ad-numbers-search');
+    const q = searchEl ? searchEl.value.trim().toLowerCase() : '';
+    const rows = document.querySelectorAll('#ad-numbers-table tbody tr[data-ad-num-id]');
+    let visible = 0;
+    rows.forEach(tr => {
+        const cat = tr.getAttribute('data-ad-cat') || '';
+        const hay = tr.getAttribute('data-ad-search') || '';
+        const show = (adActiveCategory === 'all' || cat === adActiveCategory) && (!q || hay.includes(q));
+        tr.style.display = show ? '' : 'none';
+        if (show) visible++;
+    });
+    const summary = document.getElementById('ad-filter-summary');
+    if (summary) {
+        summary.textContent = visible + ' / ' + rows.length + (AUTO_DIAL_IS_TR ? ' kayıt' : ' records');
+    }
+}
+
+function adHandleRowClick(ev, numId) {
+    if (ev.target && ev.target.closest('button, a, form, input, select')) return;
+    adOpenDetailModal(numId);
+}
+
+function adEl(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined && text !== null) el.textContent = String(text);
+    return el;
+}
+
+function adOpenDetailModal(numId) {
+    const item = AUTO_DIAL_DETAILS[String(numId)];
+    const modal = document.getElementById('adCallDetailModal');
+    if (!item || !modal) return;
+
+    document.getElementById('ad-md-title').textContent = item.name || item.phone;
+    const subParts = [item.phone];
+    if (item.external_id) subParts.push('EXT: ' + item.external_id);
+    if (item.last_attempt_at) subParts.push(item.last_attempt_at);
+    document.getElementById('ad-md-sub').textContent = subParts.join(' · ');
+
+    const badges = document.getElementById('ad-md-badges');
+    badges.textContent = '';
+    badges.appendChild(adEl('span', 'badge badge-primary', item.call_result || item.status));
+    if (item.amd_status) badges.appendChild(adEl('span', 'badge badge-secondary', 'AMD: ' + item.amd_status));
+    if (item.dtmf_digit) badges.appendChild(adEl('span', 'badge badge-info', 'DTMF: ' + item.dtmf_digit));
+    if (item.agent) badges.appendChild(adEl('span', 'badge badge-success', (AUTO_DIAL_IS_TR ? 'Temsilci: ' : 'Agent: ') + item.agent));
+
+    document.getElementById('ad-md-metrics').textContent =
+        (AUTO_DIAL_IS_TR ? 'Çalma: ' : 'Ring: ') + item.ring_sec + 's · ' +
+        (AUTO_DIAL_IS_TR ? 'Konuşma: ' : 'Talk: ') + item.duration + 's · ' +
+        (AUTO_DIAL_IS_TR ? 'Deneme: ' : 'Attempts: ') + item.attempts + 'x';
+
+    const notesEl = document.getElementById('ad-md-notes');
+    if (item.notes || item.report_error) {
+        notesEl.style.display = 'block';
+        notesEl.textContent = [item.notes, item.report_error ? ('Write-back: ' + item.report_error) : ''].filter(Boolean).join(' · ');
+    } else {
+        notesEl.style.display = 'none';
+    }
+
+    const tech = document.getElementById('ad-md-tech');
+    tech.textContent = '';
+    const techItems = [
+        [AUTO_DIAL_IS_TR ? 'Çağrı Sonucu' : 'Call Result', item.call_result || item.status || '—'],
+        [AUTO_DIAL_IS_TR ? 'SIP Yanıt Kodu' : 'SIP Response', item.sip_code || '—'],
+        ['Q.850 (HANGUPCAUSE)', item.q850_label || (item.hangup_cause > 0 ? String(item.hangup_cause) : '—')],
+        [AUTO_DIAL_IS_TR ? 'AMD Analizi' : 'AMD Analysis', item.amd_status ? (item.amd_status + (item.amd_cause ? ' (' + item.amd_cause + ')' : '')) : '—'],
+    ];
+    techItems.forEach(([k, v]) => {
+        const box = adEl('div', 'ad-tech-box');
+        box.appendChild(adEl('span', 'ad-tech-k', k));
+        box.appendChild(adEl('span', 'ad-tech-v', v));
+        tech.appendChild(box);
+    });
+
+    const recBox = document.getElementById('ad-md-rec');
+    recBox.textContent = '';
+    if (item.cdr_id && Number(item.cdr_id) > 0) {
+        recBox.style.display = 'flex';
+        const top = adEl('div', 'u-d-flex u-ai-center u-jc-space-between u-flex-gap');
+        top.appendChild(adEl('strong', 'u-fs-13', AUTO_DIAL_IS_TR ? 'Çağrı Ses Kaydı (MixMonitor)' : 'Call Recording (MixMonitor)'));
+        const dl = adEl('a', 'btn btn-secondary btn-sm', AUTO_DIAL_IS_TR ? 'İndir' : 'Download');
+        dl.href = '/api/cc_audio.php?id=' + encodeURIComponent(String(item.cdr_id)) + '&download=1';
+        top.appendChild(dl);
+        recBox.appendChild(top);
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'none';
+        audio.style.width = '100%';
+        audio.src = '/api/cc_audio.php?id=' + encodeURIComponent(String(item.cdr_id));
+        recBox.appendChild(audio);
+    } else {
+        recBox.style.display = 'none';
+    }
+
+    const tl = document.getElementById('ad-md-timeline');
+    tl.textContent = '';
+    const list = Array.isArray(item.timeline) ? item.timeline : [];
+    if (list.length === 0) {
+        tl.appendChild(adEl('div', 'text-muted u-fs-12', AUTO_DIAL_IS_TR ? 'Henüz kaydedilmiş arama denemesi yok.' : 'No recorded dial attempts yet.'));
+    } else {
+        list.forEach(att => {
+            const row = adEl('div', 'ad-tl-item');
+            row.appendChild(adEl('span', 'ad-tl-dot'));
+            const head = adEl('div', 'u-fw-700');
+            const parts = ['#' + att.attempt_no, att.call_result || att.status];
+            if (att.sip_code) parts.push(att.sip_code);
+            if (att.q850_label) parts.push('Q.850 ' + att.q850_label);
+            head.textContent = parts.join(' · ');
+            row.appendChild(head);
+
+            const metaParts = [];
+            if (att.started_at) metaParts.push(att.started_at);
+            if (att.caller_id) metaParts.push('CID: ' + att.caller_id);
+            metaParts.push((AUTO_DIAL_IS_TR ? 'Çalma: ' : 'Ring: ') + att.ring_sec + 's');
+            metaParts.push((AUTO_DIAL_IS_TR ? 'Konuşma: ' : 'Talk: ') + att.duration + 's');
+            if (att.amd_status) metaParts.push('AMD: ' + att.amd_status);
+            if (att.dtmf_digit) metaParts.push('DTMF: ' + att.dtmf_digit);
+            if (att.agent) metaParts.push((AUTO_DIAL_IS_TR ? 'Temsilci: ' : 'Agent: ') + att.agent);
+            row.appendChild(adEl('div', 'text-muted', metaParts.join(' · ')));
+
+            if (att.cdr_id && Number(att.cdr_id) > 0 && Number(att.cdr_id) !== Number(item.cdr_id)) {
+                const a = document.createElement('audio');
+                a.controls = true;
+                a.preload = 'none';
+                a.style.width = '100%';
+                a.style.marginTop = '4px';
+                a.src = '/api/cc_audio.php?id=' + encodeURIComponent(String(att.cdr_id));
+                row.appendChild(a);
+            }
+            tl.appendChild(row);
+        });
+    }
+
+    modal.classList.add('is-open');
+}
+
+function adCloseDetailModal() {
+    const modal = document.getElementById('adCallDetailModal');
+    if (!modal) return;
+    modal.querySelectorAll('audio').forEach(a => { try { a.pause(); } catch (_) {} });
+    modal.classList.remove('is-open');
+}
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') adCloseDetailModal();
+});
 
 document.addEventListener('DOMContentLoaded', () => {
     updateAutoDialDestOptions();

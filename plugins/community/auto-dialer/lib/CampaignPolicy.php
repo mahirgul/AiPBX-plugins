@@ -223,7 +223,7 @@ final class AutoDialerCampaignPolicy
     {
         $status = strtoupper(trim($dialStatus));
         $override = 0;
-        if ($status === 'BUSY') {
+        if ($status === 'BUSY' || $status === 'REJECTED') {
             $override = (int) ($ext['retry_busy_sec'] ?? 0);
         } elseif ($status === 'NOANSWER') {
             $override = (int) ($ext['retry_noanswer_sec'] ?? 0);
@@ -244,7 +244,7 @@ final class AutoDialerCampaignPolicy
         if (strtolower(trim($status)) === 'failed') {
             return true;
         }
-        return in_array($res, ['NOANSWER', 'BUSY', 'FAILED', 'CONGESTION', 'CHANUNAVAIL', 'MACHINE_HANGUP', 'ORIGINATE_FAILED'], true);
+        return in_array($res, ['NOANSWER', 'BUSY', 'REJECTED', 'INVALID_NUMBER', 'FAILED', 'CONGESTION', 'CHANUNAVAIL', 'MACHINE_HANGUP', 'ORIGINATE_FAILED'], true);
     }
 
     /**

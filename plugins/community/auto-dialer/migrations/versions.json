@@ -128,5 +128,52 @@
         "type": "string"
       }
     ]
+  },
+  {
+    "version": 3,
+    "steps": [
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_numbers",
+        "name": "hangup_cause",
+        "type": "integer"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_numbers",
+        "name": "sip_code",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_numbers",
+        "name": "ring_sec",
+        "type": "integer"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_attempts",
+        "name": "hangup_cause",
+        "type": "integer"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_attempts",
+        "name": "sip_code",
+        "type": "string"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_attempts",
+        "name": "ring_sec",
+        "type": "integer"
+      },
+      {
+        "operation": "add_column",
+        "table": "plg_autodial_attempts",
+        "name": "uniqueid",
+        "type": "string"
+      }
+    ]
   }
 ]

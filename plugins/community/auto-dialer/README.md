@@ -79,7 +79,7 @@ Every finished number (completed or failed after its last try) is delivered once
    WHERE id = :external_id
    ```
 
-   - **Variables:** `:result :attempts :duration :amd :dtmf :agent :called_at :campaign :phone :name
+   - **Variables:** `:result :attempts :duration :ring_sec :hangup_cause :sip_code :amd :dtmf :agent :called_at :campaign :phone :name
      :external_id :fallback_message`, plus `:date` and `:time`.
    - **If it fails:** the number shows **Write-back failed** with the reason. It is not retried on
      every tick; **Retry failed numbers** calls the number again and reports its new result.
@@ -87,6 +87,13 @@ Every finished number (completed or failed after its last try) is delivered once
 Numbers added before 1.3.0 are not reported, so an upgrade sends no old results.
 
 ---
+
+### 1.6.0
+
+- **Q.850 (`HANGUPCAUSE`) & SIP cause telemetry:** captures Asterisk `HANGUPCAUSE` and SIP tech cause on outbound calls to distinguish **Call Rejected (`603` / Q.850 `21`)** from **Line Busy (`486` / Q.850 `17`)** and **Invalid / Unallocated Number (`404`/`410`/`484` / Q.850 `1`/`22`/`28`)**. Permanently invalid numbers fail immediately on attempt 1 instead of wasting retries and trunk quota.
+- **Ring vs. Talk duration (`ring_sec` / `duration`):** tracks ring duration separately from talk time (`billsec`) on both `plg_autodial_numbers` and `plg_autodial_attempts`, and exposes `:ring_sec`, `:hangup_cause`, `:sip_code` in CSV exports, `autodial.result` webhooks, and DB write-back.
+- **Campaign progress, Live Active Channels & clickable KPI filters:** one-click outcome KPI cards (*Answered / Machine / No Answer / Rejected / Busy / Invalid*), instant search, live active channels strip, and filtered CSV export matching the active KPI filter.
+- **Call Detail Modal with Attempt Timeline & MixMonitor audio:** clicking any number row opens a themed detail modal showing Asterisk PJSIP/Q.850 diagnostics, the full chronological attempt timeline (`plg_autodial_attempts`), and an inline MixMonitor audio player (`/api/cc_audio.php`, enforcing AiPBX's own recording permissions and audit log).
 
 ### 1.5.0
 

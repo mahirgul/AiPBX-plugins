@@ -11,6 +11,7 @@ require_once $coreSrc . '/sync/DialplanDestinationBuilder.php';
 require_once $coreSrc . '/services/WebhookService.php';
 require_once __DIR__ . '/lib/NumberParser.php';
 require_once __DIR__ . '/lib/CampaignPolicy.php';
+require_once __DIR__ . '/lib/DispositionClassifier.php';
 
 /**
  * Core service for the `auto-dialer` plugin.
@@ -200,13 +201,15 @@ final class AutoDialerService
         if ($onlyFailed) {
             $stmt = $db->prepare(
                 "UPDATE plg_autodial_numbers
-                 SET status = 'pending', attempts = 0, call_result = '', amd_status = '', amd_cause = '', dtmf_digit = '', next_attempt_at = NULL
+                 SET status = 'pending', attempts = 0, call_result = '', amd_status = '', amd_cause = '', dtmf_digit = '',
+                     hangup_cause = 0, sip_code = '', ring_sec = 0, next_attempt_at = NULL
                  WHERE campaign_id = ? AND status = 'failed'"
             );
         } else {
             $stmt = $db->prepare(
                 "UPDATE plg_autodial_numbers
-                 SET status = 'pending', attempts = 0, call_result = '', amd_status = '', amd_cause = '', dtmf_digit = '', duration = 0, next_attempt_at = NULL
+                 SET status = 'pending', attempts = 0, call_result = '', amd_status = '', amd_cause = '', dtmf_digit = '',
+                     hangup_cause = 0, sip_code = '', ring_sec = 0, duration = 0, next_attempt_at = NULL
                  WHERE campaign_id = ? AND status NOT IN ('dialing', 'answered', 'review', 'reviewed', 'dnc')"
             );
         }
@@ -484,17 +487,105 @@ final class AutoDialerService
     }
 
     /**
+     * Chronological attempt history grouped by number_id for the Call Detail Modal.
+     *
+     * @return array<int, list<array<string, mixed>>>
+     */
+    public static function attemptsGroupedByNumber(int $campaignId, int $limit = 1000): array
+    {
+        self::ensureSchema();
+        $limit = max(1, min(5000, $limit));
+        $stmt = getDB()->prepare(
+            "SELECT * FROM plg_autodial_attempts
+             WHERE campaign_id = ?
+             ORDER BY number_id ASC, attempt_no ASC, id ASC
+             LIMIT {$limit}"
+        );
+        $stmt->execute([$campaignId]);
+        $grouped = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+            $nid = (int) ($row['number_id'] ?? 0);
+            if ($nid > 0) {
+                $grouped[$nid][] = $row;
+            }
+        }
+        return $grouped;
+    }
+
+    /**
+     * Resolve MixMonitor recording CDR IDs for a list of uniqueids when the signed-in user
+     * is permitted to listen to call recordings. Playback itself still goes through
+     * `/api/cc_audio.php?id=<cdr_id>`, which enforces full per-call RBAC and audit logging.
+     *
+     * @param list<string> $uniqueIds
+     * @param array<string, mixed> $user
+     * @return array<string, int> uniqueid => cdrs.id
+     */
+    public static function recordingMapForUniqueIds(array $uniqueIds, array $user): array
+    {
+        $role = function_exists('userEffectiveRole') ? (string) userEffectiveRole() : (string) ($user['role'] ?? '');
+        $canListen = ($role === 'admin') || !empty($user['can_listen_recordings']);
+        if (!$canListen) {
+            return [];
+        }
+        $clean = [];
+        foreach ($uniqueIds as $u) {
+            $u = trim((string) $u);
+            if ($u !== '' && strlen($u) <= 64 && preg_match('/^[A-Za-z0-9._-]+$/D', $u) === 1) {
+                $clean[$u] = $u;
+            }
+        }
+        if ($clean === []) {
+            return [];
+        }
+        $vals = array_values(array_slice($clean, 0, 500));
+        $ph = implode(',', array_fill(0, count($vals), '?'));
+        try {
+            $stmt = getDB()->prepare(
+                "SELECT id, call_id, linkedid FROM cdrs
+                 WHERE recording_path IS NOT NULL AND recording_path <> ''
+                   AND (call_id IN ({$ph}) OR linkedid IN ({$ph}))
+                 ORDER BY id DESC"
+            );
+            $stmt->execute(array_merge($vals, $vals));
+            $map = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+                $cdrId = (int) ($row['id'] ?? 0);
+                if ($cdrId <= 0) {
+                    continue;
+                }
+                foreach ([(string) ($row['call_id'] ?? ''), (string) ($row['linkedid'] ?? '')] as $key) {
+                    if ($key !== '' && isset($clean[$key]) && !isset($map[$key])) {
+                        $map[$key] = $cdrId;
+                    }
+                }
+            }
+            return $map;
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
      * @param array<string, mixed> $fields
      */
     private static function updateAttempt(PDO $db, int $numId, int $attemptNo, array $fields, bool $markEnded = false): void
     {
         $sets = [];
         $params = [];
-        foreach (['status', 'call_result', 'amd_status', 'dtmf_digit', 'agent'] as $col) {
+        foreach (['status', 'call_result', 'amd_status', 'dtmf_digit', 'agent', 'sip_code', 'uniqueid'] as $col) {
             if (array_key_exists($col, $fields)) {
                 $sets[] = "`{$col}` = ?";
                 $params[] = (string) $fields[$col];
             }
+        }
+        if (array_key_exists('hangup_cause', $fields)) {
+            $sets[] = '`hangup_cause` = ?';
+            $params[] = max(0, min(255, (int) $fields['hangup_cause']));
+        }
+        if (array_key_exists('ring_sec', $fields)) {
+            $sets[] = '`ring_sec` = GREATEST(COALESCE(`ring_sec`, 0), ?)';
+            $params[] = max(0, min(3600, (int) $fields['ring_sec']));
         }
         if (array_key_exists('duration', $fields)) {
             $sets[] = '`duration` = GREATEST(`duration`, ?)';
@@ -878,32 +969,64 @@ final class AutoDialerService
 
     /**
      * @param array<string, mixed> $ext
+     * @param array<string, mixed> $telemetry Optional hangup_cause, sip_code, ring_sec, uniqueid
      */
-    public static function markAttemptFailed(int $numId, int $attempts, int $maxRetries, int $retryIntervalSec, string $result, array $ext = []): void
-    {
+    public static function markAttemptFailed(
+        int $numId,
+        int $attempts,
+        int $maxRetries,
+        int $retryIntervalSec,
+        string $result,
+        array $ext = [],
+        bool $forceFinal = false,
+        array $telemetry = []
+    ): void {
         $db = getDB();
         $delaySec = AutoDialerCampaignPolicy::resolveRetryInterval($result, $retryIntervalSec, $ext);
-        // Total allowed tries = 1 initial + max_retries
-        if ($attempts <= $maxRetries) {
+        $hc = max(0, min(255, (int) ($telemetry['hangup_cause'] ?? 0)));
+        $sip = substr((string) ($telemetry['sip_code'] ?? ''), 0, 40);
+        $ringSec = max(0, min(3600, (int) ($telemetry['ring_sec'] ?? 0)));
+        $uniqueId = substr(trim((string) ($telemetry['uniqueid'] ?? '')), 0, 64);
+
+        // Total allowed tries = 1 initial + max_retries (skipped immediately when $forceFinal is true, e.g. INVALID_NUMBER)
+        if (!$forceFinal && $attempts <= $maxRetries) {
             $stmt = $db->prepare(
                 "UPDATE plg_autodial_numbers
                  SET status = 'pending',
                      call_result = ?,
+                     hangup_cause = ?,
+                     sip_code = ?,
+                     ring_sec = ?,
+                     uniqueid = CASE WHEN ? <> '' THEN ? ELSE uniqueid END,
                      next_attempt_at = DATE_ADD(NOW(), INTERVAL ? SECOND)
                  WHERE id = ? AND status IN ('dialing', 'answered', 'review') AND attempts = ?"
             );
-            $stmt->execute([$result, $delaySec, $numId, $attempts]);
+            $stmt->execute([$result, $hc, $sip, $ringSec, $uniqueId, $uniqueId, $delaySec, $numId, $attempts]);
         } else {
             $stmt = $db->prepare(
                 "UPDATE plg_autodial_numbers
                  SET status = 'failed',
                      call_result = ?,
+                     hangup_cause = ?,
+                     sip_code = ?,
+                     ring_sec = ?,
+                     uniqueid = CASE WHEN ? <> '' THEN ? ELSE uniqueid END,
                      next_attempt_at = NULL
                  WHERE id = ? AND status IN ('dialing', 'answered', 'review') AND attempts = ?"
             );
-            $stmt->execute([$result, $numId, $attempts]);
+            $stmt->execute([$result, $hc, $sip, $ringSec, $uniqueId, $uniqueId, $numId, $attempts]);
         }
-        self::updateAttempt($db, $numId, $attempts, ['status' => 'failed', 'call_result' => $result], true);
+        $attFields = [
+            'status' => 'failed',
+            'call_result' => $result,
+            'hangup_cause' => $hc,
+            'sip_code' => $sip,
+            'ring_sec' => $ringSec,
+        ];
+        if ($uniqueId !== '') {
+            $attFields['uniqueid'] = $uniqueId;
+        }
+        self::updateAttempt($db, $numId, $attempts, $attFields, true);
     }
 
     /**
@@ -962,20 +1085,46 @@ final class AutoDialerService
                 if ($dialStatus === 'ANSWER') {
                     return ['success' => true, 'state' => 'answered'];
                 }
+                $hangupCause = max(0, min(255, (int)($params['hangup_cause'] ?? 0)));
+                $rawSipCause = (string)($params['sip_code'] ?? '');
+                $ringSec = max(0, min(3600, (int)($params['ring_sec'] ?? 0)));
+                $classified = AutoDialerDisposition::classifyDialFailure($dialStatus, $hangupCause, $rawSipCause);
+
                 self::markAttemptFailed(
                     $numId,
                     (int)$row['attempts'],
                     (int)$row['max_retries'],
                     (int)$row['retry_interval_sec'],
-                    $dialStatus !== '' ? $dialStatus : 'NOANSWER',
-                    $ext
+                    $classified['result'],
+                    $ext,
+                    $classified['permanent'],
+                    [
+                        'hangup_cause' => $classified['hangup_cause'],
+                        'sip_code' => $classified['sip_code'],
+                        'ring_sec' => $ringSec,
+                        'uniqueid' => $uniqueId,
+                    ]
                 );
-                return ['success' => true, 'state' => 'retry_or_failed', 'dialstatus' => $dialStatus];
+                return [
+                    'success' => true,
+                    'state' => $classified['permanent'] ? 'permanent_failed' : 'retry_or_failed',
+                    'dialstatus' => $dialStatus,
+                    'result' => $classified['result'],
+                    'hangup_cause' => $classified['hangup_cause'],
+                    'sip_code' => $classified['sip_code'],
+                    'permanent' => $classified['permanent'],
+                ];
             }
 
             if ($event === 'answered') {
                 $amdStatus = strtoupper(trim((string)($params['amd_status'] ?? 'HUMAN')));
                 $amdCause = substr(trim((string)($params['amd_cause'] ?? '')), 0, 64);
+                $ringSec = max(0, min(3600, (int)($params['ring_sec'] ?? 0)));
+                $sipCode = AutoDialerDisposition::parseSipCause((string)($params['sip_code'] ?? ''));
+                if ($sipCode === '') {
+                    $sipCode = '200 OK';
+                }
+                $hangupCause = max(0, min(255, (int)($params['hangup_cause'] ?? 16))) ?: 16;
                 $callResult = 'ANSWERED';
                 if ($amdStatus === 'MACHINE') {
                     $callResult = ($row['amd_machine_action'] === 'play_sound') ? 'MACHINE_MSG' : 'MACHINE_HANGUP';
@@ -986,16 +1135,26 @@ final class AutoDialerService
                          call_result = ?,
                          amd_status = ?,
                          amd_cause = ?,
+                         hangup_cause = ?,
+                         sip_code = ?,
+                         ring_sec = GREATEST(COALESCE(ring_sec, 0), ?),
                          uniqueid = ?,
                          next_attempt_at = NULL
                      WHERE id = ?"
                 );
-                $upd->execute([$callResult, $amdStatus, $amdCause, $uniqueId, $numId]);
-                self::updateAttempt($db, $numId, (int)$row['attempts'], [
+                $upd->execute([$callResult, $amdStatus, $amdCause, $hangupCause, $sipCode, $ringSec, $uniqueId, $numId]);
+                $attFields = [
                     'status' => 'answered',
                     'call_result' => $callResult,
                     'amd_status' => $amdStatus,
-                ]);
+                    'hangup_cause' => $hangupCause,
+                    'sip_code' => $sipCode,
+                    'ring_sec' => $ringSec,
+                ];
+                if ($uniqueId !== '') {
+                    $attFields['uniqueid'] = $uniqueId;
+                }
+                self::updateAttempt($db, $numId, (int)$row['attempts'], $attFields);
                 return ['success' => true, 'state' => 'answered', 'amd_status' => $amdStatus];
             }
 
@@ -1037,22 +1196,31 @@ final class AutoDialerService
                 }
                 $duration = max(0, (int)($params['duration'] ?? 0));
                 $agent = preg_replace('/[^0-9A-Za-z_.-]/', '', (string)($params['agent'] ?? '')) ?? '';
+                $hangupCause = max(0, min(255, (int)($params['hangup_cause'] ?? 0)));
+                $effectiveHc = $hangupCause > 0 ? $hangupCause : ((int)($row['hangup_cause'] ?? 0) ?: 16);
 
                 // Optional retry when AMD detected an answering machine with hangup action.
                 if ($ai === ''
                     && strtoupper((string)$row['amd_status']) === 'MACHINE'
                     && (string)$row['amd_machine_action'] === 'hangup'
                     && !empty($ext['retry_machine'])) {
-                    $db->prepare('UPDATE plg_autodial_numbers SET duration = GREATEST(duration, ?), uniqueid = CASE WHEN uniqueid = \'\' THEN ? ELSE uniqueid END WHERE id = ?')
-                       ->execute([$duration, $uniqueId, $numId]);
-                    self::updateAttempt($db, $numId, (int)$row['attempts'], ['duration' => $duration]);
+                    $db->prepare('UPDATE plg_autodial_numbers SET duration = GREATEST(duration, ?), hangup_cause = ?, uniqueid = CASE WHEN uniqueid = \'\' THEN ? ELSE uniqueid END WHERE id = ?')
+                       ->execute([$duration, $effectiveHc, $uniqueId, $numId]);
+                    self::updateAttempt($db, $numId, (int)$row['attempts'], ['duration' => $duration, 'hangup_cause' => $effectiveHc]);
                     self::markAttemptFailed(
                         $numId,
                         (int)$row['attempts'],
                         (int)$row['max_retries'],
                         (int)$row['retry_interval_sec'],
                         'MACHINE_HANGUP',
-                        $ext
+                        $ext,
+                        false,
+                        [
+                            'hangup_cause' => $effectiveHc,
+                            'sip_code' => (string)($row['sip_code'] ?? '') ?: '200 OK',
+                            'ring_sec' => (int)($row['ring_sec'] ?? 0),
+                            'uniqueid' => $uniqueId,
+                        ]
                     );
                     $scheduled = (int)$row['attempts'] <= (int)$row['max_retries'];
                     return ['success' => true, 'state' => $scheduled ? 'machine_retry_scheduled' : 'machine_failed'];
@@ -1063,10 +1231,12 @@ final class AutoDialerService
                      SET call_result = CASE WHEN ? = 1 THEN call_result WHEN status = 'answered' THEN call_result ELSE 'ANSWERED' END,
                          status = 'completed',
                          duration = GREATEST(duration, ?),
+                         hangup_cause = ?,
+                         sip_code = CASE WHEN COALESCE(sip_code, '') = '' THEN '200 OK' ELSE sip_code END,
                          uniqueid = CASE WHEN uniqueid = '' THEN ? ELSE uniqueid END
                      WHERE id = ?"
                 );
-                $upd->execute([$ai !== '' ? 1 : 0, $duration, $uniqueId, $numId]);
+                $upd->execute([$ai !== '' ? 1 : 0, $duration, $effectiveHc, $uniqueId, $numId]);
                 if ($agent !== '') {
                     $db->prepare("UPDATE plg_autodial_number_ext SET agent = ? WHERE number_id = ? AND agent = ''")
                        ->execute([substr($agent, 0, 40), $numId]);
@@ -1074,12 +1244,17 @@ final class AutoDialerService
                 $finalResult = $ai !== ''
                     ? substr('AI:' . ($ai === '_end' ? 'ended' : $ai), 0, 32)
                     : ($row['status'] === 'answered' && $row['call_result'] !== '' ? (string)$row['call_result'] : 'ANSWERED');
-                self::updateAttempt($db, $numId, (int)$row['attempts'], [
+                $attHangup = [
                     'status' => 'completed',
                     'call_result' => $finalResult,
                     'duration' => $duration,
+                    'hangup_cause' => $effectiveHc,
                     'agent' => substr($agent, 0, 40),
-                ], true);
+                ];
+                if ($uniqueId !== '') {
+                    $attHangup['uniqueid'] = $uniqueId;
+                }
+                self::updateAttempt($db, $numId, (int)$row['attempts'], $attHangup, true);
                 return ['success' => true, 'state' => 'hangup_recorded'];
             }
 
@@ -1140,10 +1315,16 @@ final class AutoDialerService
         }
         // Pooled Caller ID rotated per attempt overrides the single campaign CID when set.
         $lines[] = ' same => n,ExecIf($["${FILTER(0-9+,${AUTODIAL_CID})}" != ""]?Set(CALLERID(num)=${FILTER(0-9+,${AUTODIAL_CID})}))';
+        $lines[] = ' same => n,Set(__AD_DIAL_START=${EPOCH})';
         $lines[] = " same => n,Dial(Local/\${AUTODIAL_PHONE}@from-internal-pbx/n,{$dialTimeout},g)";
         $lines[] = ' same => n,GotoIf($["${DIALSTATUS}" = "ANSWER"]?done)';
+        $lines[] = ' same => n,Set(AD_RING_SEC=${IF($["${AD_DIAL_START}" != ""]?$[${EPOCH}-${AD_DIAL_START}]:0)})';
+        $lines[] = ' same => n,Set(AD_HC=${FILTER(0-9,${HANGUPCAUSE})})';
+        $lines[] = ' same => n,Set(AD_HK=${CUT(HANGUPCAUSE_KEYS(),\\,,1)})';
+        $lines[] = ' same => n,Set(AD_SIP=)';
+        $lines[] = ' same => n,ExecIf($["${AD_HK}" != ""]?Set(AD_SIP=${FILTER(A-Za-z0-9 ._-,${HANGUPCAUSE(${AD_HK},tech)})}))';
         $lines[] = " same => n,Set(CURLOPT(userpwd)=autodialer:{$callbackToken})";
-        $lines[] = ' same => n,Set(AD_CB=${CURL(http://127.0.0.1/api/plugins/auto-dialer/callback?num_id=${AUTODIAL_NUM_ID}&attempt=${AUTODIAL_ATTEMPT}&event=dial_failed&dialstatus=${DIALSTATUS}&uniqueid=${UNIQUEID})})';
+        $lines[] = ' same => n,Set(AD_CB=${CURL(http://127.0.0.1/api/plugins/auto-dialer/callback?num_id=${AUTODIAL_NUM_ID}&attempt=${AUTODIAL_ATTEMPT}&event=dial_failed&dialstatus=${DIALSTATUS}&hangup_cause=${AD_HC}&sip_code=${URIENCODE(${AD_SIP})}&ring_sec=${AD_RING_SEC}&uniqueid=${UNIQUEID})})';
         $lines[] = ' same => n,Set(CURLOPT(userpwd)=)';
         $lines[] = ' same => n(done),Hangup()';
         $lines[] = '';
@@ -1166,6 +1347,7 @@ final class AutoDialerService
             $campName = trim((string)preg_replace('/[^A-Za-z0-9 ._+-]/', '', toCleanAscii((string)$c['name'])));
             $lines[] = "exten => s,1,NoOp(AutoDialer Campaign #{$cid}: {$campName})";
             $lines[] = ' same => n,Answer()';
+            $lines[] = ' same => n,Set(AD_RING_SEC=${IF($["${AD_DIAL_START}" != ""]?$[${EPOCH}-${AD_DIAL_START}]:0)})';
             if (!empty($c['caller_id'])) {
                 $campCid = preg_replace('/[^0-9+]/', '', (string)$c['caller_id']);
                 if ($campCid !== '') {
@@ -1177,7 +1359,7 @@ final class AutoDialerService
                 $lines[] = " same => n,AMD({$amdArgs})";
                 $lines[] = ' same => n,NoOp(AMD Result: status=${AMDSTATUS} cause=${AMDCAUSE})';
                 $lines[] = " same => n,Set(CURLOPT(userpwd)=autodialer:{$callbackToken})";
-                $lines[] = ' same => n,Set(AD_CB=${CURL(http://127.0.0.1/api/plugins/auto-dialer/callback?num_id=${AUTODIAL_NUM_ID}&attempt=${AUTODIAL_ATTEMPT}&event=answered&amd_status=${AMDSTATUS}&amd_cause=${URIENCODE(${AMDCAUSE})}&uniqueid=${UNIQUEID})})';
+                $lines[] = ' same => n,Set(AD_CB=${CURL(http://127.0.0.1/api/plugins/auto-dialer/callback?num_id=${AUTODIAL_NUM_ID}&attempt=${AUTODIAL_ATTEMPT}&event=answered&amd_status=${AMDSTATUS}&amd_cause=${URIENCODE(${AMDCAUSE})}&ring_sec=${AD_RING_SEC}&sip_code=200+OK&hangup_cause=16&uniqueid=${UNIQUEID})})';
                 $lines[] = ' same => n,Set(CURLOPT(userpwd)=)';
                 $lines[] = ' same => n,GotoIf($["${AMDSTATUS}" = "MACHINE"]?machine:human)';
 
@@ -1195,7 +1377,7 @@ final class AutoDialerService
                 $lines[] = ' same => n(human),NoOp(AutoDialer AMD detected HUMAN -> routing to destination)';
             } else {
                 $lines[] = " same => n,Set(CURLOPT(userpwd)=autodialer:{$callbackToken})";
-                $lines[] = ' same => n,Set(AD_CB=${CURL(http://127.0.0.1/api/plugins/auto-dialer/callback?num_id=${AUTODIAL_NUM_ID}&attempt=${AUTODIAL_ATTEMPT}&event=answered&amd_status=BYPASSED&amd_cause=DISABLED&uniqueid=${UNIQUEID})})';
+                $lines[] = ' same => n,Set(AD_CB=${CURL(http://127.0.0.1/api/plugins/auto-dialer/callback?num_id=${AUTODIAL_NUM_ID}&attempt=${AUTODIAL_ATTEMPT}&event=answered&amd_status=BYPASSED&amd_cause=DISABLED&ring_sec=${AD_RING_SEC}&sip_code=200+OK&hangup_cause=16&uniqueid=${UNIQUEID})})';
                 $lines[] = ' same => n,Set(CURLOPT(userpwd)=)';
             }
 
@@ -1248,7 +1430,7 @@ final class AutoDialerService
         $lines[] = ' same => n,Set(AD_AG=${CUT(AD_AG,/,1)})';
         $lines[] = ' same => n,Set(AD_AG=${CUT(AD_AG,-,1)})';
         $lines[] = " same => n,Set(CURLOPT(userpwd)=autodialer:{$callbackToken})";
-        $lines[] = ' same => n,Set(AD_H=${CURL(http://127.0.0.1/api/plugins/auto-dialer/callback?num_id=${AUTODIAL_NUM_ID}&attempt=${AUTODIAL_ATTEMPT}&event=hangup&leg=${ARG1}&duration=${CDR(billsec)}&uniqueid=${UNIQUEID}&ai=${FILTER(a-z0-9_-,${AI_INTENT})}&agent=${FILTER(0-9A-Za-z_.-,${AD_AG})})})';
+        $lines[] = ' same => n,Set(AD_H=${CURL(http://127.0.0.1/api/plugins/auto-dialer/callback?num_id=${AUTODIAL_NUM_ID}&attempt=${AUTODIAL_ATTEMPT}&event=hangup&leg=${ARG1}&duration=${CDR(billsec)}&hangup_cause=${FILTER(0-9,${HANGUPCAUSE})}&uniqueid=${UNIQUEID}&ai=${FILTER(a-z0-9_-,${AI_INTENT})}&agent=${FILTER(0-9A-Za-z_.-,${AD_AG})})})';
         $lines[] = ' same => n,Set(CURLOPT(userpwd)=)';
         $lines[] = ' same => n,Return()';
 
@@ -1266,7 +1448,7 @@ final class AutoDialerService
     // ---- 1.3.0: number source, managers, results -------------------------------------
 
     /** Variables a write-back template may use (besides date and time). */
-    public const RESULT_VARS = ['result', 'attempts', 'duration', 'amd', 'dtmf', 'agent', 'called_at', 'campaign', 'phone', 'name', 'external_id', 'fallback_message'];
+    public const RESULT_VARS = ['result', 'attempts', 'duration', 'ring_sec', 'hangup_cause', 'sip_code', 'amd', 'dtmf', 'agent', 'called_at', 'campaign', 'phone', 'name', 'external_id', 'fallback_message'];
     public const SOURCE_TYPES = ['text', 'db'];
     /** Results delivered per worker tick; the rest follow on the next ones. */
     public const REPORT_BATCH = 100;
@@ -1628,6 +1810,9 @@ final class AutoDialerService
             'result' => (string)($r['call_result'] !== '' ? $r['call_result'] : strtoupper((string)$r['status'])),
             'attempts' => (string)(int)$r['attempts'],
             'duration' => (string)(int)$r['duration'],
+            'ring_sec' => (string)(int)($r['ring_sec'] ?? 0),
+            'hangup_cause' => (string)(int)($r['hangup_cause'] ?? 0),
+            'sip_code' => (string)($r['sip_code'] ?? ''),
             'amd' => (string)$r['amd_status'],
             'dtmf' => (string)($r['dtmf_digit'] ?? ''),
             'agent' => (string)$r['agent'],

@@ -5,7 +5,7 @@
         "tr": "Otomatik Arama",
         "en": "Auto Dialer"
     },
-    "version": "1.5.0",
+    "version": "1.6.0",
     "author": "AiPBX Official Team",
     "category": "integration",
     "icon": "fas fa-phone-volume u-info",

@@ -342,7 +342,79 @@ foreach (WebhookService::$sent as [$ev, $data]) {
 }
 check($carolWebhook !== null && ($carolWebhook['fallback']['channel'] ?? '') === 'sms' && str_contains((string)($carolWebhook['fallback']['message'] ?? ''), 'Carol Three'), 'Unreachable fallback payload missing on Carol webhook');
 check($aliceWebhook === null || !isset($aliceWebhook['fallback']), 'Answered call must not emit unreachable fallback');
+
+// --- 1.6.0 telemetry tests: Q.850/SIP cause classification, permanent INVALID_NUMBER, ring_sec, attempt timeline ---
+$testDB->exec("UPDATE plg_autodial_campaigns SET status='paused'");
+$v16 = AutoDialerService::createCampaign([
+    'name' => 'V16 Telemetry Campaign',
+    'dest_type' => 'extension',
+    'dest_id' => '101',
+    'max_concurrent' => 5,
+    'max_retries' => 2,
+    'retry_interval_sec' => 300,
+    'retry_busy_sec' => 90,
+    'amd_enabled' => 1,
+    'webhook' => 1,
+    'numbers_bulk' => "+15558880001, Rejected User, Test\n+15558880002, Invalid User, Test\n+15558880003, Answered User, Test",
+]);
+check(str_contains($generatedDialplan, 'Set(__AD_DIAL_START=${EPOCH})'), 'Outbound dialplan missing __AD_DIAL_START');
+check(str_contains($generatedDialplan, 'Set(AD_HC=${FILTER(0-9,${HANGUPCAUSE})})'), 'Outbound dialplan missing filtered HANGUPCAUSE');
+check(str_contains($generatedDialplan, 'hangup_cause=${AD_HC}&sip_code=${URIENCODE(${AD_SIP})}&ring_sec=${AD_RING_SEC}'), 'Outbound dial_failed callback missing Q.850/SIP/ring_sec');
+check(str_contains($generatedDialplan, '&ring_sec=${AD_RING_SEC}&sip_code=200+OK&hangup_cause=16&uniqueid=${UNIQUEID}'), 'Answered callback missing ring_sec/SIP/Q.850');
+
+AutoDialerService::setCampaignStatus($v16, 'running');
+check(AutoDialerService::tickCampaigns() === 3, 'V16 campaign should originate all 3 test numbers');
+
+$rejId = (int)$testDB->query("SELECT id FROM plg_autodial_numbers WHERE campaign_id={$v16} AND phone_number='+15558880001'")->fetchColumn();
+$invId = (int)$testDB->query("SELECT id FROM plg_autodial_numbers WHERE campaign_id={$v16} AND phone_number='+15558880002'")->fetchColumn();
+$ansId = (int)$testDB->query("SELECT id FROM plg_autodial_numbers WHERE campaign_id={$v16} AND phone_number='+15558880003'")->fetchColumn();
+
+// 1) SIP 603 Decline (Q.850 21) with DIALSTATUS=BUSY -> classified as REJECTED (distinct from BUSY), retryable with retry_busy_sec
+$rejRes = AutoDialerService::handleCallback([
+    'num_id' => $rejId, 'attempt' => 1, 'event' => 'dial_failed',
+    'dialstatus' => 'BUSY', 'hangup_cause' => '21', 'sip_code' => 'SIP 603 Decline', 'ring_sec' => '4', 'uniqueid' => '1700000101.1',
+]);
+check(($rejRes['result'] ?? '') === 'REJECTED' && empty($rejRes['permanent']), 'SIP 603 must classify as retryable REJECTED');
+$rejRow = $testDB->query("SELECT status, call_result, hangup_cause, sip_code, ring_sec FROM plg_autodial_numbers WHERE id={$rejId}")->fetch(PDO::FETCH_ASSOC);
+check($rejRow['status'] === 'pending' && $rejRow['call_result'] === 'REJECTED' && (int)$rejRow['hangup_cause'] === 21 && $rejRow['sip_code'] === '603 Decline' && (int)$rejRow['ring_sec'] === 4, 'REJECTED telemetry mismatch on plg_autodial_numbers');
+$rejDelay = (int)$testDB->query("SELECT TIMESTAMPDIFF(SECOND, NOW(), next_attempt_at) FROM plg_autodial_numbers WHERE id={$rejId}")->fetchColumn();
+check($rejDelay >= 70 && $rejDelay <= 105, "REJECTED retry delay expected ~90s, got {$rejDelay}s");
+
+// 2) SIP 404 Not Found (Q.850 1) -> permanently failed on attempt 1 (skips wasted retries) + emits telemetry in webhook
+$invRes = AutoDialerService::handleCallback([
+    'num_id' => $invId, 'attempt' => 1, 'event' => 'dial_failed',
+    'dialstatus' => 'CHANUNAVAIL', 'hangup_cause' => '1', 'sip_code' => 'SIP 404 Not Found', 'ring_sec' => '1', 'uniqueid' => '1700000102.1',
+]);
+check(($invRes['result'] ?? '') === 'INVALID_NUMBER' && !empty($invRes['permanent']) && ($invRes['state'] ?? '') === 'permanent_failed', 'Q.850 1 / SIP 404 must permanently fail immediately');
+$invRow = $testDB->query("SELECT status, call_result, hangup_cause, sip_code, ring_sec, next_attempt_at FROM plg_autodial_numbers WHERE id={$invId}")->fetch(PDO::FETCH_ASSOC);
+check($invRow['status'] === 'failed' && $invRow['call_result'] === 'INVALID_NUMBER' && (int)$invRow['hangup_cause'] === 1 && $invRow['sip_code'] === '404 Not Found' && $invRow['next_attempt_at'] === null, 'INVALID_NUMBER row state mismatch');
+
+// 3) Answered call records ring_sec, 200 OK, Q.850 16, uniqueid on attempts timeline
+AutoDialerService::handleCallback([
+    'num_id' => $ansId, 'attempt' => 1, 'event' => 'answered',
+    'amd_status' => 'HUMAN', 'amd_cause' => 'HUMAN-1000-500', 'ring_sec' => '7', 'sip_code' => '200 OK', 'hangup_cause' => '16', 'uniqueid' => '1700000103.1',
+]);
+AutoDialerService::handleCallback([
+    'num_id' => $ansId, 'attempt' => 1, 'event' => 'hangup', 'leg' => 'answered',
+    'duration' => '34', 'hangup_cause' => '16', 'agent' => '101', 'uniqueid' => '1700000103.1',
+]);
+$grouped = AutoDialerService::attemptsGroupedByNumber($v16);
+check(isset($grouped[$ansId]) && count($grouped[$ansId]) === 1, 'attemptsGroupedByNumber missing answered attempt');
+$ansAtt = $grouped[$ansId][0];
+check((int)$ansAtt['ring_sec'] === 7 && (int)$ansAtt['duration'] === 34 && (int)$ansAtt['hangup_cause'] === 16 && $ansAtt['sip_code'] === '200 OK' && $ansAtt['uniqueid'] === '1700000103.1', 'Answered attempt telemetry mismatch');
+check(AutoDialerService::recordingMapForUniqueIds(['1700000103.1'], ['role' => 'user', 'can_listen_recordings' => 0]) === [], 'recordingMapForUniqueIds must deny non-permitted users');
+
+WebhookService::$sent = [];
+AutoDialerService::reportResults(50);
+$invHook = null;
+foreach (WebhookService::$sent as [$ev, $data]) {
+    if ($ev === 'autodial.result' && ($data['number_id'] ?? 0) === $invId) {
+        $invHook = $data;
+    }
+}
+check($invHook !== null && ($invHook['hangup_cause'] ?? '') === '1' && ($invHook['sip_code'] ?? '') === '404 Not Found' && ($invHook['ring_sec'] ?? '') === '1', 'Webhook payload missing v1.6.0 telemetry fields');
 AutoDialerService::$nowProvider = null;
 
 echo "OK: 1.5.0 schedule window, DNC & opt-out, Press-1 DTMF, CPM pacing, Caller ID pool, smart retries, attempt history and fallback\n";
+echo "OK: 1.6.0 Q.850 & SIP cause telemetry, permanent INVALID_NUMBER fast-fail, ring/talk duration and attempt timeline\n";
 echo "OK: package bootstrap, real schema, campaign pacing, stale callbacks, hangup, endpoint access, campaign names and AI campaigns\n";

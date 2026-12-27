@@ -40,19 +40,32 @@ return static function (string $slug, array $settings, bool $fromUserApp = false
                 if (function_exists('session_write_close')) {
                     @session_write_close();
                 }
+                $filterCat = strtolower(trim((string) ($_POST['filter_category'] ?? 'all')));
+                $allowedCats = ['all', 'answered', 'machine', 'noanswer', 'rejected', 'busy', 'invalid', 'dnc', 'dialing', 'review', 'pending'];
+                if (!in_array($filterCat, $allowedCats, true)) {
+                    $filterCat = 'all';
+                }
                 $rows = AutoDialerService::listNumbers($campId, 100000);
+                if ($filterCat !== 'all') {
+                    $rows = array_values(array_filter(
+                        $rows,
+                        static fn(array $r): bool => AutoDialerDisposition::outcomeCategory($r) === $filterCat
+                    ));
+                }
                 $csvCell = static function (mixed $v): string {
                     $s = (string) ($v ?? '');
                     return preg_match('/^[\t\r\n ]*[=+\-@]|^[\t\r]/', $s) === 1 ? "'" . $s : $s;
                 };
+                $suffix = $filterCat !== 'all' ? ('_' . $filterCat) : '';
                 header('Content-Type: text/csv; charset=utf-8');
                 header('X-Content-Type-Options: nosniff');
-                header('Content-Disposition: attachment; filename="autodial_campaign_' . $campId . '_results.csv"');
+                header('Content-Disposition: attachment; filename="autodial_campaign_' . $campId . $suffix . '_results.csv"');
                 $out = fopen('php://output', 'w');
                 if ($out !== false) {
                     fwrite($out, "\xEF\xBB\xBF");
-                    fputcsv($out, ['ID', 'External ID', 'Phone Number', 'Contact Name', 'Notes', 'Status', 'Attempts', 'Call Result', 'AMD Status', 'AMD Cause', 'DTMF', 'Agent', 'Duration (s)', 'Last Attempt', 'Write-back error'], ',', '"', '');
+                    fputcsv($out, ['ID', 'External ID', 'Phone Number', 'Contact Name', 'Notes', 'Status', 'Attempts', 'Call Result', 'SIP Code', 'Q.850 Cause', 'AMD Status', 'AMD Cause', 'DTMF', 'Agent', 'Ring (s)', 'Duration (s)', 'Last Attempt', 'Write-back error'], ',', '"', '');
                     foreach ($rows as $r) {
+                        $hc = (int) ($r['hangup_cause'] ?? 0);
                         fputcsv($out, array_map($csvCell, [
                             $r['id'],
                             $r['external_id'],
@@ -62,10 +75,13 @@ return static function (string $slug, array $settings, bool $fromUserApp = false
                             $r['status'],
                             $r['attempts'],
                             $r['call_result'],
+                            (string) ($r['sip_code'] ?? ''),
+                            $hc > 0 ? AutoDialerDisposition::q850Label($hc, $isTr) : '',
                             $r['amd_status'],
                             $r['amd_cause'],
                             $r['dtmf_digit'] ?? '',
                             $r['agent'],
+                            (int) ($r['ring_sec'] ?? 0),
                             $r['duration'],
                             $r['last_attempt_at'] ?? '',
                             $r['report_error'],

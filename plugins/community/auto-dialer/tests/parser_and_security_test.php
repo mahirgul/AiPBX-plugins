@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/lib/NumberParser.php';
 require_once dirname(__DIR__) . '/lib/CampaignPolicy.php';
+require_once dirname(__DIR__) . '/lib/DispositionClassifier.php';
 
 $checks = 0;
 $assert = static function (bool $ok, string $msg) use (&$checks): void {
@@ -155,5 +156,51 @@ $rendered = AutoDialerCampaignPolicy::renderFallbackTemplate('Hi {name}, missed 
 ]);
 $assert($rendered === 'Hi Alice, missed call (NOANSWER) — Invoice #42', 'renderFallbackTemplate substitutes variables');
 $assert(AutoDialerCampaignPolicy::sanitizeDialplanVar("Alice\r\nAction: Logoff \${ENV(PATH)}", 40) === 'Alice Action Logoff ENV PATH', 'sanitizeDialplanVar strips CRLF and Asterisk syntax');
+
+// 7. DispositionClassifier unit tests (v1.6.0): Q.850 / SIP cause parsing, permanent INVALID_NUMBER, outcome categories
+$assert(AutoDialerDisposition::parseSipCause('SIP 603 Decline') === '603 Decline', 'parseSipCause strips SIP prefix');
+$assert(AutoDialerDisposition::parseSipCause('486 Busy Here') === '486 Busy Here', 'parseSipCause keeps bare SIP status');
+$assert(AutoDialerDisposition::parseSipCause("SIP 404 Not Found\r\n<script>") === '404 Not Found script', 'parseSipCause sanitizes control/HTML chars');
+$assert(AutoDialerDisposition::parseSipCause('garbage') === '', 'parseSipCause ignores non-SIP text');
+
+$cRej = AutoDialerDisposition::classifyDialFailure('BUSY', 21, 'SIP 603 Decline');
+$assert($cRej['result'] === 'REJECTED' && $cRej['permanent'] === false && $cRej['category'] === 'rejected' && $cRej['hangup_cause'] === 21 && $cRej['sip_code'] === '603 Decline', '603/Q.850 21 classified as REJECTED');
+
+$cRejNoSip = AutoDialerDisposition::classifyDialFailure('BUSY', 21, '');
+$assert($cRejNoSip['result'] === 'REJECTED' && $cRejNoSip['sip_code'] === '603 Decline', 'Q.850 21 without SIP string maps to 603 Decline');
+
+$cBusy = AutoDialerDisposition::classifyDialFailure('BUSY', 17, 'SIP 486 Busy Here');
+$assert($cBusy['result'] === 'BUSY' && $cBusy['permanent'] === false && $cBusy['category'] === 'busy' && $cBusy['hangup_cause'] === 17, '486/Q.850 17 classified as BUSY');
+
+$cInv = AutoDialerDisposition::classifyDialFailure('CHANUNAVAIL', 1, 'SIP 404 Not Found');
+$assert($cInv['result'] === 'INVALID_NUMBER' && $cInv['permanent'] === true && $cInv['category'] === 'invalid' && $cInv['hangup_cause'] === 1, '404/Q.850 1 classified as permanent INVALID_NUMBER');
+
+$cInv28 = AutoDialerDisposition::classifyDialFailure('CONGESTION', 28, '');
+$assert($cInv28['result'] === 'INVALID_NUMBER' && $cInv28['permanent'] === true && $cInv28['sip_code'] === '484 Address Incomplete', 'Q.850 28 classified as permanent INVALID_NUMBER');
+
+$cNoAns = AutoDialerDisposition::classifyDialFailure('NOANSWER', 19, '');
+$assert($cNoAns['result'] === 'NOANSWER' && $cNoAns['permanent'] === false && $cNoAns['category'] === 'noanswer' && $cNoAns['sip_code'] === '480 Temporarily Unavailable', 'Q.850 19 classified as NOANSWER');
+
+$cCong = AutoDialerDisposition::classifyDialFailure('CONGESTION', 34, 'SIP 503 Service Unavailable');
+$assert($cCong['result'] === 'CONGESTION' && $cCong['permanent'] === false && $cCong['category'] === 'invalid', '503/Q.850 34 classified as retryable CONGESTION');
+
+$assert(str_contains(AutoDialerDisposition::q850Label(21, true), 'Meşgule'), 'TR Q.850 label for 21');
+$assert(str_contains(AutoDialerDisposition::q850Label(1, false), 'Unallocated'), 'EN Q.850 label for 1');
+
+$assert(AutoDialerDisposition::outcomeCategory(['status' => 'completed', 'amd_status' => 'HUMAN', 'call_result' => 'ANSWERED']) === 'answered', 'Human answered category');
+$assert(AutoDialerDisposition::outcomeCategory(['status' => 'completed', 'amd_status' => 'MACHINE', 'call_result' => 'MACHINE_MSG']) === 'machine', 'Machine category');
+$assert(AutoDialerDisposition::outcomeCategory(['status' => 'pending', 'call_result' => 'REJECTED', 'hangup_cause' => 21]) === 'rejected', 'Rejected category');
+$assert(AutoDialerDisposition::outcomeCategory(['status' => 'pending', 'call_result' => 'BUSY', 'hangup_cause' => 17]) === 'busy', 'Busy category');
+$assert(AutoDialerDisposition::outcomeCategory(['status' => 'failed', 'call_result' => 'INVALID_NUMBER', 'hangup_cause' => 1]) === 'invalid', 'Invalid category');
+$assert(AutoDialerDisposition::outcomeCategory(['status' => 'dnc', 'call_result' => 'DNC']) === 'dnc', 'DNC category');
+$assert(AutoDialerDisposition::outcomeCategory(['status' => 'dialing', 'call_result' => 'AMI_QUEUED']) === 'dialing', 'Dialing category');
+$assert(AutoDialerDisposition::outcomeCategory(['status' => 'pending', 'call_result' => '']) === 'pending', 'Pending category');
+
+$assert(AutoDialerCampaignPolicy::resolveRetryInterval('REJECTED', 300, $retryExt) === 120, 'REJECTED uses retry_busy_sec');
+$assert(AutoDialerCampaignPolicy::isUnreachableResult('REJECTED', 'failed'), 'REJECTED counts as unreachable for fallback');
+$assert(AutoDialerCampaignPolicy::isUnreachableResult('INVALID_NUMBER', 'failed'), 'INVALID_NUMBER counts as unreachable for fallback');
+
+$assert(str_contains($svcSrc, 'Set(AD_HC=${FILTER(0-9,${HANGUPCAUSE})})'), 'Dialplan filters HANGUPCAUSE strictly');
+$assert(str_contains($svcSrc, 'Set(__AD_DIAL_START=${EPOCH})'), 'Dialplan captures dial start timestamp for ring_sec');
 
 echo "auto-dialer parser_and_security_test: {$checks} checks passed\n";

@@ -373,10 +373,16 @@ foreach (['query_key', 'writeback_key', 'schedule_days', 'schedule_start_time', 
     assertUpgrade(in_array($needCol, $cols, true), "auto-dialer: {$needCol} missing after 1.3.6 upgrade");
 }
 $numCols = $db->query("SHOW COLUMNS FROM `plg_autodial_numbers`")->fetchAll(PDO::FETCH_COLUMN, 0);
-assertUpgrade(in_array('dtmf_digit', $numCols, true), 'auto-dialer: dtmf_digit missing after 1.3.6 upgrade');
+foreach (['dtmf_digit', 'hangup_cause', 'sip_code', 'ring_sec'] as $needNumCol) {
+    assertUpgrade(in_array($needNumCol, $numCols, true), "auto-dialer: {$needNumCol} missing on plg_autodial_numbers after upgrade");
+}
 $dncExists = (int) $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'plg_autodial_dnc'")->fetchColumn();
 $attExists = (int) $db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'plg_autodial_attempts'")->fetchColumn();
 assertUpgrade($dncExists === 1 && $attExists === 1, 'auto-dialer: plg_autodial_dnc or plg_autodial_attempts missing after 1.3.6 upgrade');
+$attCols = $db->query("SHOW COLUMNS FROM `plg_autodial_attempts`")->fetchAll(PDO::FETCH_COLUMN, 0);
+foreach (['hangup_cause', 'sip_code', 'ring_sec', 'uniqueid'] as $needAttCol) {
+    assertUpgrade(in_array($needAttCol, $attCols, true), "auto-dialer: {$needAttCol} missing on plg_autodial_attempts after upgrade");
+}
 
 $campCount = (int) $db->query("SELECT COUNT(*) FROM `plg_autodial_campaign_ext` WHERE `campaign_id` IN (10, 11)")->fetchColumn();
 $numCount = (int) $db->query("SELECT COUNT(*) FROM `plg_autodial_numbers` WHERE `id` IN (100, 101)")->fetchColumn();

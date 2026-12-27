@@ -1,9 +1,11 @@
 <?php
 /**
- * Status of the last read and the two buttons. Rendered below the settings form.
+ * Status of the last read and the buttons. Rendered below the settings form.
  */
 require_once dirname(__DIR__) . '/lib/LdapSync.php';
 $h = static fn($s): string => htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8');
+$w = (require dirname(__DIR__) . '/lib/i18n.php')((string) ($lang ?? 'en'));
+$say = static fn(string $key, array $vars = []): string => strtr($w[$key] ?? $key, $vars);
 $slug = (string) $plugin['slug'];
 $last = PluginManager::kvGet($slug, 'state', 'last_run')['value'] ?? null;
 $count = 0;
@@ -13,57 +15,59 @@ try {
     $count = (int) $st->fetchColumn();
 } catch (Throwable $e) {
 }
+$directories = LdapSync::directories(is_array($settings ?? null) ? $settings : []);
 
 $pluginTabs = [
-    'ldap-directory' => ['label' => 'Directory', 'icon' => 'fa-address-book'],
+    'ldap-directory' => ['label' => $say('tab'), 'icon' => 'fa-address-book'],
 ];
 ?>
 <section id="ldap-directory" class="u-pt-16 u-mb-20">
-    <h2 class="u-fs-16 u-m-0-0-12">Directory contacts</h2>
+    <h2 class="u-fs-16 u-m-0-0-12"><?php echo $h($say('title')); ?></h2>
     <div>
         <?php if (!function_exists('ldap_connect')): ?>
-            <div class="alert alert-danger">PHP LDAP support (php-ldap) is missing on this PBX. Updating AiPBX installs it.</div>
+            <div class="alert alert-danger"><?php echo $h($say('no_php_ldap')); ?></div>
         <?php endif; ?>
-        <p><strong><?php echo $count; ?></strong> contact(s) from the directory are in the
-            <a href="/phonebook">phonebook</a>; the desk phones see them there.</p>
+        <p><?php echo strtr($h($say('count')), [
+            '{count}' => '<strong>' . $count . '</strong>',
+            '{phonebook}' => '<a href="/phonebook">' . $h($say('phonebook')) . '</a>',
+        ]); ?></p>
+        <?php if (isset($directories[1])): ?>
+            <p><?php echo $h($say('two_directories', ['{first}' => trim((string) $directories[0]['host']), '{second}' => trim((string) $directories[1]['host'])])); ?></p>
+        <?php endif; ?>
         <?php if ($last === null): ?>
-            <p class="text-muted">Not read yet. Fill in the connection settings, test the connection, then read.</p>
+            <p class="text-muted"><?php echo $h($say('not_read')); ?></p>
         <?php elseif (!empty($last['preview'])): ?>
             <div class="alert alert-warning">
-                <strong><?php echo empty($last['requires_approval']) ? 'Preview' : 'Approval required'; ?></strong>
-                <p><?php echo (int) $last['insert']; ?> to add, <?php echo (int) $last['update']; ?> to update,
-                    <?php echo (int) $last['delete']; ?> to remove. No contacts were changed by this read.</p>
-                <?php if (!empty($last['source_changed'])): ?><p>The directory source or contact mapping changed.</p><?php endif; ?>
-                <?php if (!empty($last['examples'])): ?><p>Examples of contacts to remove: <?php echo $h(implode(', ', $last['examples'])); ?></p><?php endif; ?>
+                <strong><?php echo $h($say(empty($last['requires_approval']) ? 'preview' : 'approval_required')); ?></strong>
+                <p><?php echo $h($say('plan', ['{insert}' => (int) $last['insert'], '{update}' => (int) $last['update'], '{delete}' => (int) $last['delete']])); ?></p>
+                <?php if (!empty($last['source_changed'])): ?><p><?php echo $h($say('source_changed')); ?></p><?php endif; ?>
+                <?php if (!empty($last['examples'])): ?><p><?php echo $h($say('examples', ['{names}' => implode(', ', $last['examples'])])); ?></p><?php endif; ?>
                 <?php if ((int) $last['at'] + LdapSync::APPROVAL_SECONDS > time()): ?>
                     <form method="post">
                         <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                         <input type="hidden" name="ldap_sync_action" value="approve">
                         <input type="hidden" name="approval" value="<?php echo $h($last['approval']); ?>">
-                        <button type="submit" class="btn btn-primary btn-sm">Apply this preview</button>
+                        <button type="submit" class="btn btn-primary btn-sm"><?php echo $h($say('apply')); ?></button>
                     </form>
                 <?php else: ?>
-                    <p>This preview expired. Preview the changes again.</p>
+                    <p><?php echo $h($say('expired')); ?></p>
                 <?php endif; ?>
             </div>
         <?php elseif (!empty($last['ok'])): ?>
-            <p><span class="badge badge-success">OK</span>
-                Last read <?php echo $h(date('Y-m-d H:i', (int) $last['at'])); ?>:
-                <?php echo (int) $last['found']; ?> found, <?php echo (int) $last['insert']; ?> added,
-                <?php echo (int) $last['update']; ?> changed, <?php echo (int) $last['delete']; ?> removed.</p>
+            <p><span class="badge badge-success"><?php echo $h($say('ok')); ?></span>
+                <?php echo $h($say('last_read', ['{at}' => date('Y-m-d H:i', (int) $last['at']), '{found}' => (int) $last['found'],
+                    '{insert}' => (int) $last['insert'], '{update}' => (int) $last['update'], '{delete}' => (int) $last['delete']])); ?></p>
         <?php else: ?>
-            <p><span class="badge badge-danger">Error</span>
+            <p><span class="badge badge-danger"><?php echo $h($say('error')); ?></span>
                 <?php echo $h(date('Y-m-d H:i', (int) $last['at'])); ?>: <?php echo $h($last['error'] ?? ''); ?></p>
         <?php endif; ?>
-        <?php foreach (['test' => 'Test the connection', 'preview' => 'Preview changes', 'run_now' => 'Read now'] as $action => $label): ?>
+        <?php foreach (['test' => 'btn_test', 'preview' => 'btn_preview', 'run_now' => 'btn_run'] as $action => $label): ?>
             <form method="post" class="u-inline">
                 <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
                 <input type="hidden" name="ldap_sync_action" value="<?php echo $h($action); ?>">
-                <button type="submit" class="btn btn-secondary btn-sm"><?php echo $h($label); ?></button>
+                <button type="submit" class="btn btn-secondary btn-sm"><?php echo $h($say($label)); ?></button>
             </form>
         <?php endforeach; ?>
-        <p class="u-muted u-mt-12 u-fs-12">Contacts are only read: nothing is written to
-            the directory. A contact needs a name and at least one number. When the directory answers with nobody, the
-            phonebook is left as it is.</p>
+        <p class="u-muted u-mt-12 u-fs-12"><?php echo $h($say('footer')); ?></p>
     </div>
 </section>

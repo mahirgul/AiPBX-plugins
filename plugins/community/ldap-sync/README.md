@@ -14,6 +14,21 @@ Requires AiPBX 1.77.1 or newer (the shared phonebook, its LDAP server and `php-l
 3. **Test the connection**: shows how many people with a number were found, without changing anything.
 4. **Read now**, or wait for the interval (default 60 minutes).
 
+## Two directories
+
+A company with two Active Directory domains, for example two domains in trust, can read both into one
+phonebook. Turn on **Read a second directory** and fill in its server, connection, read-only user and search
+base.
+- The filter of the second directory may stay empty: it then uses the first one's.
+- The attribute mapping is shared.
+- **Test the connection** tries both directories and says how many people each has.
+
+How the two lists are joined:
+- **Same person in both:** someone with the same e-mail address in both directories is listed once, as the first directory has them.
+- **Inside one directory:** nothing is merged.
+- **One directory cannot be read:** the whole read stops and the phonebook is left as it is. Otherwise the people of a directory that is only unreachable would be removed. The error names the server.
+- **Approval:** adding or changing the second directory requires a preview and an approval, like a change to the first. With one directory, updating the plugin asks for nothing new.
+
 ## How it works
 
 - Each read takes every matching entry (in pages of 500, so large directories work), maps the
@@ -51,3 +66,8 @@ php plugins/community/ldap-sync/tests/ldap_sync_test.php
 - Active Directory `objectGUID` values are always read as binary, so a contact keeps the same ID.
 - Only one sync runs at a time.
 - Certificate checking is set on the directory connection itself, for LDAPS and STARTTLS.
+
+### 1.2.0
+
+- An optional second directory (for example a second Active Directory domain), read into the same phonebook.
+- The plugin page and its messages are translated, and every text is in the 24 languages of the portal.

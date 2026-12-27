@@ -105,6 +105,79 @@ $validator = require dirname(__DIR__) . '/admin/validate-settings.php';
 $assert($validator('ldap-sync', ['host' => '192.168.1.10', 'security' => 'ldaps', 'bind_dn' => 'cn=read', 'bind_password' => '']) !== null, 'validate-settings rejects bind_dn without bind_password');
 $assert($validator('ldap-sync', ['host' => '192.168.1.10', 'security' => 'ldaps', 'bind_dn' => 'cn=read', 'bind_password' => 'secret']) === null, 'validate-settings accepts valid LAN LDAPS config');
 
+// Two directories (two Active Directory domains of one company)
+$assert(count(LdapSync::directories($defaults)) === 1, 'one directory unless the second is turned on');
+$assert(count(LdapSync::directories(['second_directory' => '1', 'host_2' => ''] + $defaults)) === 1, 'the second directory needs a server');
+$two = ['host' => 'dc1.a.local', 'bind_dn' => 'reader@a.local', 'bind_password' => 'pa', 'base_dn' => 'DC=a,DC=local',
+    'second_directory' => '1', 'host_2' => 'dc1.b.local', 'security_2' => 'starttls', 'bind_dn_2' => 'reader@b.local',
+    'bind_password_2' => 'pb', 'base_dn_2' => 'DC=b,DC=local', 'filter_2' => ''] + $defaults;
+$dirs = LdapSync::directories($two);
+$assert(count($dirs) === 2 && $dirs[0]['host'] === 'dc1.a.local' && $dirs[0]['bind_password'] === 'pa', 'the first directory keeps its own connection');
+$assert($dirs[1]['host'] === 'dc1.b.local' && $dirs[1]['security'] === 'starttls' && $dirs[1]['bind_dn'] === 'reader@b.local'
+    && $dirs[1]['bind_password'] === 'pb' && $dirs[1]['base_dn'] === 'DC=b,DC=local', 'the second directory has its own connection, user and base');
+$assert($dirs[1]['filter'] === $defaults['filter'] && LdapSync::attributeMap($dirs[1]) === $map, 'the second directory shares the filter (when empty) and the attributes');
+
+$rowsA = ['ga1' => ['display_name' => 'Mario Rossi', 'email' => 'mario.rossi@a.example', 'phone_work' => '1001'] + $a,
+    'ga2' => ['display_name' => 'Reception', 'email' => '', 'phone_work' => '1000'] + $a];
+$rowsB = ['gb1' => ['display_name' => 'Marco Rossi', 'email' => 'marco.rossi@b.example', 'phone_work' => '2001'] + $a,
+    'gb2' => ['display_name' => 'Mario Rossi (B)', 'email' => 'MARIO.ROSSI@a.example', 'phone_work' => '2002'] + $a,
+    'gb3' => ['display_name' => 'Reception B', 'email' => '', 'phone_work' => '2000'] + $a];
+$asked = [];
+$merged = LdapSync::fetchAll($two, 20000, false, static function (array $d) use (&$asked, $rowsA, $rowsB): array {
+    $asked[] = $d['host'];
+    return $d['host'] === 'dc1.a.local' ? $rowsA : $rowsB;
+});
+$assert($asked === ['dc1.a.local', 'dc1.b.local'], 'both directories are read');
+$assert(array_keys($merged) === ['ga1', 'ga2', 'gb1', 'gb3'], 'the people of both directories are joined');
+$assert($merged['ga1']['phone_work'] === '1001', 'the same person in both (same e-mail address) is kept once, as the first directory has them');
+$assert(count(LdapSync::merge([['x' => ['email' => 'same@x'] + $a, 'y' => ['email' => 'same@x'] + $a]])) === 2, 'inside one directory nothing is merged');
+$failed = '';
+try {
+    LdapSync::fetchAll($two, 20000, false, static function (array $d) use ($rowsA): array {
+        if ($d['host'] === 'dc1.b.local') {
+            throw new RuntimeException('Sign-in to the directory failed: Invalid credentials');
+        }
+        return $rowsA;
+    });
+} catch (RuntimeException $e) {
+    $failed = $e->getMessage();
+}
+$assert($failed === 'dc1.b.local: Sign-in to the directory failed: Invalid credentials', 'a directory that cannot be read stops the read, named by its server');
+$assert(LdapSync::sourceFingerprint(['second_directory' => '0', 'host_2' => 'dc1.b.local'] + $defaults) === $source, 'one directory: the fingerprint is as before, so no new approval after the update');
+$assert(LdapSync::sourceFingerprint($two) !== LdapSync::sourceFingerprint(['second_directory' => '0'] + $two), 'adding a second directory requires a preview');
+
+$validate = require dirname(__DIR__) . '/admin/validate-settings.php';
+$assert($validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '']) !== null, 'a second directory without a server is refused');
+$assert(str_starts_with((string) $validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '127.0.0.1']), 'Second directory:'), 'an unsafe second server is refused');
+$assert(str_starts_with((string) $validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '93.184.215.14', 'security_2' => 'none']), 'Second directory:'), 'plaintext to a public second server is refused');
+$assert($validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '192.168.2.10', 'bind_dn_2' => 'cn=r']) !== null, 'a second bind DN without password is refused');
+$assert($validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '192.168.2.10', 'bind_dn_2' => 'cn=r', 'bind_password_2' => 'x']) === null, 'a valid second directory is accepted');
+
+// Every language has every text, with the same placeholders.
+$langDir = dirname(__DIR__) . '/lang';
+$en = json_decode((string) file_get_contents($langDir . '/en.json'), true);
+$codes = ['az', 'bg', 'cs', 'da', 'de', 'el', 'en', 'es', 'fi', 'fr', 'hr', 'hu', 'it', 'nb', 'nl', 'pl', 'pt', 'ro', 'ru', 'sr', 'sv', 'tr', 'uk', 'zh'];
+$schemaKeys = array_column(json_decode((string) file_get_contents(dirname(__DIR__) . '/plugin.json'), true)['settings_schema'], 'key');
+foreach ($schemaKeys as $k) {
+    $assert(isset($en['settings.' . $k . '.label']), "English label for {$k}");
+}
+$placeholders = static function (string $text): array {
+    preg_match_all('/\{[a-z]+\}/', $text, $m);
+    sort($m[0]);
+    return $m[0];
+};
+foreach ($codes as $code) {
+    $tr = json_decode((string) file_get_contents($langDir . '/' . $code . '.json'), true);
+    $assert(is_array($tr) && array_keys($tr) == array_keys($en), "{$code}: every text, no extra one");
+    foreach ($en as $k => $text) {
+        if ($placeholders($text) !== $placeholders((string) $tr[$k])) {
+            $assert(false, "{$code}: placeholders of {$k}");
+        }
+    }
+}
+$page = (require dirname(__DIR__) . '/lib/i18n.php')('it');
+$assert(isset($page['btn_test']) && $page['btn_test'] !== $en['page.btn_test'], 'the page is shown in the user language');
+
 $dsn = getenv('LDAP_TEST_DSN') ?: '';
 if ($dsn !== '' && !preg_match('/dbname=[a-z0-9_]*_test(?:;|$)/D', $dsn)) {
     throw new RuntimeException('Supply an isolated *_test database in LDAP_TEST_DSN.');

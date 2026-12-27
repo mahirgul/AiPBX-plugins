@@ -26,7 +26,7 @@ return static function (string $slug, array $settings): void {
         try {
             $source = PluginManager::kvGet($slug, 'state', 'source_fingerprint')['value'] ?? null;
             $currentSource = LdapSync::sourceFingerprint($settings);
-            $incoming = LdapSync::fetch($settings);
+            $incoming = LdapSync::fetchAll($settings);
             if ($currentSource !== LdapSync::sourceFingerprint(PluginManager::getAllSettings($slug))) {
                 throw new RuntimeException('Directory settings changed during the read. Preview or read again.');
             }

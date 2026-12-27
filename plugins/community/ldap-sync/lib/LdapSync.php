@@ -448,6 +448,93 @@ final class LdapSync
         return $out;
     }
 
+    /** Connection settings the second directory has of its own: `<key>_2`. */
+    public const SECOND_KEYS = ['host', 'security', 'port', 'skip_cert_check', 'bind_dn', 'bind_password', 'base_dn', 'filter'];
+
+    /**
+     * The directories to read: the first, and the second when it is turned on and has a server.
+     * The second has its own connection, user, search base and filter (empty: the first one's)
+     * and shares the attribute mapping, as two Active Directory domains of one company do.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function directories(array $s): array
+    {
+        $out = [$s];
+        if (!empty($s['second_directory']) && trim((string) ($s['host_2'] ?? '')) !== '') {
+            $second = $s;
+            foreach (self::SECOND_KEYS as $key) {
+                $second[$key] = $s[$key . '_2'] ?? '';
+            }
+            if (trim((string) $second['filter']) === '') {
+                $second['filter'] = $s['filter'] ?? '';
+            }
+            if (trim((string) $second['security']) === '') {
+                $second['security'] = 'ldaps';
+            }
+            $out[] = $second;
+        }
+        return $out;
+    }
+
+    /**
+     * The contacts of every directory, as one list.
+     *
+     * A directory that cannot be read stops the whole read: otherwise its people would look gone
+     * and be removed from the phonebook while it is only unreachable. With two directories the
+     * error names the server it came from.
+     *
+     * @param (Closure(array<string, mixed>): array<string, array<string, string>>)|null $fetcher for the tests
+     * @return array<string, array<string, string>> external_id => row
+     */
+    public static function fetchAll(array $s, int $max = 20000, bool $preview = false, ?Closure $fetcher = null): array
+    {
+        $fetcher ??= static fn(array $directory): array => self::fetch($directory, $max, $preview);
+        $directories = self::directories($s);
+        $lists = [];
+        foreach ($directories as $directory) {
+            try {
+                $lists[] = $fetcher($directory);
+            } catch (Throwable $e) {
+                if (count($directories) === 1) {
+                    throw $e;
+                }
+                throw new RuntimeException(trim((string) $directory['host']) . ': ' . $e->getMessage(), 0, $e);
+            }
+        }
+        return self::merge($lists);
+    }
+
+    /**
+     * Joins the lists of several directories. A person found in an earlier directory is kept
+     * as that directory has them: the same id, or the same e-mail address, which is how the
+     * same person with an account in two domains shows. Inside one directory nothing is merged.
+     *
+     * @param list<array<array-key, array<string, string>>> $lists
+     * @return array<string, array<string, string>>
+     */
+    public static function merge(array $lists): array
+    {
+        $out = [];
+        $mails = [];
+        foreach ($lists as $rows) {
+            $mailsHere = [];
+            foreach ($rows as $id => $row) {
+                $id = (string) $id;
+                $mail = strtolower((string) ($row['email'] ?? ''));
+                if (isset($out[$id]) || ($mail !== '' && isset($mails[$mail]))) {
+                    continue;
+                }
+                $out[$id] = $row;
+                if ($mail !== '') {
+                    $mailsHere[$mail] = true;
+                }
+            }
+            $mails += $mailsHere;
+        }
+        return $out;
+    }
+
     /** Identifies settings that affect which contacts the directory returns. */
     public static function sourceFingerprint(array $settings): string
     {
@@ -457,6 +544,13 @@ final class LdapSync
         }
         $source['id_attribute'] = self::idAttribute($settings);
         $source['attributes'] = self::attributeMap($settings);
+        // Only when there is one, so the fingerprint of a single directory stays as it was.
+        $directories = self::directories($settings);
+        if (isset($directories[1])) {
+            foreach (['host', 'security', 'port', 'bind_dn', 'base_dn', 'filter'] as $key) {
+                $source['second'][$key] = trim((string) ($directories[1][$key] ?? ''));
+            }
+        }
         return hash('sha256', json_encode($source, JSON_THROW_ON_ERROR));
     }
 

@@ -761,6 +761,70 @@ check(str_ends_with(HelpdeskRequester::withOpenerLine('x', $wIt['opened_for_line
     'action: the line in the user\'s language, names in order');
 $_POST = [];
 
+// --- chat notices to the person a ticket is for (PluginChat, AiPBX 1.87+) ----------------------
+// Declared here, not at the top: the earlier sections run as on a PBX without chat notices.
+if (!class_exists('PluginChat')) {
+    final class PluginChat
+    {
+        /** @var list<array{0: string, 1: string, 2: string, 3: string}> */
+        public static array $sent = [];
+        public static bool $refuse = false;
+
+        public static function notice(string $slug, string $extension, string $text, string $focus = ''): bool
+        {
+            if (self::$refuse) {
+                throw new RuntimeException('Plugin helpdesk-bridge may not send chat notices (chat.notice)');
+            }
+            self::$sent[] = [$slug, $extension, $text, $focus];
+            return true;
+        }
+    }
+}
+PluginManager::$kv = [];
+$n = HelpdeskBridge::open(['id' => 31, 'username' => 'u31', 'full_name' => 'Uma', 'email' => 'u31@example.com', 'extension' => '2031'],
+    ['title' => 'Printer «jam»', 'reference' => 'n-1'], $zs, $zfake)['ticket'];
+HelpdeskBridge::refresh(31, $n['key'], $zs, $zfake, $t0 + 1000, true);
+check(PluginChat::$sent === [], 'notice: the first check finds "new", nothing to tell');
+$states[(int) $n['id']] = 'open';
+HelpdeskBridge::refresh(31, $n['key'], $zs, $zfake, $t0 + 2000, true);
+check(PluginChat::$sent === [['helpdesk-bridge', '2031', 'Ticket #' . $n['number'] . ' “Printer «jam»”: open.', $n['key']]],
+    'notice: the background check tells the requester, with a link to the ticket');
+HelpdeskBridge::refresh(31, $n['key'], $zs, $zfake, $t0 + 3000, true);
+check(count(PluginChat::$sent) === 1, 'notice: the same state is not told twice');
+$states[(int) $n['id']] = 'pending reminder';
+HelpdeskBridge::refresh(31, $n['key'], $zs, $zfake, $t0 + 4000);
+check(count(PluginChat::$sent) === 1, 'notice: not for what the requester just saw on their own refresh');
+$states[(int) $n['id']] = 'closed';
+HelpdeskBridge::refresh(31, $n['key'], $zs, $zfake, $t0 + 5000, true);
+check(count(PluginChat::$sent) === 2 && PluginChat::$sent[1][2] === 'Ticket #' . $n['number'] . ' “Printer «jam»” is closed (closed).', 'notice: closed');
+
+PluginChat::$sent = [];
+$n2 = HelpdeskBridge::open(['id' => 32, 'username' => 'u32', 'email' => 'u32@example.com', 'extension' => '2032'], ['title' => 'Off', 'reference' => 'n-2'], $zs, $zfake)['ticket'];
+$states[(int) $n2['id']] = 'open';
+HelpdeskBridge::refresh(32, $n2['key'], ['chat_notices' => '0'] + $zs, $zfake, $t0 + 1000, true);
+check(PluginChat::$sent === [], 'notice: off in the settings');
+$states[(int) $n2['id']] = 'closed';
+PluginChat::$refuse = true;
+$st = HelpdeskBridge::refresh(32, $n2['key'], $zs, $zfake, $t0 + 2000, true);
+PluginChat::$refuse = false;
+check($st['closed'] === true && PluginChat::$sent === [], 'notice: a refused notice (no scope) leaves the state saved');
+
+$n3 = HelpdeskBridge::open($op, ['title' => 'Monitor', 'source' => 'chat', 'reference' => 'n-3'], $zs, $zfake, $alex)['ticket'];
+$states[(int) $n3['id']] = 'open';
+HelpdeskBridge::refresh(50, $n3['key'], $zs, $zfake, $t0 + 1000);
+check(count(PluginChat::$sent) === 1 && PluginChat::$sent[0][1] === '2051', 'notice: the opener\'s refresh tells the colleague the ticket is for, not the opener');
+$states[(int) $n3['id']] = 'closed';
+HelpdeskBridge::refresh(61, $n3['key'], $zs, $zfake, $t0 + 2000);
+check(count(PluginChat::$sent) === 1, 'notice: the colleague refreshing their own copy is not told');
+
+check(!HelpdeskBridge::stateChanged(['state' => 'new', 'checked_at' => 0, 'connector' => 'glpi'], ['state' => 'New']), 'notice: "New" from the helpdesk is no change');
+check(!HelpdeskBridge::stateChanged(['state' => 'new', 'checked_at' => 0, 'connector' => 'custom'], ['state' => 'aperto']),
+    'notice: an in-house helpdesk\'s first word for "new" is no change');
+check(HelpdeskBridge::stateChanged(['state' => 'new', 'checked_at' => 0, 'connector' => 'custom'], ['state' => 'chiuso', 'closed' => true]),
+    'notice: closed at the first check is told');
+check(HelpdeskBridge::stateChanged(['state' => 'aperto', 'checked_at' => 5, 'connector' => 'custom'], ['state' => 'in lavorazione'])
+    && !HelpdeskBridge::stateChanged(['state' => 'open', 'checked_at' => 5], ['state' => 'unknown']), 'notice: later changes count, "unknown" does not');
+
 // --- every language has every English text, with the same placeholders ---------------------
 $enLang = json_decode((string) file_get_contents(dirname(__DIR__) . '/lang/en.json'), true);
 $marks = static function (string $s): array {

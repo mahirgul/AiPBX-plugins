@@ -4,6 +4,8 @@
   "user_page.label": "Podrška",
   "settings.enabled.label": "Otvaranje zahtjeva",
   "settings.enabled.help": "Korisnici mogu otvarati zahtjeve iz centrale (Aplikacije → Podrška).",
+  "settings.chat_notices.label": "Obavijesti u chatu",
+  "settings.chat_notices.help": "Kad se promijeni stanje zahtjeva (preuzet, odgovoren, zatvoren…), osoba za koju je otvoren dobiva obavijest u chatu centrale s poveznicom na zahtjev. Potreban je AiPBX 1.87; korisnici ih zaustavljaju napuštanjem razgovora.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Najprije odaberite: stranica tada prikazuje samo postavke tog helpdeska.",
   "settings.base_url.label": "Adresa helpdeska",
@@ -172,5 +174,7 @@
   "page.opened_for": "Otvoreno za %s",
   "page.opened_for_line": "Prijavu je napisao %1$s za %2$s iz centrale.",
   "page.chat_context": "Razgovor:",
-  "msg.colleague_unconfirmed": "Kolegu nije moguće potvrditi: otvorite prijavu za sebe ili krenite ponovno od poruke ili poziva."
+  "msg.colleague_unconfirmed": "Kolegu nije moguće potvrditi: otvorite prijavu za sebe ili krenite ponovno od poruke ili poziva.",
+  "notice.changed": "Zahtjev #{number} „{title}”: {state}.",
+  "notice.closed": "Zahtjev #{number} „{title}” je zatvoren ({state})."
 }

@@ -75,6 +75,17 @@ address (osTicket and e-mail cannot report states):
 - a ticket the helpdesk no longer knows (HTTP 404) is dropped from the list after 3 tries; a closed
   ticket leaves it at once.
 
+### Chat notices (0.4.0, AiPBX 1.87+)
+
+When a check finds a new state (taken in charge, answered, closed…), the person the ticket is for
+(the colleague it was opened for, else whoever opened it) gets a notice in the PBX chat, in the app's
+own read-only conversation, with an *Open* link to the ticket on their Helpdesk page
+(`PluginChat::notice()`, scope `chat.notice`). The background check and an opener's *Refresh* both
+notify; a user refreshing their own ticket does not get a notice of what they just saw. The first
+check of a Custom HTTP ticket only counts when it is already closed (an in-house helpdesk may call
+"new" something else). *Chat notices* in the settings turns them off; a user stops them by leaving the
+conversation. From this version the plugin needs AiPBX 1.87: older PBXs refuse the `chat.notice` scope.
+
 The open tickets are listed in 8 KV collections (`watch_0` … `watch_7`, 500 each). Tickets opened
 before this version join the list the first time their owner's card or page is shown.
 

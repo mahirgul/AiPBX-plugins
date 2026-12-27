@@ -4,6 +4,8 @@
   "user_page.label": "Ügyfélszolgálat",
   "settings.enabled.label": "Jegynyitás",
   "settings.enabled.help": "A felhasználók jegyet nyithatnak a központból (Alkalmazások → Ügyfélszolgálat).",
+  "settings.chat_notices.label": "Csevegési értesítések",
+  "settings.chat_notices.help": "Ha egy jegy állapota megváltozik (felvették, megválaszolták, lezárták…), akinek a jegy szól, értesítést kap a telefonközpont csevegőjében a jegyre mutató hivatkozással. AiPBX 1.87 szükséges; a felhasználók a beszélgetésből kilépve kapcsolhatják ki.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Először ezt válassza: az oldal ezután csak az adott helpdesk beállításait mutatja.",
   "settings.base_url.label": "Helpdesk címe",
@@ -172,5 +174,7 @@
   "page.opened_for": "Megnyitva %s részére",
   "page.opened_for_line": "A jegyet %1$s írta %2$s részére a telefonközpontból.",
   "page.chat_context": "Beszélgetés:",
-  "msg.colleague_unconfirmed": "A kolléga nem igazolható: nyissa meg a jegyet saját magának, vagy kezdje újra az üzenettől vagy a hívástól."
+  "msg.colleague_unconfirmed": "A kolléga nem igazolható: nyissa meg a jegyet saját magának, vagy kezdje újra az üzenettől vagy a hívástól.",
+  "notice.changed": "#{number} jegy – „{title}”: {state}.",
+  "notice.closed": "#{number} jegy – „{title}” lezárva ({state})."
 }

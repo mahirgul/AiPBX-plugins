@@ -4,6 +4,8 @@
   "user_page.label": "Support",
   "settings.enabled.label": "Opret sager",
   "settings.enabled.help": "Brugerne kan oprette sager fra telefonsystemet (Apps → Support).",
+  "settings.chat_notices.label": "Chatbeskeder",
+  "settings.chat_notices.help": "Når en sags status ændres (taget, besvaret, lukket…), får den, sagen gælder, en besked i omstillingens chat med et link til sagen. Kræver AiPBX 1.87; brugere stopper dem ved at forlade samtalen.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Vælg først: siden viser derefter kun indstillingerne for den helpdesk.",
   "settings.base_url.label": "Helpdesk-adresse",
@@ -172,5 +174,7 @@
   "page.opened_for": "Oprettet for %s",
   "page.opened_for_line": "Sag skrevet af %1$s for %2$s fra omstillingen.",
   "page.chat_context": "Samtale:",
-  "msg.colleague_unconfirmed": "Kollegaen kunne ikke bekræftes: opret sagen for dig selv, eller start igen fra beskeden eller opkaldet."
+  "msg.colleague_unconfirmed": "Kollegaen kunne ikke bekræftes: opret sagen for dig selv, eller start igen fra beskeden eller opkaldet.",
+  "notice.changed": "Sag #{number} »{title}«: {state}.",
+  "notice.closed": "Sag #{number} »{title}« er lukket ({state})."
 }

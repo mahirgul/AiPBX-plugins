@@ -4,6 +4,8 @@
   "user_page.label": "Assistance",
   "settings.enabled.label": "Ouverture de tickets",
   "settings.enabled.help": "Les utilisateurs peuvent ouvrir des tickets depuis le standard (Applications → Assistance).",
+  "settings.chat_notices.label": "Avis dans le chat",
+  "settings.chat_notices.help": "Quand l'état d'un ticket change (pris en charge, répondu, fermé…), la personne concernée reçoit un avis dans le chat du PBX avec un lien vers le ticket. Nécessite AiPBX 1.87 ; les utilisateurs les arrêtent en quittant la conversation.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "À choisir en premier : la page n'affiche ensuite que les paramètres de ce helpdesk.",
   "settings.base_url.label": "Adresse du helpdesk",
@@ -172,5 +174,7 @@
   "page.opened_for": "Ouvert pour %s",
   "page.opened_for_line": "Ticket rédigé par %1$s pour %2$s depuis le PBX.",
   "page.chat_context": "Conversation :",
-  "msg.colleague_unconfirmed": "Le collègue n'a pas pu être confirmé : ouvrez le ticket pour vous-même, ou repartez du message ou de l'appel."
+  "msg.colleague_unconfirmed": "Le collègue n'a pas pu être confirmé : ouvrez le ticket pour vous-même, ou repartez du message ou de l'appel.",
+  "notice.changed": "Ticket n° {number} « {title} » : {state}.",
+  "notice.closed": "Ticket n° {number} « {title} » fermé ({state})."
 }

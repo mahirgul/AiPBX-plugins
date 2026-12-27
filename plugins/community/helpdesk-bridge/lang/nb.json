@@ -4,6 +4,8 @@
   "user_page.label": "Støtte",
   "settings.enabled.label": "Opprett saker",
   "settings.enabled.help": "Brukerne kan opprette saker fra sentralbordet (Apper → Støtte).",
+  "settings.chat_notices.label": "Chatvarsler",
+  "settings.chat_notices.help": "Når statusen til en sak endres (tatt, besvart, lukket…), får den saken gjelder et varsel i sentralbordets chat med en lenke til saken. Krever AiPBX 1.87; brukere stopper dem ved å forlate samtalen.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Velg først: siden viser deretter bare innstillingene for den helpdesken.",
   "settings.base_url.label": "Helpdesk-adresse",
@@ -172,5 +174,7 @@
   "page.opened_for": "Opprettet for %s",
   "page.opened_for_line": "Sak skrevet av %1$s for %2$s fra sentralbordet.",
   "page.chat_context": "Samtale:",
-  "msg.colleague_unconfirmed": "Kollegaen kunne ikke bekreftes: opprett saken for deg selv, eller start på nytt fra meldingen eller samtalen."
+  "msg.colleague_unconfirmed": "Kollegaen kunne ikke bekreftes: opprett saken for deg selv, eller start på nytt fra meldingen eller samtalen.",
+  "notice.changed": "Sak #{number} «{title}»: {state}.",
+  "notice.closed": "Sak #{number} «{title}» er lukket ({state})."
 }

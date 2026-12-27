@@ -4,6 +4,8 @@
   "user_page.label": "Pomoc techniczna",
   "settings.enabled.label": "Otwieranie zgłoszeń",
   "settings.enabled.help": "Użytkownicy mogą otwierać zgłoszenia z centrali (Aplikacje → Pomoc techniczna).",
+  "settings.chat_notices.label": "Powiadomienia w czacie",
+  "settings.chat_notices.help": "Gdy zmieni się stan zgłoszenia (przyjęte, odpowiedziane, zamknięte…), osoba, której dotyczy, dostaje powiadomienie w czacie centrali z linkiem do zgłoszenia. Wymaga AiPBX 1.87; użytkownik wyłącza je, opuszczając rozmowę.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Wybierz najpierw: strona pokaże wtedy tylko ustawienia tego helpdesku.",
   "settings.base_url.label": "Adres helpdesku",
@@ -172,5 +174,7 @@
   "page.opened_for": "Otwarte dla %s",
   "page.opened_for_line": "Zgłoszenie napisane przez %1$s dla %2$s z centrali.",
   "page.chat_context": "Rozmowa:",
-  "msg.colleague_unconfirmed": "Nie udało się potwierdzić współpracownika: otwórz zgłoszenie dla siebie albo zacznij ponownie od wiadomości lub połączenia."
+  "msg.colleague_unconfirmed": "Nie udało się potwierdzić współpracownika: otwórz zgłoszenie dla siebie albo zacznij ponownie od wiadomości lub połączenia.",
+  "notice.changed": "Zgłoszenie #{number} „{title}”: {state}.",
+  "notice.closed": "Zgłoszenie #{number} „{title}” zamknięte ({state})."
 }

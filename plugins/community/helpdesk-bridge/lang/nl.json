@@ -4,6 +4,8 @@
   "user_page.label": "Helpdesk",
   "settings.enabled.label": "Tickets openen",
   "settings.enabled.help": "Gebruikers kunnen tickets openen vanuit de centrale (Apps → Helpdesk).",
+  "settings.chat_notices.label": "Chatmeldingen",
+  "settings.chat_notices.help": "Als de status van een ticket verandert (opgepakt, beantwoord, gesloten…), krijgt degene voor wie het is een melding in de chat van de centrale met een link naar het ticket. Vereist AiPBX 1.87; gebruikers stoppen ze door het gesprek te verlaten.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Kies eerst: de pagina toont dan alleen de instellingen van die helpdesk.",
   "settings.base_url.label": "Helpdeskadres",
@@ -172,5 +174,7 @@
   "page.opened_for": "Geopend voor %s",
   "page.opened_for_line": "Ticket geschreven door %1$s voor %2$s vanuit de PBX.",
   "page.chat_context": "Gesprek:",
-  "msg.colleague_unconfirmed": "De collega kon niet worden bevestigd: open het ticket voor uzelf, of begin opnieuw vanaf het bericht of het gesprek."
+  "msg.colleague_unconfirmed": "De collega kon niet worden bevestigd: open het ticket voor uzelf, of begin opnieuw vanaf het bericht of het gesprek.",
+  "notice.changed": "Ticket #{number} ‘{title}’: {state}.",
+  "notice.closed": "Ticket #{number} ‘{title}’ is gesloten ({state})."
 }

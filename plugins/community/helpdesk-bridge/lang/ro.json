@@ -4,6 +4,8 @@
   "user_page.label": "Asistență",
   "settings.enabled.label": "Deschidere tichete",
   "settings.enabled.help": "Utilizatorii pot deschide tichete din centrală (Aplicații → Asistență).",
+  "settings.chat_notices.label": "Notificări în chat",
+  "settings.chat_notices.help": "Când starea unui tichet se schimbă (preluat, răspuns, închis…), persoana pentru care este primește o notificare în chatul centralei, cu un link către tichet. Necesită AiPBX 1.87; utilizatorii le opresc părăsind conversația.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Alegeți mai întâi: pagina arată apoi doar setările acelui helpdesk.",
   "settings.base_url.label": "Adresa helpdesk",
@@ -172,5 +174,7 @@
   "page.opened_for": "Deschis pentru %s",
   "page.opened_for_line": "Tichet scris de %1$s pentru %2$s din centrală.",
   "page.chat_context": "Conversație:",
-  "msg.colleague_unconfirmed": "Colegul nu a putut fi confirmat: deschideți tichetul pentru dvs. sau reîncepeți de la mesaj ori de la apel."
+  "msg.colleague_unconfirmed": "Colegul nu a putut fi confirmat: deschideți tichetul pentru dvs. sau reîncepeți de la mesaj ori de la apel.",
+  "notice.changed": "Tichetul #{number} „{title}”: {state}.",
+  "notice.closed": "Tichetul #{number} „{title}” a fost închis ({state})."
 }

@@ -4,6 +4,8 @@
   "user_page.label": "Helpdesk",
   "settings.enabled.label": "Open tickets",
   "settings.enabled.help": "Users can open tickets from the PBX (Apps → Helpdesk).",
+  "settings.chat_notices.label": "Chat notices",
+  "settings.chat_notices.help": "When a ticket's state changes (taken in charge, answered, closed…), the person it is for gets a notice in the PBX chat with a link to the ticket. Needs AiPBX 1.87; users can stop them by leaving the conversation.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Choose first: the page then shows only the settings of that helpdesk.",
   "settings.base_url.label": "Helpdesk address",
@@ -172,5 +174,7 @@
   "page.opened_for": "Opened for %s",
   "page.opened_for_line": "Ticket written by %1$s for %2$s from the PBX.",
   "page.chat_context": "Conversation:",
-  "msg.colleague_unconfirmed": "The colleague could not be confirmed: open the ticket for yourself, or start again from the message or the call."
+  "msg.colleague_unconfirmed": "The colleague could not be confirmed: open the ticket for yourself, or start again from the message or the call.",
+  "notice.changed": "Ticket #{number} “{title}”: {state}.",
+  "notice.closed": "Ticket #{number} “{title}” is closed ({state})."
 }

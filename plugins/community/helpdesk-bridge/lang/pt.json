@@ -4,6 +4,8 @@
   "user_page.label": "Suporte",
   "settings.enabled.label": "Abrir tickets",
   "settings.enabled.help": "Os utilizadores podem abrir tickets a partir do PBX (Apps → Suporte).",
+  "settings.chat_notices.label": "Avisos no chat",
+  "settings.chat_notices.help": "Quando o estado de um pedido muda (atribuído, respondido, fechado…), a pessoa a quem se destina recebe um aviso no chat do PBX com uma ligação para o pedido. Requer AiPBX 1.87; os utilizadores podem pará-los saindo da conversa.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Escolha primeiro: a página mostra depois apenas as definições desse helpdesk.",
   "settings.base_url.label": "Endereço do helpdesk",
@@ -172,5 +174,7 @@
   "page.opened_for": "Aberto para %s",
   "page.opened_for_line": "Ticket escrito por %1$s para %2$s a partir do PBX.",
   "page.chat_context": "Conversa:",
-  "msg.colleague_unconfirmed": "Não foi possível confirmar o colega: abra o ticket para si, ou recomece a partir da mensagem ou da chamada."
+  "msg.colleague_unconfirmed": "Não foi possível confirmar o colega: abra o ticket para si, ou recomece a partir da mensagem ou da chamada.",
+  "notice.changed": "Pedido n.º {number} «{title}»: {state}.",
+  "notice.closed": "Pedido n.º {number} «{title}» fechado ({state})."
 }

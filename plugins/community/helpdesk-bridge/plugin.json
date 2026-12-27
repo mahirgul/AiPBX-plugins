@@ -1,15 +1,17 @@
 {
     "slug": "helpdesk-bridge",
     "name": "Helpdesk Bridge",
-    "version": "0.3.0",
-    "requires_aipbx": "1.85.0",
+    "version": "0.4.0",
+    "requires_aipbx": "1.87.0",
     "type": "community",
     "category": "integration",
     "author": "hackywacky2",
     "icon": "fas fa-ticket u-info",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/helpdesk-bridge",
     "description": "Lets PBX users open tickets on an open-source helpdesk (GLPI, Zammad, osTicket, Redmine), an in-house helpdesk over HTTP, or a helpdesk mailbox, and follow them from the PBX.",
-    "scopes": [],
+    "scopes": [
+        "chat.notice"
+    ],
     "service": {
         "runtime": "php",
         "entry": "service/runner.php",
@@ -69,6 +71,13 @@
             "default": "0",
             "label": "Open tickets",
             "help": "Users can open tickets from the PBX (Apps → Helpdesk)."
+        },
+        {
+            "key": "chat_notices",
+            "type": "boolean",
+            "default": "1",
+            "label": "Chat notices",
+            "help": "When a ticket's state changes (taken in charge, answered, closed…), the person it is for gets a notice in the PBX chat with a link to the ticket. Needs AiPBX 1.87; users can stop them by leaving the conversation."
         },
         {
             "key": "base_url",

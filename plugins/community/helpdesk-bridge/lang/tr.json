@@ -4,6 +4,8 @@
   "user_page.label": "Destek",
   "settings.enabled.label": "Talep açma",
   "settings.enabled.help": "Kullanıcılar santralden talep açabilir (Uygulamalar → Destek).",
+  "settings.chat_notices.label": "Sohbet bildirimleri",
+  "settings.chat_notices.help": "Bir talebin durumu değiştiğinde (üstlenildi, yanıtlandı, kapatıldı…), talebin sahibi santral sohbetinde talebe bağlantı içeren bir bildirim alır. AiPBX 1.87 gerekir; kullanıcılar sohbetten ayrılarak bildirimleri durdurabilir.",
   "settings.connector.label": "Yardım masası",
   "settings.connector.help": "Önce bunu seçin: sayfa yalnızca o yardım masasının ayarlarını gösterir.",
   "settings.base_url.label": "Yardım masası adresi",
@@ -172,5 +174,7 @@
   "page.opened_for": "%s için açıldı",
   "page.opened_for_line": "Talep, santralden %1$s tarafından %2$s için yazıldı.",
   "page.chat_context": "Yazışma:",
-  "msg.colleague_unconfirmed": "İş arkadaşı doğrulanamadı: talebi kendiniz için açın ya da mesajdan veya aramadan yeniden başlayın."
+  "msg.colleague_unconfirmed": "İş arkadaşı doğrulanamadı: talebi kendiniz için açın ya da mesajdan veya aramadan yeniden başlayın.",
+  "notice.changed": "Talep #{number} “{title}”: {state}.",
+  "notice.closed": "Talep #{number} “{title}” kapatıldı ({state})."
 }

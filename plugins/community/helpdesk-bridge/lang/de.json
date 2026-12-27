@@ -4,6 +4,8 @@
   "user_page.label": "Helpdesk",
   "settings.enabled.label": "Tickets eröffnen",
   "settings.enabled.help": "Benutzer können Tickets aus der Telefonanlage eröffnen (Apps → Helpdesk).",
+  "settings.chat_notices.label": "Chat-Hinweise",
+  "settings.chat_notices.help": "Ändert sich der Status eines Tickets (übernommen, beantwortet, geschlossen…), erhält die Person, für die es ist, einen Hinweis im Chat der Telefonanlage mit einem Link zum Ticket. Erfordert AiPBX 1.87; Benutzer bestellen sie ab, indem sie die Unterhaltung verlassen.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Zuerst wählen: Die Seite zeigt dann nur die Einstellungen dieses Helpdesks.",
   "settings.base_url.label": "Helpdesk-Adresse",
@@ -172,5 +174,7 @@
   "page.opened_for": "Eröffnet für %s",
   "page.opened_for_line": "Ticket von %1$s für %2$s über die Telefonanlage erstellt.",
   "page.chat_context": "Unterhaltung:",
-  "msg.colleague_unconfirmed": "Die Person konnte nicht bestätigt werden: Eröffnen Sie das Ticket für sich selbst oder beginnen Sie erneut bei der Nachricht oder dem Anruf."
+  "msg.colleague_unconfirmed": "Die Person konnte nicht bestätigt werden: Eröffnen Sie das Ticket für sich selbst oder beginnen Sie erneut bei der Nachricht oder dem Anruf.",
+  "notice.changed": "Ticket #{number} „{title}“: {state}.",
+  "notice.closed": "Ticket #{number} „{title}“ ist geschlossen ({state})."
 }

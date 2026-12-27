@@ -4,6 +4,8 @@
   "user_page.label": "Podpora",
   "settings.enabled.label": "Zakládání tiketů",
   "settings.enabled.help": "Uživatelé mohou zakládat tikety z ústředny (Aplikace → Podpora).",
+  "settings.chat_notices.label": "Oznámení v chatu",
+  "settings.chat_notices.help": "Když se změní stav požadavku (převzat, zodpovězen, uzavřen…), osoba, které se týká, dostane v chatu ústředny oznámení s odkazem na požadavek. Vyžaduje AiPBX 1.87; uživatelé je vypnou opuštěním konverzace.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Vyberte nejdříve: stránka pak zobrazí jen nastavení tohoto helpdesku.",
   "settings.base_url.label": "Adresa helpdesku",
@@ -172,5 +174,7 @@
   "page.opened_for": "Otevřeno pro %s",
   "page.opened_for_line": "Tiket napsal %1$s pro %2$s z ústředny.",
   "page.chat_context": "Konverzace:",
-  "msg.colleague_unconfirmed": "Kolegu se nepodařilo ověřit: otevřete tiket pro sebe, nebo začněte znovu od zprávy či hovoru."
+  "msg.colleague_unconfirmed": "Kolegu se nepodařilo ověřit: otevřete tiket pro sebe, nebo začněte znovu od zprávy či hovoru.",
+  "notice.changed": "Požadavek #{number} „{title}“: {state}.",
+  "notice.closed": "Požadavek #{number} „{title}“ uzavřen ({state})."
 }

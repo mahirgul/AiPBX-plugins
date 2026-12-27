@@ -4,6 +4,8 @@
   "user_page.label": "Support",
   "settings.enabled.label": "Skapa ärenden",
   "settings.enabled.help": "Användarna kan skapa ärenden från växeln (Appar → Support).",
+  "settings.chat_notices.label": "Chattaviseringar",
+  "settings.chat_notices.help": "När ett ärendes status ändras (taget, besvarat, stängt…) får den som ärendet gäller en avisering i växelns chatt med en länk till ärendet. Kräver AiPBX 1.87; användare stoppar dem genom att lämna konversationen.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Välj först: sidan visar sedan bara inställningarna för den helpdesken.",
   "settings.base_url.label": "Helpdesk-adress",
@@ -172,5 +174,7 @@
   "page.opened_for": "Öppnat för %s",
   "page.opened_for_line": "Ärende skrivet av %1$s för %2$s från växeln.",
   "page.chat_context": "Konversation:",
-  "msg.colleague_unconfirmed": "Kollegan kunde inte bekräftas: öppna ärendet för dig själv, eller börja om från meddelandet eller samtalet."
+  "msg.colleague_unconfirmed": "Kollegan kunde inte bekräftas: öppna ärendet för dig själv, eller börja om från meddelandet eller samtalet.",
+  "notice.changed": "Ärende #{number} ”{title}”: {state}.",
+  "notice.closed": "Ärende #{number} ”{title}” är stängt ({state})."
 }

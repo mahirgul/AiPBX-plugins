@@ -4,6 +4,8 @@
   "user_page.label": "Assistenza",
   "settings.enabled.label": "Apertura ticket",
   "settings.enabled.help": "Gli utenti possono aprire ticket dal centralino (App → Assistenza).",
+  "settings.chat_notices.label": "Avvisi in chat",
+  "settings.chat_notices.help": "Quando lo stato di un ticket cambia (preso in carico, risposto, chiuso…), la persona per cui è aperto riceve un avviso nella chat del centralino con il link al ticket. Richiede AiPBX 1.87; gli utenti possono disattivarli uscendo dalla conversazione.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Scegli per primo: la pagina mostra poi solo le impostazioni di quel helpdesk.",
   "settings.base_url.label": "Indirizzo helpdesk",
@@ -172,5 +174,7 @@
   "page.opened_for": "Aperto per %s",
   "page.opened_for_line": "Ticket scritto da %1$s per %2$s dal centralino.",
   "page.chat_context": "Conversazione:",
-  "msg.colleague_unconfirmed": "Non è stato possibile verificare il collega: apri il ticket per te stesso, oppure riparti dal messaggio o dalla chiamata."
+  "msg.colleague_unconfirmed": "Non è stato possibile verificare il collega: apri il ticket per te stesso, oppure riparti dal messaggio o dalla chiamata.",
+  "notice.changed": "Ticket #{number} «{title}»: {state}.",
+  "notice.closed": "Ticket #{number} «{title}» chiuso ({state})."
 }

@@ -4,6 +4,8 @@
   "user_page.label": "Soporte",
   "settings.enabled.label": "Abrir tickets",
   "settings.enabled.help": "Los usuarios pueden abrir tickets desde la centralita (Apps → Soporte).",
+  "settings.chat_notices.label": "Avisos en el chat",
+  "settings.chat_notices.help": "Cuando cambia el estado de un ticket (asignado, respondido, cerrado…), la persona a quien corresponde recibe un aviso en el chat de la centralita con un enlace al ticket. Requiere AiPBX 1.87; los usuarios pueden dejar de recibirlos saliendo de la conversación.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Elíjalo primero: la página mostrará solo los ajustes de ese helpdesk.",
   "settings.base_url.label": "Dirección del helpdesk",
@@ -172,5 +174,7 @@
   "page.opened_for": "Abierto para %s",
   "page.opened_for_line": "Ticket escrito por %1$s para %2$s desde la centralita.",
   "page.chat_context": "Conversación:",
-  "msg.colleague_unconfirmed": "No se pudo confirmar al compañero: abre el ticket para ti, o vuelve a empezar desde el mensaje o la llamada."
+  "msg.colleague_unconfirmed": "No se pudo confirmar al compañero: abre el ticket para ti, o vuelve a empezar desde el mensaje o la llamada.",
+  "notice.changed": "Ticket n.º {number} «{title}»: {state}.",
+  "notice.closed": "Ticket n.º {number} «{title}» cerrado ({state})."
 }

@@ -307,11 +307,13 @@ final class HelpdeskBridge
     }
 
     /**
-     * Ask the helpdesk for the state of one of the user's tickets (owner checked).
+     * Ask the helpdesk for the state of one of the user's tickets (owner checked). When the state
+     * changes, the person the ticket is for gets a chat notice (chatNotice()), unless they are the
+     * one looking now ($background false: a user's own refresh).
      *
      * @return array<string, mixed>
      */
-    public static function refresh(int $uid, string $key, array $settings, ?callable $send = null, ?int $now = null): array
+    public static function refresh(int $uid, string $key, array $settings, ?callable $send = null, ?int $now = null, bool $background = false): array
     {
         $userCol = self::ticketCollection($uid);
         $col = $userCol;
@@ -329,6 +331,7 @@ final class HelpdeskBridge
         }
         $send ??= static fn(array $req): array => HelpdeskHttp::send($req);
         $st = $class::status((string) $t['id'], self::config($settings), $send);
+        $before = $t;
         if ($st !== null) {
             $t['state'] = mb_substr($st['state'], 0, 40);
             $t['closed'] = $st['closed'];
@@ -337,7 +340,74 @@ final class HelpdeskBridge
         PluginManager::kvSet(self::SLUG, $col, $key, $t);
         self::watch($t, $t['checked_at']);
         self::mirror($t, $key);
+        if ($st !== null && self::stateChanged($before, $t)) {
+            [$forUid, $forExt] = self::requester($t, $key);
+            if ($background || $forUid !== $uid) {
+                self::chatNotice($t, $forExt, $settings);
+            }
+        }
         return $t;
+    }
+
+    /**
+     * Whether a check found a new state worth telling. A ticket starts as "new" before its first
+     * check: the same word from the helpdesk is no change; an in-house helpdesk may use another
+     * word for it, so its first check only counts when the ticket is already closed.
+     */
+    public static function stateChanged(array $before, array $after): bool
+    {
+        if (!empty($after['closed']) !== !empty($before['closed'])) {
+            return true;
+        }
+        $old = mb_strtolower(trim((string) ($before['state'] ?? '')));
+        $new = mb_strtolower(trim((string) ($after['state'] ?? '')));
+        if ($old === $new || $new === '' || $new === 'unknown') {
+            return false;
+        }
+        return !((int) ($before['checked_at'] ?? 0) === 0 && ($before['connector'] ?? '') === 'custom');
+    }
+
+    /**
+     * The user a ticket is for and their extension: the colleague it was opened for, else its owner.
+     *
+     * @return array{0: int, 1: string}
+     */
+    private static function requester(array $t, string $key): array
+    {
+        $forUid = (int) ($t['for_uid'] ?? 0);
+        if ($forUid > 0) {
+            $copy = PluginManager::kvGet(self::SLUG, self::ticketCollection($forUid), $key)['value'] ?? null;
+            return [$forUid, is_array($copy) && (int) ($copy['owner'] ?? 0) === $forUid ? (string) ($copy['extension'] ?? '') : ''];
+        }
+        return [(int) ($t['owner'] ?? 0), (string) ($t['extension'] ?? '')];
+    }
+
+    /**
+     * Tell the person a ticket is for, in the PBX chat, that its state changed (AiPBX 1.87+,
+     * PluginChat, scope chat.notice), with a link to the ticket on their Helpdesk page. Off with
+     * the "chat_notices" setting; a PBX without chat notices, or a user who left them, is skipped.
+     */
+    private static function chatNotice(array $t, string $ext, array $settings): void
+    {
+        if (($settings['chat_notices'] ?? '1') !== '1' || !class_exists('PluginChat') || preg_match('/^[0-9]{2,16}$/D', $ext) !== 1) {
+            return;
+        }
+        $words = (require __DIR__ . '/lang.php')(function_exists('getUserLanguage') ? (string) getUserLanguage() : 'en');
+        $closed = !empty($t['closed']);
+        $template = $closed
+            ? ($words['notice.closed'] ?? 'Ticket #{number} “{title}” is closed ({state}).')
+            : ($words['notice.changed'] ?? 'Ticket #{number} “{title}”: {state}.');
+        $title = (string) ($t['title'] ?? '');
+        $text = strtr($template, [
+            '{number}' => ltrim((string) ($t['number'] ?? ''), '#'),
+            '{title}' => mb_strlen($title) > 80 ? mb_substr($title, 0, 79) . '…' : $title,
+            '{state}' => (string) ($t['state'] ?? ''),
+        ]);
+        try {
+            PluginChat::notice(self::SLUG, $ext, $text, (string) ($t['key'] ?? ''));
+        } catch (Throwable) {
+            // The scope is missing (an older manifest) or the chat said no: the ticket state is saved anyway.
+        }
     }
 
     /** The other copy of a ticket opened for a colleague takes the state just read. */
@@ -480,7 +550,7 @@ final class HelpdeskBridge
             $tried++;
             $last = null;
             try {
-                $t = self::refresh((int) $w['uid'], $w['key'], $settings, $send, $now);
+                $t = self::refresh((int) $w['uid'], $w['key'], $settings, $send, $now, true);
                 $checked++;
                 $closed += empty($t['closed']) ? 0 : 1;
             } catch (Throwable $e) {

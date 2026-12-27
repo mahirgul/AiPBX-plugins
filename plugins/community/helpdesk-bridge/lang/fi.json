@@ -4,6 +4,8 @@
   "user_page.label": "Tuki",
   "settings.enabled.label": "Tukipyyntöjen avaus",
   "settings.enabled.help": "Käyttäjät voivat avata tukipyyntöjä vaihteesta (Sovellukset → Tuki).",
+  "settings.chat_notices.label": "Chat-ilmoitukset",
+  "settings.chat_notices.help": "Kun tiketin tila muuttuu (otettu käsittelyyn, vastattu, suljettu…), henkilö, jota tiketti koskee, saa vaihteen chattiin ilmoituksen ja linkin tikettiin. Vaatii AiPBX 1.87:n; käyttäjä voi lopettaa ne poistumalla keskustelusta.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Valitse ensin: sivu näyttää sitten vain kyseisen helpdeskin asetukset.",
   "settings.base_url.label": "Helpdeskin osoite",
@@ -172,5 +174,7 @@
   "page.opened_for": "Avattu henkilölle %s",
   "page.opened_for_line": "Tiketin kirjoitti %1$s henkilölle %2$s vaihteesta.",
   "page.chat_context": "Keskustelu:",
-  "msg.colleague_unconfirmed": "Kollegaa ei voitu vahvistaa: avaa tiketti itsellesi tai aloita uudelleen viestistä tai puhelusta."
+  "msg.colleague_unconfirmed": "Kollegaa ei voitu vahvistaa: avaa tiketti itsellesi tai aloita uudelleen viestistä tai puhelusta.",
+  "notice.changed": "Tiketti #{number} ”{title}”: {state}.",
+  "notice.closed": "Tiketti #{number} ”{title}” on suljettu ({state})."
 }

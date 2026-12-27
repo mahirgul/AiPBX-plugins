@@ -4,6 +4,8 @@
   "user_page.label": "Поддержка",
   "settings.enabled.label": "Открытие заявок",
   "settings.enabled.help": "Пользователи могут открывать заявки из АТС (Приложения → Поддержка).",
+  "settings.chat_notices.label": "Уведомления в чате",
+  "settings.chat_notices.help": "Когда меняется статус заявки (взята в работу, получен ответ, закрыта…), тот, для кого она открыта, получает уведомление в чате АТС со ссылкой на заявку. Требуется AiPBX 1.87; пользователь может отключить их, покинув беседу.",
   "settings.connector.label": "Helpdesk",
   "settings.connector.help": "Выберите сначала: страница покажет только настройки этого helpdesk.",
   "settings.base_url.label": "Адрес helpdesk",
@@ -172,5 +174,7 @@
   "page.opened_for": "Открыта для %s",
   "page.opened_for_line": "Заявку написал %1$s для %2$s из АТС.",
   "page.chat_context": "Переписка:",
-  "msg.colleague_unconfirmed": "Не удалось подтвердить коллегу: откройте заявку для себя или начните заново с сообщения или звонка."
+  "msg.colleague_unconfirmed": "Не удалось подтвердить коллегу: откройте заявку для себя или начните заново с сообщения или звонка.",
+  "notice.changed": "Заявка №{number} «{title}»: {state}.",
+  "notice.closed": "Заявка №{number} «{title}» закрыта ({state})."
 }

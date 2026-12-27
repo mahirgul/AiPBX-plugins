@@ -4,6 +4,8 @@
   "user_page.label": "技术支持",
   "settings.enabled.label": "创建工单",
   "settings.enabled.help": "用户可以从交换机创建工单（应用 → 技术支持）。",
+  "settings.chat_notices.label": "聊天通知",
+  "settings.chat_notices.help": "当工单状态变化（已受理、已回复、已关闭……）时，工单所属的人会在电话系统聊天中收到附有工单链接的通知。需要 AiPBX 1.87；用户退出该会话即可停止接收。",
   "settings.connector.label": "工单系统",
   "settings.connector.help": "请先选择：页面随后只显示该工单系统的设置。",
   "settings.base_url.label": "工单系统地址",
@@ -172,5 +174,7 @@
   "page.opened_for": "为 %s 创建",
   "page.opened_for_line": "工单由 %1$s 通过电话系统为 %2$s 创建。",
   "page.chat_context": "对话：",
-  "msg.colleague_unconfirmed": "无法确认该同事：请为自己创建工单，或从消息或通话重新开始。"
+  "msg.colleague_unconfirmed": "无法确认该同事：请为自己创建工单，或从消息或通话重新开始。",
+  "notice.changed": "工单 #{number}“{title}”：{state}。",
+  "notice.closed": "工单 #{number}“{title}”已关闭（{state}）。"
 }

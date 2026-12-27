@@ -97,11 +97,16 @@ foreach (glob($root . '/plugins/community/*/plugin.json') ?: [] as $manifestPath
 }
 // "generated" lets AiPBX refuse an older, once valid catalog offered again; "expires" bounds freshness.
 $generated = time();
-$json = json_encode([
+$channel = trim((string) getenv('CATALOG_CHANNEL'));
+$payload = [
     'generated' => $generated,
     'expires'   => $generated + 86400 * 30,
-    'plugins'   => $plugins,
-], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+];
+if ($channel === 'stable' || $channel === 'next') {
+    $payload['channel'] = $channel;
+}
+$payload['plugins'] = $plugins;
+$json = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
 if (file_put_contents("{$out}/catalog.json", $json) === false) {
     throw new RuntimeException("Cannot write {$out}/catalog.json");
 }

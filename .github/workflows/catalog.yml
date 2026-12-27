@@ -149,7 +149,7 @@ jobs:
           python3 plugins/community/wss-voice-bridge/tests/bridge_test.py
   publish:
     needs: validate
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -166,7 +166,17 @@ jobs:
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
           CATALOG_REQUIRE_SIGNATURE: '1'
-        run: php scripts/build-catalog.php dist
+          TARGET_REF: ${{ github.ref }}
+        run: |
+          if [ "$TARGET_REF" = "refs/heads/next" ]; then
+            export CATALOG_CHANNEL=next
+          elif [ "$TARGET_REF" = "refs/heads/main" ]; then
+            export CATALOG_CHANNEL=stable
+          else
+            echo "Refusing to publish catalog from unexpected ref: $TARGET_REF" >&2
+            exit 1
+          fi
+          php scripts/build-catalog.php dist
       - name: Verify package versions and hashes
         run: |
           while IFS=$'\t' read -r slug version asset sha; do
@@ -186,28 +196,43 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ github.ref }}
         run: |
-          gh release view catalog >/dev/null 2>&1 || gh release create catalog --title "Community plugin catalog" \
-            --notes "Built by CI from plugins/community: one .zip per plugin, catalog.json and its signature. AiPBX installs from here." --latest=false
-          assets=$(gh release view catalog --json assets --jq '.assets[].name')
+          if [ "$TARGET_REF" = "refs/heads/next" ]; then
+            RELEASE_TAG="catalog-next"
+            RELEASE_TITLE="Community plugin catalog (Nightly / next)"
+            RELEASE_NOTES="Built by CI from plugins/community on the next branch: one .zip per plugin, catalog.json and its signature. AiPBX installations on the Nightly (next) update channel install and update plugins from here."
+            RELEASE_FLAGS=(--prerelease --latest=false)
+          elif [ "$TARGET_REF" = "refs/heads/main" ]; then
+            RELEASE_TAG="catalog"
+            RELEASE_TITLE="Community plugin catalog"
+            RELEASE_NOTES="Built by CI from plugins/community: one .zip per plugin, catalog.json and its signature. AiPBX installs from here."
+            RELEASE_FLAGS=(--latest=false)
+          else
+            echo "Refusing to publish catalog from unexpected ref: $TARGET_REF" >&2
+            exit 1
+          fi
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --title "$RELEASE_TITLE" \
+            --notes "$RELEASE_NOTES" "${RELEASE_FLAGS[@]}"
+          assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
           while IFS= read -r asset; do
             if ! grep -Fxq -- "$asset" <<< "$assets"; then
-              gh release upload catalog "dist/$asset"
+              gh release upload "$RELEASE_TAG" "dist/$asset"
             fi
           done < <(jq -r '.plugins[].asset' dist/catalog.json)
-          gh release upload catalog dist/catalog.signed.json --clobber
+          gh release upload "$RELEASE_TAG" dist/catalog.signed.json --clobber
           verified=$(mktemp -d)
-          gh release download catalog --pattern catalog.signed.json --dir "$verified"
+          gh release download "$RELEASE_TAG" --pattern catalog.signed.json --dir "$verified"
           cmp dist/catalog.signed.json "$verified/catalog.signed.json"
           while IFS=$'\t' read -r asset sha; do
-            gh release download catalog --pattern "$asset" --dir "$verified"
+            gh release download "$RELEASE_TAG" --pattern "$asset" --dir "$verified"
             test "$(sha256sum "$verified/$asset" | cut -d' ' -f1)" = "$sha"
           done < <(jq -r '.plugins[] | [.asset, .sha256] | @tsv' dist/catalog.json)
           # Keep the older catalog readers working as they migrate.
           while IFS= read -r slug; do
-            gh release upload catalog "dist/$slug.zip" --clobber
+            gh release upload "$RELEASE_TAG" "dist/$slug.zip" --clobber
           done < <(jq -r '.plugins[].slug' dist/catalog.json)
-          gh release upload catalog dist/catalog.json.sig dist/catalog.json --clobber
+          gh release upload "$RELEASE_TAG" dist/catalog.json.sig dist/catalog.json --clobber
           keep_file=$(mktemp)
           {
             echo "catalog.json"
@@ -217,8 +242,8 @@ jobs:
           } > "$keep_file"
           keep_json=$(jq -R . "$keep_file" | jq -s .)
           while IFS= read -r old_asset; do
-            [ -n "$old_asset" ] && gh release delete-asset catalog "$old_asset" --yes
-          done < <(gh release view catalog --json assets --jq '.assets' | jq -r --argjson keep "$keep_json" '
+            [ -n "$old_asset" ] && gh release delete-asset "$RELEASE_TAG" "$old_asset" --yes
+          done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets' | jq -r --argjson keep "$keep_json" '
             [ .[] | select(.name as $n | ($keep | index($n)) | not) ] as $stale
             | (
                 ( $stale | map(select((.name | test("^.+-[0-9a-f]{64}\\.zip$") | not)) | .name) )

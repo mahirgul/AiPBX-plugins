@@ -69,11 +69,17 @@ jobs:
         run: |
           if [ "$CORE_CHANNEL" = stable ]; then
             ref=$(gh api repos/mahirgul/AiPBX/releases/latest --jq .tag_name)
+            [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           else
             minimum=$(jq -r '.requires_aipbx // empty' plugins/community/*/plugin.json | sort -V | tail -1)
-            ref="v$minimum"
+            [[ "$minimum" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            if gh api "repos/mahirgul/AiPBX/git/ref/tags/v$minimum" >/dev/null 2>&1; then
+              ref="v$minimum"
+            else
+              # A plugin on next can target the upcoming release before Friday's tag exists.
+              ref="next"
+            fi
           fi
-          [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -336,8 +336,11 @@
 
 .wa-chip button:hover { color: var(--danger); background: var(--bg-hover, var(--bg-input)); }
 
-.wa-send-row { display: flex; align-items: center; gap: 10px; }
+.wa-send-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wa-send-row .btn { margin: 0; }
+.wa-icon-btn { width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+.wa-icon-btn.wa-recording { background: var(--danger); border-color: var(--danger); color: #fff; }
+.wa-record-status { font-size: 0.82rem; font-weight: 600; color: var(--danger); font-variant-numeric: tabular-nums; }
 .wa-send-hint { font-size: 0.7857rem; color: var(--text-muted); }
 
 .wa-media-preview { border: 0; padding: 0; background: transparent; cursor: zoom-in; }

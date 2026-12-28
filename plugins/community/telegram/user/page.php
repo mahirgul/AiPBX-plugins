@@ -5,8 +5,8 @@ echo uiPageHeader('fab fa-telegram', 'Telegram Inbox');
 ?>
 <link rel="stylesheet" href="/api/plugins/telegram/inbox-lightbox.css?v=<?= filemtime(dirname(__DIR__) . '/public/inbox-lightbox.css') ?>">
 <link rel="stylesheet" href="/api/plugins/telegram/inbox.css?v=<?= filemtime(dirname(__DIR__) . '/public/inbox.css') ?>">
-<section id="tg-inbox" class="u-grid-2" data-agent="<?= (int) $user['id'] ?>" data-csrf="<?= $h($csrf_token) ?>">
-    <aside class="card">
+<section id="tg-inbox" class="tg-app" data-agent="<?= (int) $user['id'] ?>" data-csrf="<?= $h($csrf_token) ?>">
+    <aside class="card tg-side">
         <?= uiTabs([
             'queued' => ['label' => 'Queue', 'icon' => 'fa-inbox'],
             'mine' => ['label' => 'Mine', 'icon' => 'fa-user'],
@@ -16,18 +16,23 @@ echo uiPageHeader('fab fa-telegram', 'Telegram Inbox');
             <label class="form-group">Find conversations
                 <input id="tg-search" type="search" class="form-control" autocomplete="off">
             </label>
-            <div id="tg-threads"></div>
+            <div id="tg-threads" class="tg-thread-list"></div>
         </div>
     </aside>
-    <div class="card u-p-16">
-        <h3 id="tg-title">Select a conversation</h3>
-        <p id="tg-feedback" role="status" aria-live="polite"></p>
-        <div class="u-flex-gap u-wrap">
-            <button type="button" class="btn btn-primary btn-sm" data-tg-action="claim" hidden>Claim</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-tg-action="release" hidden>Release</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-tg-action="resolve" hidden>Resolve</button>
-        </div>
-        <form id="tg-transfer" class="u-flex-gap u-wrap u-mt-10" hidden>
+    <div class="card tg-chat">
+        <header class="tg-chat-head">
+            <div>
+                <h3 id="tg-title">Select a conversation</h3>
+                <p id="tg-subtitle" class="u-muted"></p>
+            </div>
+            <div class="u-flex-gap u-wrap">
+                <button type="button" class="btn btn-primary btn-sm" data-tg-action="claim" hidden>Claim</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-tg-action="release" hidden>Release</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-tg-action="resolve" hidden>Resolve</button>
+            </div>
+        </header>
+        <div id="tg-feedback" role="status" aria-live="polite"></div>
+        <form id="tg-transfer" class="u-flex-gap u-wrap" hidden>
             <label>Hand off to
                 <select id="tg-agent" class="form-control" name="target" required></select>
             </label>
@@ -36,16 +41,32 @@ echo uiPageHeader('fab fa-telegram', 'Telegram Inbox');
             </label>
             <button type="submit" class="btn btn-secondary btn-sm">Transfer</button>
         </form>
-        <button type="button" class="btn btn-secondary btn-sm u-mt-10" id="tg-older" hidden>Load earlier messages</button>
-        <ol id="tg-timeline"></ol>
-        <form id="tg-compose" class="u-mt-10" hidden>
-            <label class="form-group">Message or attachment caption
-                <textarea class="form-control" name="text" rows="3" maxlength="4096"></textarea>
+        <div id="tg-history" class="tg-scroll" hidden>
+            <button type="button" class="btn btn-secondary btn-sm tg-older" id="tg-older" hidden>Load earlier messages</button>
+            <ol id="tg-timeline" class="tg-timeline"></ol>
+        </div>
+        <div id="tg-empty" class="tg-empty">
+            <i class="fab fa-telegram"></i>
+            <p>Select a conversation to read and answer it here.</p>
+        </div>
+        <form id="tg-compose" class="tg-composer" hidden>
+            <input type="file" id="tg-file" name="attachment" hidden
+                accept="image/jpeg,image/png,image/webp,application/pdf,audio/ogg,audio/mpeg,audio/mp4,video/mp4">
+            <div id="tg-file-preview" class="tg-chip" hidden></div>
+            <label class="form-group">Message or caption
+                <textarea class="form-control" name="text" rows="2" maxlength="4096"></textarea>
             </label>
-            <label class="form-group">Attachment (up to 10 MB)
-                <input type="file" class="form-control" name="attachment" accept="image/jpeg,image/png,image/webp,application/pdf,audio/ogg,audio/mpeg,audio/mp4,video/mp4">
-            </label>
-            <button type="submit" class="btn btn-primary" id="tg-send">Send</button>
+            <div class="tg-send-row">
+                <button type="button" class="btn btn-secondary btn-sm tg-icon-btn" id="tg-attach-btn" data-tip="Attach image, video, audio or PDF" aria-label="Attach media">
+                    <i class="fas fa-paperclip"></i>
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm tg-icon-btn" id="tg-record-btn" data-tip="Record voice note" aria-label="Record voice note" hidden>
+                    <i class="fas fa-microphone"></i>
+                </button>
+                <span id="tg-record-status" class="tg-record-status" hidden></span>
+                <button type="submit" class="btn btn-primary" id="tg-send">Send</button>
+                <span class="tg-send-hint">Enter sends, Shift+Enter adds a line · Paste or drop images</span>
+            </div>
         </form>
     </div>
 </section>

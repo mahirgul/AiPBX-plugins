@@ -89,8 +89,15 @@ echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
                 <div id="wa-variables"></div>
             </div>
             <div class="wa-send-row">
+                <button type="button" class="btn btn-secondary btn-sm wa-icon-btn" id="wa-attach-btn" data-tip="Attach image, video, audio or PDF" aria-label="Attach media">
+                    <i class="fas fa-paperclip"></i>
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm wa-icon-btn" id="wa-record-btn" data-tip="Record voice note" aria-label="Record voice note" hidden>
+                    <i class="fas fa-microphone"></i>
+                </button>
+                <span id="wa-record-status" class="wa-record-status" hidden></span>
                 <button type="submit" class="btn btn-primary" id="wa-send">Send</button>
-                <span class="wa-send-hint">Enter sends, Shift+Enter adds a line</span>
+                <span class="wa-send-hint">Enter sends, Shift+Enter adds a line · Paste or drop images</span>
             </div>
         </form>
     </div>

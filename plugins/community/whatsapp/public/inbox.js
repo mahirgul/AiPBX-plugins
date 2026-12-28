@@ -48,6 +48,18 @@
     let oldestFirst = false;
     let currentFile = null;
     let chipUrl = null;
+    const recordBtn = byId('wa-record-btn');
+    const recordStatus = byId('wa-record-status');
+    const recordMime = (typeof window.MediaRecorder !== 'undefined' && typeof window.MediaRecorder.isTypeSupported === 'function')
+        ? (window.MediaRecorder.isTypeSupported('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus'
+            : (window.MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''))
+        : '';
+    let recorder = null;
+    let recordStream = null;
+    let recordChunks = [];
+    let recordTimer = null;
+    let recordStartedAt = 0;
+    let recording = false;
 
     const report = value => { byId('wa-feedback').textContent = value; };
 
@@ -318,7 +330,10 @@
         fileInput.disabled = mode.value !== 'media';
         byId('wa-templates').hidden = !usingTemplate;
         byId('wa-variables').querySelectorAll('input').forEach(input => { input.disabled = !usingTemplate; });
-        byId('wa-send').disabled = sending || (usingTemplate && !templates.length);
+        const attachBtn = byId('wa-attach-btn');
+        if (attachBtn) attachBtn.hidden = usingTemplate;
+        if (recordBtn) recordBtn.hidden = usingTemplate || !recordMime;
+        byId('wa-send').disabled = sending || recording || (usingTemplate && !templates.length);
         if (!composer.hidden && usingTemplate && numberId() !== templateNumber) loadTemplates(numberId());
     }
 
@@ -364,6 +379,7 @@
 
     function choose(id) {
         if (sending) return;
+        stopVoiceRecorder(true);
         selected = id;
         opening = false;
         thread = null;
@@ -425,6 +441,7 @@
             if (root.isConnected) report(error.message);
         }
     }, () => {
+        stopVoiceRecorder(true);
         core.media.clear();
         clearChip();
     });
@@ -481,7 +498,124 @@
         finally { control.disabled = false; }
     });
 
-    // --- Composer attachments ------------------------------------------------
+    // --- Composer attachments & live voice note ------------------------------
+
+    function stopVoiceRecorder(discard = true) {
+        if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
+        const active = recorder;
+        recorder = null;
+        recording = false;
+        if (recordBtn) {
+            recordBtn.classList.remove('wa-recording');
+            recordBtn.innerHTML = '<i class="fas fa-microphone"></i>';
+        }
+        if (recordStatus) { recordStatus.hidden = true; recordStatus.textContent = ''; }
+        if (active && active.state !== 'inactive') {
+            if (discard) active.onstop = null;
+            try { active.stop(); } catch (_) {}
+        }
+        if (recordStream) {
+            for (const track of recordStream.getTracks()) track.stop();
+            recordStream = null;
+        }
+        if (discard) recordChunks = [];
+        controls();
+    }
+
+    function attachFile(file) {
+        if (!file || sending) return;
+        const problem = fileProblem(file);
+        if (problem) {
+            report(problem);
+            return;
+        }
+        if (mode.value !== 'media') {
+            mode.value = 'media';
+            controls();
+        }
+        pendingNonce = null;
+        report('');
+        showChip(file);
+    }
+
+    const attachBtn = byId('wa-attach-btn');
+    if (attachBtn) {
+        attachBtn.addEventListener('click', () => {
+            if (sending || recording) return;
+            if (mode.value !== 'media') {
+                mode.value = 'media';
+                controls();
+            }
+            fileInput.click();
+        });
+    }
+
+    if (recordBtn && recordMime) {
+        recordBtn.addEventListener('click', async () => {
+            if (sending) return;
+            if (recording) {
+                stopVoiceRecorder(false);
+                return;
+            }
+            if (!navigator.mediaDevices?.getUserMedia) {
+                report('Microphone access is not available in this browser.');
+                return;
+            }
+            try {
+                recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                recordChunks = [];
+                const active = new MediaRecorder(recordStream, { mimeType: recordMime });
+                recorder = active;
+                recording = true;
+                recordStartedAt = Date.now();
+                recordBtn.classList.add('wa-recording');
+                recordBtn.innerHTML = '<i class="fas fa-stop"></i>';
+                if (recordStatus) {
+                    recordStatus.hidden = false;
+                    recordStatus.textContent = 'Recording 00:00';
+                }
+                recordTimer = setInterval(() => {
+                    const sec = Math.max(0, Math.floor((Date.now() - recordStartedAt) / 1000));
+                    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+                    const ss = String(sec % 60).padStart(2, '0');
+                    if (recordStatus) recordStatus.textContent = 'Recording ' + mm + ':' + ss;
+                }, 500);
+                active.ondataavailable = e => { if (e.data && e.data.size > 0) recordChunks.push(e.data); };
+                active.onstop = () => {
+                    const isOgg = recordMime.startsWith('audio/ogg');
+                    const baseMime = isOgg ? 'audio/ogg' : 'audio/mp4';
+                    const ext = isOgg ? 'ogg' : 'm4a';
+                    const blob = new Blob(recordChunks, { type: baseMime });
+                    recordChunks = [];
+                    if (blob.size < 256) return;
+                    const file = new File([blob], 'voice-' + Date.now() + '.' + ext, { type: baseMime });
+                    composer.elements.text.value = '';
+                    attachFile(file);
+                };
+                active.start();
+                controls();
+            } catch (_) {
+                stopVoiceRecorder(true);
+                report('Microphone permission was denied.');
+            }
+        });
+    }
+
+    composer.addEventListener('paste', event => {
+        if (sending || mode.value === 'template') return;
+        const items = event.clipboardData?.items;
+        if (!items) return;
+        for (const item of items) {
+            if (item.kind === 'file') {
+                const file = item.getAsFile();
+                if (file) {
+                    event.preventDefault();
+                    attachFile(file);
+                    return;
+                }
+            }
+        }
+    });
 
     function clearChip() {
         currentFile = null;

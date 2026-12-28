@@ -617,6 +617,18 @@ $hdb->exec("CREATE TABLE sys_users (id INTEGER PRIMARY KEY, username TEXT, full_
 $hdb->exec("CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, conversation_id INTEGER, sender_ext TEXT, msg_type TEXT, message TEXT,
     is_deleted INTEGER DEFAULT 0, created_at TEXT)");
 $hdb->exec("CREATE TABLE chat_participants (id INTEGER PRIMARY KEY, conversation_id INTEGER, extension TEXT, left_at TEXT)");
+$hdb->exec("CREATE TABLE cdrs (id INTEGER PRIMARY KEY, call_id TEXT, start_time TEXT, caller_num TEXT, agent_extension TEXT)");
+$recent = date('Y-m-d H:i:s', time() - 3600);
+$tooOld = date('Y-m-d H:i:s', time() - 10 * 86400);
+$cdr = $hdb->prepare('INSERT INTO cdrs (call_id, start_time, caller_num, agent_extension) VALUES (?, ?, ?, ?)');
+foreach ([['1766740502.11', $recent, '2051', '2050'], ['1766740502.12', $recent, '2050', '2054'], ['1766740502.13', $recent, '2051', '2060'],
+    ['1766740502.14', $tooOld, '2051', '2050'], ['1766740502.15', $recent, '2052', '2050'], ['1766740502.16', $recent, '2053', '2050'],
+    ['1766740502.17', $recent, '+390811234567', '2050']] as $row) {
+    $cdr->execute($row);
+}
+// `core show channels concise`: Channel!Context!Exten!Priority!State!Application!Data!CallerID!Account!PeerAccount!AMA!Duration!BridgeID!Uniqueid
+$chan = static fn(string $name, string $bridge): string => "{$name}!from-internal!s!1!Up!AppDial!(Outgoing Line)!2050!!!3!42!{$bridge}!1766740600.1";
+HelpdeskRequester::$channelLines = static fn(): array => [];
 $hdb->exec("INSERT INTO sys_users VALUES
     (50, 'op', 'Olga Operator', 'op@example.com', '2050', 'cc_agent', 'standard', 1, 0),
     (61, 'amorgan', 'Alex Morgan', 'alex.morgan@example.com', '2051', 'user', 'standard', 1, 0),
@@ -644,13 +656,40 @@ check(HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-102') === null, 
 check(HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-104') === null, 'colleague: not from a deleted message');
 check(HelpdeskRequester::colleague($hdb, $op, 'chat', 'chat-msg-105 OR 1=1') === null
     && HelpdeskRequester::colleague($hdb, $op, 'chat', 'msg:105') === null, 'colleague: odd references refused');
-check((HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2051')['id'] ?? 0) === 61, 'colleague: the internal caller, for a support role');
+check((HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.11', '2051')['id'] ?? 0) === 61
+    && (HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.12', '2054')['id'] ?? 0) === 64,
+    'colleague: the other end of my recent call, called or calling, for a support role');
 check(HelpdeskRequester::colleague($hdb, $op, 'call', '', '2051') === null, 'colleague: a call without reference is refused');
-check(HelpdeskRequester::colleague($hdb, ['role' => 'user'] + $op, 'call', 'call-x', '2051') === null, 'colleague: not from a call for other roles');
-check(HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2052') === null
-    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2053') === null
-    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '+390811234567') === null
-    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2050') === null, 'colleague: no fax, inactive user, outside number or myself');
+check(HelpdeskRequester::colleague($hdb, ['role' => 'user'] + $op, 'call', 'call-1766740502.11', '2051') === null, 'colleague: not from a call for other roles');
+// SEC: the colleague is the one the PBX recorded on that call, never any extension put in the address.
+check(HelpdeskRequester::colleague($hdb, $op, 'call', 'call-x', '2051') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.11', '2054') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.13', '2051') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.14', '2051') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', "call-1766740502.11' OR '1'='1", '2051') === null,
+    'colleague: no call record, another number than the record\'s, someone else\'s call, a call too old, an odd reference');
+check(HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.15', '2052') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.16', '2053') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.17', '+390811234567') === null
+    && HelpdeskRequester::colleague($hdb, $op, 'call', 'call-1766740502.11', '2050') === null, 'colleague: no fax, inactive user, outside number or myself');
+check((HelpdeskRequester::colleague($hdb, ['role' => 'admin'] + $op, 'call', 'call-1766740502.13', '2051')['id'] ?? 0) === 61
+    && (HelpdeskRequester::colleague($hdb, ['role' => 'cc_manager', 'can_view_all_cdrs' => 1] + $op, 'call', 'call-1766740502.13', '2051')['id'] ?? 0) === 61
+    && HelpdeskRequester::colleague($hdb, ['role' => 'admin'] + $op, 'call', 'call-1766740502.13', '2054') === null,
+    'colleague: who sees every call may open it for the caller of any recent call, not for someone else');
+HelpdeskRequester::$channelLines = static fn(): array => [
+    $chan('PJSIP/2050-webrtc-00000001', 'b-1'), $chan('PJSIP/2054-sip-00000002', 'b-1'),
+    $chan('PJSIP/2051-sip-00000003', 'b-2'), $chan('PJSIP/2053-sip-00000004', 'b-2'),
+];
+check((HelpdeskRequester::colleague($hdb, $op, 'call', 'call-live-1', '2054')['id'] ?? 0) === 64, 'colleague: the one in my call now');
+check(HelpdeskRequester::colleague($hdb, $op, 'call', 'call-live-1', '2051') === null, 'colleague: not someone in another call');
+HelpdeskRequester::$channelLines = static fn(): array => [
+    $chan('PJSIP/2051-sip-00000005', 'b-q1'), $chan('Local/2050@agents-0000abcd;1', 'b-q1'),
+    $chan('Local/2050@agents-0000abcd;2', 'b-q2'), $chan('PJSIP/2050-sip-00000006', 'b-q2'),
+];
+check((HelpdeskRequester::colleague($hdb, $op, 'call', 'call-live-7', '2051')['id'] ?? 0) === 61, 'colleague: a queue call reaching me through a Local channel');
+HelpdeskRequester::$channelLines = static fn(): array => [$chan('PJSIP/2051-sip-00000007', 'b-3')];
+check(HelpdeskRequester::colleague($hdb, $op, 'call', 'call-live-1', '2051') === null, 'colleague: not when I am in no call');
+HelpdeskRequester::$channelLines = static fn(): array => [];
 check(HelpdeskRequester::colleague($hdb, $op, 'manual', '', '2051') === null, 'colleague: none for a ticket typed by hand');
 $ctx = HelpdeskRequester::chatContext($hdb, $op, 'chat-msg-105');
 check(array_column($ctx, 'text') === ['hi, are you there?', 'yes, tell me', 'my monitor is black'],
@@ -742,8 +781,13 @@ check(str_contains($html, "Conversation:\n[18:58] Alex Morgan (2051): hi, are yo
 check(str_contains($html, '<form method="post" action="/apps/helpdesk-bridge">'), 'page: the form posts to the address without the pre-filled fields');
 $html = $renderAs(['source' => 'chat', 'reference' => 'chat-msg-200', 'description' => 'x'], $op);
 check(!str_contains($html, 'name="for"') && !str_contains($html, 'Conversation:'), 'page: nothing offered for a conversation I am not in');
+HelpdeskRequester::$channelLines = static fn(): array => [$chan('PJSIP/2050-webrtc-00000001', 'b-1'), $chan('PJSIP/2054-sip-00000002', 'b-1')];
 $html = $renderAs(['source' => 'call', 'reference' => 'call-live-1', 'number' => '2054', 'direction' => 'in'], $op);
 check(str_contains($html, 'For No Mail (2054)') && str_contains($html, 'No Mail (2054) has no e-mail address'), 'page: a colleague without e-mail is pointed out');
+$html = $renderAs(['source' => 'call', 'reference' => 'call-live-1', 'number' => '2051', 'direction' => 'in'], $op);
+check(!str_contains($html, 'name="for"') && !str_contains($html, 'alex.morgan@example.com') && !str_contains($html, 'For Alex Morgan'),
+    'page: no name or e-mail of a colleague the PBX does not put in my call');
+HelpdeskRequester::$channelLines = static fn(): array => [];
 $html = $renderAs([], ['id' => 61, 'username' => 'amorgan', 'full_name' => 'Alex Morgan', 'email' => 'alex.morgan@example.com', 'extension' => '2051']);
 check(str_contains($html, 'Opened for you by Olga Operator (2050)'), 'page: the colleague sees who opened it for them');
 $_GET = [];
@@ -753,6 +797,9 @@ $act = require dirname(__DIR__) . '/user/action.php';
 $_POST = ['hb_action' => 'open', 'title' => 'x', 'source' => 'chat', 'reference' => 'chat-msg-200', 'for' => 'colleague', 'format' => 'json'];
 $res = $act('helpdesk-bridge', $glpi, $op);
 check(($res['json']['success'] ?? true) === false && str_contains((string) $res['json']['error'], 'could not be confirmed'), 'action: an unconfirmed colleague is refused');
+$_POST = ['hb_action' => 'open', 'title' => 'x', 'source' => 'call', 'reference' => 'call-1766740502.13', 'number' => '2051', 'for' => 'colleague', 'format' => 'json'];
+$res = $act('helpdesk-bridge', $glpi, $op);
+check(($res['json']['success'] ?? true) === false && str_contains((string) $res['json']['error'], 'could not be confirmed'), 'action: a colleague from a call that is not mine is refused');
 $w = (require dirname(__DIR__) . '/lib/i18n.php')('en');
 check(HelpdeskRequester::withOpenerLine("see chat\n", $w['opened_for_line'], $op, $alex) === "see chat\n\nTicket written by Olga Operator (2050) for Alex Morgan (2051) from the PBX.",
     'action: the ticket says who wrote it for whom');

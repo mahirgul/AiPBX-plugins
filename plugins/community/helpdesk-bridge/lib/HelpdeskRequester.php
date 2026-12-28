@@ -8,15 +8,27 @@ declare(strict_types=1);
  * Whoever handles a colleague's problem from a chat message or a call opens the ticket for that
  * colleague: the helpdesk then knows whom to answer, and the colleague finds the ticket among
  * their own. Everything is worked out on the server from the reference, never taken from the
- * address: a chat message counts only when the person clicking takes part in its conversation,
- * a call (whose live reference cannot be checked) only for the support roles.
+ * address: a chat message counts only when the person clicking takes part in its conversation;
+ * a call only for the support roles, and only when the PBX confirms it: a recent call record
+ * between the two extensions (call-<id>), or the two of them in the same call right now
+ * (call-live-<n>, from the channels Asterisk reports).
  *
- * Read-only queries on the core tables sys_users, chat_messages and chat_participants.
+ * Read-only queries on the core tables sys_users, chat_messages, chat_participants and cdrs, and
+ * the core's cached `core show channels concise` (CcAsteriskSnapshot).
  */
 final class HelpdeskRequester
 {
     /** Roles that may open a ticket for the other side of a call. */
     public const SUPPORT_ROLES = ['admin', 'cc_agent', 'cc_manager'];
+    /** A finished call counts for this long after it started (the operator panel's recent calls). */
+    public const CALL_MAX_AGE = 7 * 86400;
+
+    /**
+     * For tests: the lines of `core show channels concise`, in place of the core's snapshot.
+     *
+     * @var (Closure(): list<string>)|null
+     */
+    public static ?Closure $channelLines = null;
     /** Chat context: at most this many messages up to the one clicked, written at most this long before it. */
     public const CONTEXT_MAX = 8;
     public const CONTEXT_WINDOW = 1800;
@@ -86,7 +98,9 @@ final class HelpdeskRequester
             $ext = $msg['sender_ext'] ?? '';
         } elseif ($source === 'call') {
             $role = strtolower(trim((string) ($agent['role'] ?? '')));
-            $ext = ($reference !== '' && in_array($role, self::SUPPORT_ROLES, true)) ? $number : '';
+            $number = trim($number);
+            $ext = in_array($role, self::SUPPORT_ROLES, true) && preg_match('/^[0-9]{2,8}$/D', $number) === 1
+                && $number !== $agentExt && self::callBetween($db, $agent, $reference, $number) ? $number : '';
         } else {
             return null;
         }
@@ -95,6 +109,98 @@ final class HelpdeskRequester
         }
         $u = self::userByExtension($db, $ext);
         return $u !== null && $u['id'] !== (int) ($agent['id'] ?? 0) ? $u : null;
+    }
+
+    /**
+     * Does the PBX confirm that the agent and $number were on this call? call-<id>: a call record
+     * of that call, at most CALL_MAX_AGE old, between the two (or, for whom the operator panel
+     * lists every call — admin, "view all calls" —, with $number on it). call-live-<n>: both in
+     * the same call now.
+     */
+    private static function callBetween(PDO $db, array $agent, string $reference, string $number): bool
+    {
+        $agentExt = (string) ($agent['extension'] ?? '');
+        if (preg_match('/^call-live-[0-9]{1,16}$/D', $reference) === 1) {
+            return preg_match('/^[0-9]{2,8}$/D', $agentExt) === 1 && self::inTheSameCallNow($agentExt, $number);
+        }
+        if (preg_match('/^call-([A-Za-z0-9._:-]{1,64})$/D', $reference, $m) !== 1) {
+            return false;
+        }
+        $role = strtolower(trim((string) ($agent['role'] ?? '')));
+        $seesAll = $role === 'admin' || !empty($agent['can_view_all_cdrs']);
+        if ($agentExt === '' && !$seesAll) {
+            return false;
+        }
+        // The same reading as the operator panel (cc_actions/cdrs.php): the other party is the
+        // extension called when the agent called, the caller otherwise.
+        $sql = 'SELECT 1 FROM cdrs WHERE call_id = ? AND start_time >= ? AND ((caller_num = ? AND agent_extension = ?)
+            OR (caller_num = ?' . ($seesAll ? '' : ' AND agent_extension = ?') . ')) LIMIT 1';
+        $params = [$m[1], date('Y-m-d H:i:s', time() - self::CALL_MAX_AGE), $agentExt, $number, $number];
+        if (!$seesAll) {
+            $params[] = $agentExt;
+        }
+        try {
+            $st = $db->prepare($sql);
+            $st->execute($params);
+            return $st->fetchColumn() !== false;
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Are both extensions on the same call now? Their channels (desk phone, web phone, app) must
+     * share a bridge, or bridges joined by a Local channel pair (a queue member reached through
+     * Local/…). Nothing reported, nothing confirmed.
+     */
+    private static function inTheSameCallNow(string $extA, string $extB): bool
+    {
+        try {
+            $lines = self::$channelLines !== null ? (self::$channelLines)()
+                : (class_exists('CcAsteriskSnapshot') ? CcAsteriskSnapshot::lines('core show channels concise') : []);
+        } catch (Throwable $e) {
+            return false;
+        }
+        $parent = [];
+        $find = static function (string $b) use (&$parent): string {
+            while (isset($parent[$b]) && $parent[$b] !== $b) {
+                $b = $parent[$b];
+            }
+            return $b;
+        };
+        $localBridge = [];
+        $bridgesA = [];
+        $bridgesB = [];
+        $endpoint = static fn(string $ext): string => '#^PJSIP/' . preg_quote($ext, '#') . '-(sip|webrtc|mob-webrtc)-#';
+        foreach ($lines as $line) {
+            $f = explode('!', trim((string) $line));
+            // Channel!Context!Exten!Priority!State!Application!Data!CallerID!Account!PeerAccount!AMA!Duration!BridgeID!Uniqueid
+            if (count($f) < 14 || $f[12] === '') {
+                continue;
+            }
+            [$chan, $bridge] = [$f[0], $f[12]];
+            if (preg_match('#^(Local/[^;]+);[12]$#', $chan, $lm) === 1) {
+                if (isset($localBridge[$lm[1]])) {
+                    $parent[$find($bridge)] = $find($localBridge[$lm[1]]);
+                } else {
+                    $localBridge[$lm[1]] = $bridge;
+                }
+            }
+            if (preg_match($endpoint($extA), $chan) === 1) {
+                $bridgesA[] = $bridge;
+            }
+            if (preg_match($endpoint($extB), $chan) === 1) {
+                $bridgesB[] = $bridge;
+            }
+        }
+        foreach ($bridgesA as $a) {
+            foreach ($bridgesB as $b) {
+                if ($find($a) === $find($b)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

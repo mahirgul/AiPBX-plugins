@@ -51,9 +51,12 @@ in the PBX. The description ends with *Ticket written by <agent> for <colleague>
   conversation. The description starts with the conversation: the text messages of the last 30
   minutes up to the one clicked (at most 8), which the user can edit before sending.
 - **Calls:** the colleague is the internal user at the other end (an active user, not a fax or a
-  device), only for the support roles (`admin`, `cc_agent`, `cc_manager`): a live call's reference
-  cannot be checked, so other users always open the ticket for themselves. Outside numbers stay in
-  the description.
+  device), only for the support roles (`admin`, `cc_agent`, `cc_manager`), and only when the PBX
+  confirms the call (0.4.1): for a recent call, a call record of that call from the last 7 days
+  between the two extensions (admins and users who see every call on the operator panel: with the
+  colleague on it); for the call in progress, both extensions in the same call right now, from the
+  channels Asterisk reports. Otherwise, and for other users, the ticket is for the user themselves,
+  and the colleague's name and e-mail are not shown. Outside numbers stay in the description.
 
 Everything is worked out again on the server when the form is sent, from the reference (never from
 the form): when the colleague cannot be confirmed the ticket is refused. The helpdesk state is asked

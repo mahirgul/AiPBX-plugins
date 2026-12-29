@@ -94,10 +94,9 @@ return static function (string $slug, array $settings): array {
 
     if ($action === 'release_dnd') {
         try {
-            $managedRaw = PluginManager::kvGet($slug, 'state', 'calendar_managed_dnd')['value'] ?? [];
-            $managed = is_array($managedRaw) ? $managedRaw : [];
+            $managed = GoogleWorkspaceCalendar::loadManagedDnd($slug);
             $rel = GoogleWorkspaceCalendar::releaseAll(getDB(), $managed);
-            PluginManager::kvSet($slug, 'state', 'calendar_managed_dnd', $rel['managed']);
+            GoogleWorkspaceCalendar::saveManagedDnd($slug, $rel['managed']);
             if ($rel['changed']) {
                 try {
                     GoogleWorkspaceCalendar::applyDialplanSync();

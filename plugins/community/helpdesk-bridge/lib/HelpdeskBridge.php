@@ -389,7 +389,19 @@ final class HelpdeskBridge
      */
     private static function chatNotice(array $t, string $ext, array $settings): void
     {
-        if (($settings['chat_notices'] ?? '1') !== '1' || !class_exists('PluginChat') || preg_match('/^[0-9]{2,16}$/D', $ext) !== 1) {
+        if (($settings['chat_notices'] ?? '1') !== '1' || preg_match('/^[0-9]{2,16}$/D', $ext) !== 1) {
+            return;
+        }
+        if (!class_exists('PluginChat', false) && class_exists('PluginManager', false)) {
+            $pmFile = (new ReflectionClass('PluginManager'))->getFileName();
+            if (is_string($pmFile) && $pmFile !== '') {
+                $pcFile = dirname($pmFile) . '/PluginChat.php';
+                if (is_file($pcFile)) {
+                    require_once $pcFile;
+                }
+            }
+        }
+        if (!class_exists('PluginChat')) {
             return;
         }
         $words = (require __DIR__ . '/lang.php')(function_exists('getUserLanguage') ? (string) getUserLanguage() : 'en');

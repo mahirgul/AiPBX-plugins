@@ -12,10 +12,10 @@
     "type": "community",
     "category": "integration",
     "icon": "fas fa-comment-sms u-success",
-    "description": "Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS or Openapi.com. The users a number is given to read and answer them. Needs AiPBX 1.71 or newer.",
+    "description": "Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS or Openapi.com. The users a number is given to read and answer them. Needs AiPBX 1.87.0 or newer.",
     "description_i18n": {
-        "en": "Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS or Openapi.com. The users a number is given to read and answer them. Needs AiPBX 1.71 or newer.",
-        "tr": "Numaralarınıza gelen ve giden kısa mesajlar: Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS veya Openapi.com. Numaranın verildiği kullanıcılar okur ve yanıtlar. AiPBX 1.71 veya üstü gerekir."
+        "en": "Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS or Openapi.com. The users a number is given to read and answer them. Needs AiPBX 1.87.0 or newer.",
+        "tr": "Numaralarınıza gelen ve giden kısa mesajlar: Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS veya Openapi.com. Numaranın verildiği kullanıcılar okur ve yanıtlar. AiPBX 1.87.0 veya üstü gerekir."
     },
     "tables": [
         "plg_sms_numbers",

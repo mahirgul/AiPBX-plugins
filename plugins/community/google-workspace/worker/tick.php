@@ -14,8 +14,7 @@ return static function (string $slug, array $settings): void {
     $calendarRequest = PluginManager::kvGet($slug, 'state', 'calendar_run_now')['value'] ?? null;
     $contactsEnabled = (string) ($settings['contacts_enabled'] ?? '0') === '1';
     $calendarEnabled = (string) ($settings['calendar_dnd_enabled'] ?? '0') === '1';
-    $managedRaw = PluginManager::kvGet($slug, 'state', 'calendar_managed_dnd')['value'] ?? [];
-    $managed = is_array($managedRaw) ? $managedRaw : [];
+    $managed = GoogleWorkspaceCalendar::loadManagedDnd($slug);
 
     $wantContacts = $configured && ($contactsRequest !== null || $contactsEnabled);
     $wantCalendar = ($configured && ($calendarRequest !== null || $calendarEnabled))
@@ -74,7 +73,7 @@ return static function (string $slug, array $settings): void {
             if (!$calendarEnabled && $calendarRequest === null) {
                 // Feature turned off while users were on calendar DND: release them safely.
                 $rel = GoogleWorkspaceCalendar::releaseAll($db, $managed);
-                PluginManager::kvSet($slug, 'state', 'calendar_managed_dnd', $rel['managed']);
+                GoogleWorkspaceCalendar::saveManagedDnd($slug, $rel['managed']);
                 if ($rel['changed']) {
                     try {
                         GoogleWorkspaceCalendar::applyDialplanSync();
@@ -104,7 +103,7 @@ return static function (string $slug, array $settings): void {
                         $ignoreAllDay = (string) ($settings['calendar_ignore_all_day'] ?? '1') === '1';
 
                         $res = GoogleWorkspaceCalendar::reconcile($db, $users, $calendars, $managed, $now, $ignoreAllDay);
-                        PluginManager::kvSet($slug, 'state', 'calendar_managed_dnd', $res['managed']);
+                        GoogleWorkspaceCalendar::saveManagedDnd($slug, $res['managed']);
                         if ($res['changed']) {
                             try {
                                 GoogleWorkspaceCalendar::applyDialplanSync();

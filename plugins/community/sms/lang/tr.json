@@ -1,6 +1,6 @@
 {
   "name": "SMS / MMS",
-  "description": "Numaralarınıza gelen ve giden kısa mesajlar: Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS veya Openapi.com. Numaranın verildiği kullanıcılar okur ve yanıtlar. AiPBX 1.71 veya üstü gerekir.",
+  "description": "Numaralarınıza gelen ve giden kısa mesajlar: Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS veya Openapi.com. Numaranın verildiği kullanıcılar okur ve yanıtlar. AiPBX 1.87.0 veya üstü gerekir.",
   "user_page.label": "Mesajlar",
   "settings.email_notify.label": "Mesaj geldiğinde numaranın kullanıcılarına e-posta gönder (10 dakikada konuşma başına en fazla bir e-posta)",
   "settings.chat_notices.label": "Mesaj geldiğinde sohbet ve mobil anlık bildirim gönder",

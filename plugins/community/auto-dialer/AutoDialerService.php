@@ -434,9 +434,10 @@ final class AutoDialerService
         $search = trim($search);
         $db = getDB();
         if ($search !== '') {
-            $like = '%' . $search . '%';
+            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search);
+            $like = '%' . $escaped . '%';
             $stmt = $db->prepare(
-                "SELECT * FROM plg_autodial_dnc WHERE phone_number LIKE ? OR reason LIKE ? ORDER BY id DESC LIMIT {$limit}"
+                "SELECT * FROM plg_autodial_dnc WHERE phone_number LIKE ? ESCAPE '\\\\' OR reason LIKE ? ESCAPE '\\\\' ORDER BY id DESC LIMIT {$limit}"
             );
             $stmt->execute([$like, $like]);
             return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -487,21 +488,84 @@ final class AutoDialerService
     }
 
     /**
-     * Chronological attempt history grouped by number_id for the Call Detail Modal.
+     * Exact SQL-aggregated outcome category statistics across all rows of a campaign
+     * (accurate even when a campaign exceeds the 500-row UI page slice).
      *
+     * @return array<string, int>
+     */
+    public static function campaignOutcomeStats(int $campaignId): array
+    {
+        self::ensureSchema();
+        $stats = [
+            'total' => 0,
+            'processed' => 0,
+            'answered' => 0,
+            'machine' => 0,
+            'noanswer' => 0,
+            'rejected' => 0,
+            'busy' => 0,
+            'invalid' => 0,
+            'dnc' => 0,
+            'dialing' => 0,
+            'review' => 0,
+            'pending' => 0,
+        ];
+        $stmt = getDB()->prepare(
+            "SELECT status, call_result, amd_status, hangup_cause, sip_code,
+                    (attempts > 0) AS has_attempts, COUNT(*) AS cnt
+             FROM plg_autodial_numbers
+             WHERE campaign_id = ?
+             GROUP BY status, call_result, amd_status, hangup_cause, sip_code, (attempts > 0)"
+        );
+        $stmt->execute([$campaignId]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+            $cnt = (int) ($row['cnt'] ?? 0);
+            if ($cnt <= 0) {
+                continue;
+            }
+            $stats['total'] += $cnt;
+            $cat = AutoDialerDisposition::outcomeCategory($row);
+            if (isset($stats[$cat])) {
+                $stats[$cat] += $cnt;
+            }
+            if ((string) ($row['status'] ?? 'pending') !== 'pending' || !empty($row['has_attempts'])) {
+                $stats['processed'] += $cnt;
+            }
+        }
+        return $stats;
+    }
+
+    /**
+     * Chronological attempt history grouped by number_id for the Call Detail Modal.
+     * When $numberIds is provided, restricts the query to those numbers so large campaigns
+     * never truncate timelines for displayed rows.
+     *
+     * @param list<int> $numberIds
      * @return array<int, list<array<string, mixed>>>
      */
-    public static function attemptsGroupedByNumber(int $campaignId, int $limit = 1000): array
+    public static function attemptsGroupedByNumber(int $campaignId, int $limit = 1000, array $numberIds = []): array
     {
         self::ensureSchema();
         $limit = max(1, min(5000, $limit));
-        $stmt = getDB()->prepare(
-            "SELECT * FROM plg_autodial_attempts
-             WHERE campaign_id = ?
-             ORDER BY number_id ASC, attempt_no ASC, id ASC
-             LIMIT {$limit}"
-        );
-        $stmt->execute([$campaignId]);
+        $ids = array_values(array_unique(array_filter(array_map('intval', $numberIds), static fn (int $v): bool => $v > 0)));
+        if ($ids !== []) {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = getDB()->prepare(
+                "SELECT * FROM plg_autodial_attempts
+                 WHERE campaign_id = ? AND number_id IN ({$ph})
+                 ORDER BY number_id ASC, attempt_no ASC, id ASC
+                 LIMIT {$limit}"
+            );
+            $stmt->execute(array_merge([$campaignId], $ids));
+        } else {
+            $stmt = getDB()->prepare(
+                "SELECT * FROM plg_autodial_attempts
+                 WHERE campaign_id = ?
+                 ORDER BY number_id ASC, attempt_no ASC, id ASC
+                 LIMIT {$limit}"
+            );
+            $stmt->execute([$campaignId]);
+        }
         $grouped = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
             $nid = (int) ($row['number_id'] ?? 0);

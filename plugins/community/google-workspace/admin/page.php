@@ -14,8 +14,7 @@ $L = static fn (string $k, string $fallback = ''): string => (string) ($dict[$k]
 
 $contactsLast = PluginManager::kvGet($slug, 'state', 'contacts_last_run')['value'] ?? null;
 $calendarLast = PluginManager::kvGet($slug, 'state', 'calendar_last_run')['value'] ?? null;
-$managedRaw = PluginManager::kvGet($slug, 'state', 'calendar_managed_dnd')['value'] ?? [];
-$managed = is_array($managedRaw) ? $managedRaw : [];
+$managed = GoogleWorkspaceCalendar::loadManagedDnd($slug);
 
 $contactCount = 0;
 $eligibleCount = 0;

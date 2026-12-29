@@ -57,8 +57,77 @@ final class GoogleWorkspaceCalendar
         return false;
     }
 
+    /** Safe per-shard ceiling below PluginKeyValueStore's 65,536-byte JSON limit. */
+    private const MANAGED_SHARD_SIZE = 400;
+    private const MANAGED_KV_KEY = 'calendar_managed_dnd';
+    private const MANAGED_SHARD_PREFIX = 'calendar_managed_dnd_';
+    private const MANAGED_MAX_SHARDS = 32;
+
+    /**
+     * Loads plugin-managed DND ownership map from single or sharded KV storage.
+     *
+     * @return array<string, array{ext: string, email: string, since: int}>
+     */
+    public static function loadManagedDnd(string $slug): array
+    {
+        $raw = PluginManager::kvGet($slug, 'state', self::MANAGED_KV_KEY)['value'] ?? [];
+        if (!is_array($raw)) {
+            return [];
+        }
+        if (isset($raw['_sharded']) && is_int($raw['_sharded'])) {
+            $count = max(0, min(self::MANAGED_MAX_SHARDS, $raw['_sharded']));
+            $merged = [];
+            for ($i = 0; $i < $count; $i++) {
+                $chunk = PluginManager::kvGet($slug, 'state', self::MANAGED_SHARD_PREFIX . $i)['value'] ?? [];
+                if (is_array($chunk)) {
+                    foreach ($chunk as $uid => $meta) {
+                        if (is_array($meta)) {
+                            $merged[(string) $uid] = $meta;
+                        }
+                    }
+                }
+            }
+            return $merged;
+        }
+        return $raw;
+    }
+
+    /**
+     * Persists plugin-managed DND ownership map, automatically sharding when large so
+     * PluginKeyValueStore's 64 KiB value cap is never exceeded after sys_users mutations.
+     *
+     * @param array<string, array{ext: string, email: string, since: int}> $managed
+     */
+    public static function saveManagedDnd(string $slug, array $managed): void
+    {
+        $prevRaw = PluginManager::kvGet($slug, 'state', self::MANAGED_KV_KEY)['value'] ?? [];
+        $prevShards = (is_array($prevRaw) && isset($prevRaw['_sharded']) && is_int($prevRaw['_sharded']))
+            ? max(0, min(self::MANAGED_MAX_SHARDS, $prevRaw['_sharded']))
+            : 0;
+
+        $encoded = json_encode($managed, JSON_UNESCAPED_UNICODE);
+        if ($encoded !== false && strlen($encoded) <= 56000) {
+            PluginManager::kvSet($slug, 'state', self::MANAGED_KV_KEY, $managed);
+            for ($i = 0; $i < $prevShards; $i++) {
+                PluginManager::kvDelete($slug, 'state', self::MANAGED_SHARD_PREFIX . $i);
+            }
+            return;
+        }
+
+        $chunks = array_chunk($managed, self::MANAGED_SHARD_SIZE, true);
+        $count = min(count($chunks), self::MANAGED_MAX_SHARDS);
+        for ($i = 0; $i < $count; $i++) {
+            PluginManager::kvSet($slug, 'state', self::MANAGED_SHARD_PREFIX . $i, $chunks[$i]);
+        }
+        PluginManager::kvSet($slug, 'state', self::MANAGED_KV_KEY, ['_sharded' => $count]);
+        for ($i = $count; $i < $prevShards; $i++) {
+            PluginManager::kvDelete($slug, 'state', self::MANAGED_SHARD_PREFIX . $i);
+        }
+    }
+
     /**
      * Loads active AiPBX users who have an extension and email address (optionally filtered).
+     * Excludes virtual device rows and fax extensions so fax-to-email mailboxes are never DND-gated.
      *
      * @param array<string, true> $filterEmails
      * @return list<array{id: int, extension: string, full_name: string, email: string, dnd_enabled: int}>
@@ -68,7 +137,11 @@ final class GoogleWorkspaceCalendar
         $rows = $db->query(
             "SELECT id, extension, full_name, email, dnd_enabled
              FROM sys_users
-             WHERE is_active = 1 AND extension IS NOT NULL AND extension <> '' AND email IS NOT NULL AND email <> ''"
+             WHERE is_active = 1
+               AND COALESCE(is_device, 0) = 0
+               AND COALESCE(extension_type, 'sip') <> 'fax'
+               AND extension IS NOT NULL AND extension <> ''
+               AND email IS NOT NULL AND email <> ''"
         )->fetchAll(PDO::FETCH_ASSOC);
 
         $out = [];

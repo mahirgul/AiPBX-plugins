@@ -264,8 +264,11 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adW
     <?php return (string)ob_get_clean();
 };
 $campaignNumbers = $selectedCampaign ? AutoDialerService::listNumbers($selectedCampId, 500, reviewFirst: true) : [];
+$displayedNumberIds = array_map(static fn (array $r): int => (int) ($r['id'] ?? 0), $campaignNumbers);
 $campaignAttempts = $selectedCampaign ? AutoDialerService::listAttempts($selectedCampId, 100) : [];
-$attemptsByNumber = $selectedCampaign ? AutoDialerService::attemptsGroupedByNumber($selectedCampId, 2000) : [];
+$attemptsByNumber = ($selectedCampaign && $displayedNumberIds !== [])
+    ? AutoDialerService::attemptsGroupedByNumber($selectedCampId, 5000, $displayedNumberIds)
+    : [];
 $adUniqueIds = [];
 foreach ($campaignNumbers as $cn) {
     if (!empty($cn['uniqueid'])) {
@@ -280,31 +283,18 @@ foreach ($attemptsByNumber as $attList) {
     }
 }
 $adRecordingMap = $selectedCampaign ? AutoDialerService::recordingMapForUniqueIds($adUniqueIds, $adUser) : [];
-$adStats = [
-    'total' => count($campaignNumbers),
-    'processed' => 0,
-    'answered' => 0,
-    'machine' => 0,
-    'noanswer' => 0,
-    'rejected' => 0,
-    'busy' => 0,
-    'invalid' => 0,
-    'dnc' => 0,
-    'dialing' => 0,
-    'review' => 0,
-    'pending' => 0,
-];
+$adStats = $selectedCampaign
+    ? AutoDialerService::campaignOutcomeStats($selectedCampId)
+    : [
+        'total' => 0, 'processed' => 0, 'answered' => 0, 'machine' => 0,
+        'noanswer' => 0, 'rejected' => 0, 'busy' => 0, 'invalid' => 0,
+        'dnc' => 0, 'dialing' => 0, 'review' => 0, 'pending' => 0,
+    ];
 $adActiveChannels = [];
 $adNumberDetails = [];
 foreach ($campaignNumbers as $cn) {
     $nid = (int)$cn['id'];
     $cat = AutoDialerDisposition::outcomeCategory($cn);
-    if (isset($adStats[$cat])) {
-        $adStats[$cat]++;
-    }
-    if ((string)$cn['status'] !== 'pending' || (int)$cn['attempts'] > 0) {
-        $adStats['processed']++;
-    }
     if (in_array((string)$cn['status'], ['dialing', 'answered'], true)) {
         $adActiveChannels[] = $cn;
     }

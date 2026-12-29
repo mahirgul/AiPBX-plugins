@@ -336,23 +336,27 @@ if ($dsn !== '' || extension_loaded('pdo_sqlite')) {
     $assert($applied['insert'] === 1 && $applied['delete'] === 3, 'approved contact reconciliation handles case-only external_id rename safely');
     $assert((int) $pdo->query("SELECT COUNT(*) FROM phonebook_contacts WHERE source = 'manual'")->fetchColumn() === 1, 'manual phonebook contacts are untouched');
 
-    // 8b. Calendar Auto-DND reconciliation (preserves manual DND!)
-    $pdo->exec('CREATE TEMPORARY TABLE sys_users (
-        id ' . $idCol . ',
+    // 8b. Calendar Auto-DND reconciliation (preserves manual DND and skips fax/device rows!)
+    $pdo->exec("CREATE TEMPORARY TABLE sys_users (
+        id {$idCol},
         extension VARCHAR(20) DEFAULT NULL,
         full_name VARCHAR(100) DEFAULT NULL,
         email VARCHAR(191) DEFAULT NULL,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
+        is_device TINYINT(1) NOT NULL DEFAULT 0,
+        extension_type VARCHAR(16) NOT NULL DEFAULT 'sip',
         dnd_enabled TINYINT(1) DEFAULT 0
-    )');
-    $pdo->exec("INSERT INTO sys_users (id, extension, full_name, email, is_active, dnd_enabled) VALUES
-        (1, '101', 'Alice', 'alice@example.com', 1, 0),
-        (2, '102', 'Bob Manual', 'bob@example.com', 1, 1),
-        (3, '103', 'Carol Private', 'carol@example.com', 1, 0),
-        (4, '104', 'Inactive User', 'inactive@example.com', 0, 0)");
+    )");
+    $pdo->exec("INSERT INTO sys_users (id, extension, full_name, email, is_active, is_device, extension_type, dnd_enabled) VALUES
+        (1, '101', 'Alice', 'alice@example.com', 1, 0, 'sip', 0),
+        (2, '102', 'Bob Manual', 'bob@example.com', 1, 0, 'sip', 1),
+        (3, '103', 'Carol Private', 'carol@example.com', 1, 0, 'sip', 0),
+        (4, '104', 'Inactive User', 'inactive@example.com', 0, 0, 'sip', 0),
+        (5, '105', 'Office Fax', 'alice@example.com', 1, 0, 'fax', 0),
+        (6, '106', 'Desk Device', 'bob@example.com', 1, 1, 'sip', 0)");
 
     $eligible = GoogleWorkspaceCalendar::eligibleUsers($pdo);
-    $assert(count($eligible) === 3, 'eligibleUsers loads active users with extension and email');
+    $assert(count($eligible) === 3, 'eligibleUsers loads active SIP users and skips inactive, fax, and device rows');
 
     $meetingSlot = [['start' => '2026-12-26T14:00:00Z', 'end' => '2026-12-26T15:00:00Z']];
     $tick1 = GoogleWorkspaceCalendar::reconcile($pdo, $eligible, [

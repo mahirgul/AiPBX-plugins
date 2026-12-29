@@ -1,0 +1,50 @@
+{
+    "slug": "trustedrouter",
+    "name": "TrustedRouter",
+    "name_i18n": {
+        "en": "TrustedRouter",
+        "tr": "TrustedRouter",
+        "de": "TrustedRouter"
+    },
+    "version": "1.0.0",
+    "requires_aipbx": "1.87.0",
+    "author": "Joseph Perla",
+    "author_url": "https://trustedrouter.com",
+    "type": "community",
+    "category": "ai",
+    "icon": "fas fa-route u-primary",
+    "description": "Adds TrustedRouter as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with public model discovery and key limit checks.",
+    "description_i18n": {
+        "en": "Adds TrustedRouter as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with public model discovery and key limit checks.",
+        "tr": "TrustedRouter'ı genel model keşfi ve anahtar limit kontrolü ile AI -> Bulut servisleri altına OpenAI uyumlu dil modeli sağlayıcısı olarak ekler.",
+        "de": "Fügt TrustedRouter als OpenAI-kompatiblen Cloud-AI-Sprachmodellanbieter unter AI -> Cloud-Dienste mit öffentlicher Modellliste und Schlüsselprüfung hinzu."
+    },
+    "tables": [],
+    "scopes": [],
+    "hooks": {
+        "ai_provider": {
+            "id": "trustedrouter",
+            "title": "TrustedRouter",
+            "url": "https://trustedrouter.com/console/api-keys?utm_source=aipbx",
+            "free": false,
+            "llm": {
+                "endpoint": "https://api.trustedrouter.com/v1/chat/completions",
+                "model": "google/gemini-3.5-flash-lite",
+                "headers": {
+                    "X-Title": "AiPBX"
+                },
+                "model_list": "https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact"
+            },
+            "models": {
+                "llm": [
+                    "google/gemini-3.5-flash-lite"
+                ]
+            },
+            "test": {
+                "url": "https://api.trustedrouter.com/v1/key",
+                "display_field": "data.limit_remaining"
+            }
+        }
+    },
+    "settings_schema": []
+}

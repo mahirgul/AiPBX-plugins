@@ -1,0 +1,4 @@
+{
+    "name": "MartLLM",
+    "description": "Fügt MartLLM als OpenAI-kompatiblen Cloud-AI-Sprachmodellanbieter unter AI -> Cloud-Dienste mit öffentlicher Modellliste und Guthabenprüfung hinzu."
+}

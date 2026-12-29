@@ -1,0 +1,54 @@
+{
+    "slug": "openrouter",
+    "name": "OpenRouter",
+    "name_i18n": {
+        "en": "OpenRouter",
+        "tr": "OpenRouter",
+        "de": "OpenRouter"
+    },
+    "version": "1.0.0",
+    "requires_aipbx": "1.87.0",
+    "author": "AiPBX Official Team",
+    "author_url": "https://openrouter.ai",
+    "type": "community",
+    "category": "ai",
+    "icon": "fas fa-diagram-project u-primary",
+    "description": "Adds OpenRouter as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with public model discovery and key limit checks.",
+    "description_i18n": {
+        "en": "Adds OpenRouter as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with public model discovery and key limit checks.",
+        "tr": "OpenRouter'ı genel model keşfi ve anahtar limit kontrolü ile AI -> Bulut servisleri altına OpenAI uyumlu dil modeli sağlayıcısı olarak ekler.",
+        "de": "Fügt OpenRouter als OpenAI-kompatiblen Cloud-AI-Sprachmodellanbieter unter AI -> Cloud-Dienste mit öffentlicher Modellliste und Schlüsselprüfung hinzu."
+    },
+    "tables": [],
+    "scopes": [],
+    "hooks": {
+        "ai_provider": {
+            "id": "openrouter",
+            "title": "OpenRouter",
+            "url": "https://openrouter.ai/keys",
+            "free": true,
+            "caps": [
+                "llm"
+            ],
+            "llm": {
+                "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+                "model": "google/gemini-2.5-flash",
+                "json_mode": true,
+                "headers": {
+                    "X-Title": "AiPBX"
+                },
+                "model_list": "https://openrouter.ai/api/v1/models"
+            },
+            "models": {
+                "llm": [
+                    "google/gemini-2.5-flash"
+                ]
+            },
+            "test": {
+                "url": "https://openrouter.ai/api/v1/key",
+                "display_field": "data.limit_remaining"
+            }
+        }
+    },
+    "settings_schema": []
+}

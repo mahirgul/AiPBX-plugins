@@ -1,0 +1,4 @@
+{
+    "name": "MartLLM",
+    "description": "Adds MartLLM as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with public model discovery and prepaid balance checks."
+}

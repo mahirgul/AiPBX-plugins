@@ -1,0 +1,4 @@
+{
+    "name": "OpenRouter",
+    "description": "Fügt OpenRouter als OpenAI-kompatiblen Cloud-AI-Sprachmodellanbieter unter AI -> Cloud-Dienste mit öffentlicher Modellliste und Schlüsselprüfung hinzu."
+}

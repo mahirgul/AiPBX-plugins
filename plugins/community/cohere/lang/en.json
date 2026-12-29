@@ -1,0 +1,4 @@
+{
+    "name": "Cohere",
+    "description": "Adds Cohere as an OpenAI-compatible Cloud AI language model and embeddings provider under AI -> Cloud services."
+}

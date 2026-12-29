@@ -1,0 +1,45 @@
+{
+    "slug": "nvidia",
+    "name": "NVIDIA NIM",
+    "name_i18n": {
+        "en": "NVIDIA NIM",
+        "tr": "NVIDIA NIM",
+        "de": "NVIDIA NIM"
+    },
+    "version": "1.0.0",
+    "requires_aipbx": "1.87.0",
+    "author": "AiPBX Official Team",
+    "author_url": "https://build.nvidia.com",
+    "type": "community",
+    "category": "ai",
+    "icon": "fas fa-microchip u-success",
+    "description": "Adds NVIDIA NIM (build.nvidia.com) as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services.",
+    "description_i18n": {
+        "en": "Adds NVIDIA NIM (build.nvidia.com) as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services.",
+        "tr": "NVIDIA NIM (build.nvidia.com) hizmetini AI -> Bulut servisleri altına OpenAI uyumlu dil modeli sağlayıcısı olarak ekler.",
+        "de": "Fügt NVIDIA NIM (build.nvidia.com) als OpenAI-kompatiblen Cloud-AI-Sprachmodellanbieter unter AI -> Cloud-Dienste hinzu."
+    },
+    "tables": [],
+    "scopes": [],
+    "hooks": {
+        "ai_provider": {
+            "id": "nvidia",
+            "title": "NVIDIA NIM (build.nvidia.com)",
+            "url": "https://build.nvidia.com/settings/api-keys",
+            "free": true,
+            "caps": [
+                "llm"
+            ],
+            "llm": {
+                "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
+                "model": "meta/llama-3.3-70b-instruct"
+            },
+            "models": {
+                "llm": [
+                    "meta/llama-3.3-70b-instruct"
+                ]
+            }
+        }
+    },
+    "settings_schema": []
+}

@@ -1,0 +1,49 @@
+{
+    "slug": "mistral",
+    "name": "Mistral AI",
+    "name_i18n": {
+        "en": "Mistral AI",
+        "tr": "Mistral AI",
+        "de": "Mistral AI"
+    },
+    "version": "1.0.0",
+    "requires_aipbx": "1.87.0",
+    "author": "AiPBX Official Team",
+    "author_url": "https://mistral.ai",
+    "type": "community",
+    "category": "ai",
+    "icon": "fas fa-wind u-warning",
+    "description": "Adds Mistral AI as an OpenAI-compatible Cloud AI language model and embeddings provider under AI -> Cloud services.",
+    "description_i18n": {
+        "en": "Adds Mistral AI as an OpenAI-compatible Cloud AI language model and embeddings provider under AI -> Cloud services.",
+        "tr": "Mistral AI'ı AI -> Bulut servisleri altına OpenAI uyumlu dil modeli ve embedding sağlayıcısı olarak ekler.",
+        "de": "Fügt Mistral AI als OpenAI-kompatiblen Cloud-AI-Sprachmodell- und Embedding-Anbieter unter AI -> Cloud-Dienste hinzu."
+    },
+    "tables": [],
+    "scopes": [],
+    "hooks": {
+        "ai_provider": {
+            "id": "mistral",
+            "title": "Mistral AI",
+            "url": "https://console.mistral.ai/api-keys",
+            "free": true,
+            "caps": [
+                "llm",
+                "embed"
+            ],
+            "llm": {
+                "endpoint": "https://api.mistral.ai/v1/chat/completions",
+                "model": "mistral-small-latest",
+                "json_mode": true
+            },
+            "models": {
+                "llm": [
+                    "mistral-small-latest",
+                    "mistral-medium-latest",
+                    "mistral-large-latest"
+                ]
+            }
+        }
+    },
+    "settings_schema": []
+}

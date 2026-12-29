@@ -1,0 +1,4 @@
+{
+    "name": "TrustedRouter",
+    "description": "Fügt TrustedRouter als OpenAI-kompatiblen Cloud-AI-Sprachmodellanbieter unter AI -> Cloud-Dienste mit öffentlicher Modellliste und Schlüsselprüfung hinzu."
+}

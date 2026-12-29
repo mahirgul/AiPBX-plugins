@@ -1,0 +1,4 @@
+{
+    "name": "NVIDIA NIM",
+    "description": "Adds NVIDIA NIM (build.nvidia.com) as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services."
+}

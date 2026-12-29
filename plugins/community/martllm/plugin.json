@@ -1,0 +1,52 @@
+{
+    "slug": "martllm",
+    "name": "MartLLM",
+    "name_i18n": {
+        "en": "MartLLM",
+        "tr": "MartLLM",
+        "de": "MartLLM"
+    },
+    "version": "1.0.0",
+    "requires_aipbx": "1.87.0",
+    "author": "AL Global",
+    "author_url": "https://martllm.com",
+    "type": "community",
+    "category": "ai",
+    "icon": "fas fa-microchip u-primary",
+    "description": "Adds MartLLM as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with public model discovery and prepaid balance checks.",
+    "description_i18n": {
+        "en": "Adds MartLLM as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with public model discovery and prepaid balance checks.",
+        "tr": "MartLLM'i genel model keşfi ve ön ödemeli bakiye kontrolü ile AI -> Bulut servisleri altına OpenAI uyumlu dil modeli sağlayıcısı olarak ekler.",
+        "de": "Fügt MartLLM als OpenAI-kompatiblen Cloud-AI-Sprachmodellanbieter unter AI -> Cloud-Dienste mit öffentlicher Modellliste und Guthabenprüfung hinzu."
+    },
+    "tables": [],
+    "scopes": [],
+    "hooks": {
+        "ai_provider": {
+            "id": "martllm",
+            "title": "MartLLM",
+            "url": "https://martllm.com/signup?ref=agent:aipbx&next=/dashboard/keys",
+            "free": false,
+            "llm": {
+                "endpoint": "https://api.martllm.com/v1/chat/completions",
+                "model": "google/gemini-3.5-flash-lite",
+                "headers": {
+                    "X-Title": "AiPBX"
+                },
+                "model_list": "https://api.martllm.com/v1/models"
+            },
+            "models": {
+                "llm": [
+                    "google/gemini-3.5-flash-lite"
+                ]
+            },
+            "test": {
+                "url": "https://api.martllm.com/v1/balance",
+                "display_field": "available_usd",
+                "display_prefix": "$",
+                "display_decimals": 2
+            }
+        }
+    },
+    "settings_schema": []
+}

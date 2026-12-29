@@ -1,0 +1,4 @@
+{
+    "name": "TrustedRouter",
+    "description": "Adds TrustedRouter as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with public model discovery and key limit checks."
+}

@@ -1,0 +1,4 @@
+{
+    "name": "Mistral AI",
+    "description": "Adds Mistral AI as an OpenAI-compatible Cloud AI language model and embeddings provider under AI -> Cloud services."
+}

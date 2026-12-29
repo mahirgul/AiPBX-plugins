@@ -13,7 +13,7 @@ if (!is_dir($out) && !mkdir($out, 0755, true) && !is_dir($out)) {
     throw new RuntimeException("Cannot create output directory {$out}");
 }
 $sharedDirReal = realpath($root . '/plugins/shared');
-$keys = ['slug', 'name', 'name_i18n', 'description', 'description_i18n', 'version', 'author', 'author_url', 'icon', 'requires_aipbx'];
+$keys = ['slug', 'name', 'name_i18n', 'description', 'description_i18n', 'version', 'author', 'author_url', 'category', 'icon', 'requires_aipbx'];
 $plugins = [];
 foreach (glob($root . '/plugins/community/*/plugin.json') ?: [] as $manifestPath) {
     $dir = dirname($manifestPath);

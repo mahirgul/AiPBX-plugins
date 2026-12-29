@@ -404,7 +404,13 @@ final class TelegramClient
         if ($bytes === '' || strlen($bytes) > self::MAX_FILE) {
             throw new TelegramError('The attachment exceeds 10 MB or is empty.');
         }
-        $mime = (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        $rawMime = (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        $mime = is_string($rawMime) ? strtolower(trim(explode(';', $rawMime)[0])) : '';
+        if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true)) {
+            $mime = 'audio/mp4';
+        } elseif ($mime === 'video/mp4' && str_contains($bytes, 'hdlr') && str_contains($bytes, 'soun') && !str_contains($bytes, 'vide')) {
+            $mime = 'audio/mp4';
+        }
         if (!isset(self::MIME[$mime])) {
             throw new TelegramError('Unsupported attachment format.');
         }

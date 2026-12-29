@@ -40,7 +40,8 @@ return static function (string $slug, array $settings, array $user): array {
                 throw new TelegramError('Enter a valid team note.');
             }
             $inbox->change($bot['id'], $userId, $id, $action, (int) ($_POST['target'] ?? 0), $note,
-                (string) ($settings['email_notify'] ?? '0') === '1');
+                (string) ($settings['email_notify'] ?? '0') === '1',
+                (string) ($settings['chat_notices'] ?? '1') === '1');
             return ['json' => ['success' => true]];
         }
         $client = new TelegramClient($token);

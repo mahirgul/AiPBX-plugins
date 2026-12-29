@@ -53,4 +53,48 @@ try {
 } catch (InvalidArgumentException $e) {
     check($sentText === null, 'Oversized message reached the provider');
 }
-echo "OK: real schema, destination/provider scope, retries, long/missing IDs, attachment rejection\n";
+
+// Chat & mobile push notices (PluginChat::notice, AiPBX 1.87+)
+$db->exec("CREATE TEMPORARY TABLE sys_users (id INT PRIMARY KEY, extension VARCHAR(32) DEFAULT '', is_active TINYINT DEFAULT 1, is_device TINYINT DEFAULT 0)");
+$db->exec("INSERT INTO sys_users VALUES (1,'1001',1,0),(2,'1002',1,0),(3,'1003',1,0),(4,'1004',0,0),(5,'1005',1,1)");
+$db->exec("INSERT INTO plg_sms_access (number_id, user_id) VALUES (1,1),(1,2),(1,4),(1,5)");
+Sms::saveContact(1, '+15552223333', 'Alice');
+if (!class_exists('PluginChat', false)) {
+    final class PluginChat
+    {
+        /** @var list<array{0: string, 1: string, 2: string, 3: string}> */
+        public static array $sent = [];
+        public static bool $refuse = false;
+
+        public static function notice(string $slug, string $extension, string $text, string $focus = ''): bool
+        {
+            if (self::$refuse) {
+                throw new RuntimeException('chat.notice refused');
+            }
+            self::$sent[] = [$slug, $extension, $text, $focus];
+            return true;
+        }
+    }
+}
+PluginChat::$sent = [];
+check(Sms::receive($p, incoming('15550001111', 'push-1'), ['email_notify' => '0', 'chat_notices' => '1']) === 1, 'Push SMS stored');
+$exts = array_column(PluginChat::$sent, 1);
+sort($exts);
+check($exts === ['1001', '1002'], 'SMS chat notice reaches only active non-device assigned users');
+check(PluginChat::$sent[0][0] === 'sms' && PluginChat::$sent[0][2] === 'Alice: hello' && PluginChat::$sent[0][3] === '1:15552223333',
+    'SMS chat notice payload carries contact name, text, and focus');
+
+PluginChat::$sent = [];
+check(Sms::receive($p, incoming('15550001111', 'push-1'), ['email_notify' => '0', 'chat_notices' => '1']) === 0, 'Duplicate push SMS skipped');
+check(PluginChat::$sent === [], 'Duplicate SMS does not resend chat notice');
+
+PluginChat::$sent = [];
+check(Sms::receive($p, incoming('15550001111', 'push-2'), ['email_notify' => '0', 'chat_notices' => '0']) === 1, 'Disabled chat notice SMS stored');
+check(PluginChat::$sent === [], 'chat_notices=0 suppresses SMS chat notices');
+
+PluginChat::$sent = [];
+PluginChat::$refuse = true;
+check(Sms::receive($p, incoming('15550001111', 'push-3'), ['email_notify' => '0', 'chat_notices' => '1']) === 1, 'PluginChat refusal never blocks SMS storage');
+PluginChat::$refuse = false;
+
+echo "OK: real schema, destination/provider scope, retries, long/missing IDs, attachment rejection, chat notices\n";

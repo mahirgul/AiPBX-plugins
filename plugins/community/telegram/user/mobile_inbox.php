@@ -178,7 +178,8 @@ return static function (
                 $action,
                 (int) ($params['target'] ?? 0),
                 $note,
-                (string) ($settings['email_notify'] ?? '0') === '1'
+                (string) ($settings['email_notify'] ?? '0') === '1',
+                (string) ($settings['chat_notices'] ?? '1') === '1'
             );
             return ['success' => true];
         }

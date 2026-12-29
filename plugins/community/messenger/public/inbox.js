@@ -39,7 +39,8 @@
         queueMode = next;
         list();
     });
-    let selected = Number(new URLSearchParams(location.search).get('conversation')) || 0;
+    const query = new URLSearchParams(location.search);
+    let selected = Number(query.get('conversation') || query.get('focus')) || 0;
     let thread = null;
     let cursor = 0;
     let threadCursor = 0;

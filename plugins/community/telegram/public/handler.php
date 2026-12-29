@@ -75,7 +75,12 @@ return static function (string $path, array $settings): void {
             return;
         }
         if (is_array($parsed['message'] ?? null)) {
-            $inbox->storeIncoming($bot['id'], $parsed['message'], (string) ($settings['email_notify'] ?? '0') === '1');
+            $inbox->storeIncoming(
+                $bot['id'],
+                $parsed['message'],
+                (string) ($settings['email_notify'] ?? '0') === '1',
+                (string) ($settings['chat_notices'] ?? '1') === '1'
+            );
         }
         echo 'OK';
     } catch (Throwable $error) {

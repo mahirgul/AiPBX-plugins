@@ -6,7 +6,11 @@ require_once __DIR__ . '/TelegramClient.php';
 
 final class TelegramInbox
 {
+    private const SLUG = 'telegram';
+    private const MAX_PUSH_AGENTS = 25;
+
     private ?bool $deviceColumn = null;
+    private ?bool $extensionColumn = null;
 
     public function __construct(private PDO $db)
     {
@@ -62,6 +66,70 @@ final class TelegramInbox
         // SIP-only device accounts were introduced after the minimum core version.
         $this->deviceColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'is_device'")->fetchColumn();
         return 'u.is_active=1' . ($this->deviceColumn ? ' AND u.is_device=0' : '');
+    }
+
+    private function hasExtensionColumn(): bool
+    {
+        $this->extensionColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'extension'")->fetchColumn();
+        return $this->extensionColumn;
+    }
+
+    /**
+     * @param list<int> $userIds
+     * @return list<string>
+     */
+    private function extensionsForUsers(array $userIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), static fn (int $v): bool => $v > 0)));
+        if ($ids === [] || !$this->hasExtensionColumn()) {
+            return [];
+        }
+        $ids = array_slice($ids, 0, self::MAX_PUSH_AGENTS);
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $rows = $this->rows(
+            "SELECT DISTINCT u.extension FROM sys_users u WHERE u.id IN ({$placeholders}) AND " . $this->activeUser(),
+            $ids
+        );
+        $exts = [];
+        foreach ($rows as $row) {
+            $ext = trim((string) ($row['extension'] ?? ''));
+            if (preg_match('/^[0-9]{2,16}$/D', $ext) === 1) {
+                $exts[] = $ext;
+            }
+        }
+        return $exts;
+    }
+
+    /**
+     * Best-effort chat & mobile push delivery via core PluginChat::notice() (AiPBX 1.87+).
+     * Always called AFTER transaction commit; never throws into webhook/action handlers.
+     *
+     * @param list<int> $userIds
+     */
+    private function sendChatNotices(array $userIds, string $text, int $threadId): void
+    {
+        if (!class_exists('PluginChat') && class_exists('PluginManager', false)) {
+            $coreChat = dirname((string) (new ReflectionClass('PluginManager'))->getFileName()) . '/PluginChat.php';
+            if (is_file($coreChat)) {
+                require_once $coreChat;
+            }
+        }
+        if (!class_exists('PluginChat')) {
+            return;
+        }
+        $clean = trim((string) preg_replace('/\s+/u', ' ', str_replace("\0", '', $text)));
+        if ($clean === '') {
+            return;
+        }
+        $clean = mb_substr($clean, 0, 250);
+        $focus = $threadId > 0 ? (string) $threadId : '';
+        foreach ($this->extensionsForUsers($userIds) as $ext) {
+            try {
+                PluginChat::notice(self::SLUG, $ext, $clean, $focus);
+            } catch (Throwable) {
+                // Missing chat.notice scope, stopped chat daemon, or muted user must never affect inbox writes.
+            }
+        }
     }
 
     public function users(bool $agentsOnly = false): array
@@ -128,7 +196,7 @@ final class TelegramInbox
         return TelegramClient::parseUpdate($input);
     }
 
-    public function storeIncoming(string $bot, array $message, bool $notify): void
+    public function storeIncoming(string $bot, array $message, bool $notify, bool $chatNotify = false): void
     {
         $chat = TelegramClient::telegramId($message['chat'] ?? null);
         $id = TelegramClient::telegramId($message['id'] ?? null);
@@ -152,7 +220,8 @@ final class TelegramInbox
             'filename' => $filename,
             'time'     => $time,
         ];
-        $this->transaction(function () use ($bot, $normalized, $notify): void {
+        $pushInfo = null;
+        $this->transaction(function () use ($bot, $normalized, $notify, $chatNotify, &$pushInfo): void {
             $this->query('INSERT INTO plg_tg_threads (bot_id,chat_id,customer_name,username) VALUES (?,?,?,?)
                 ON DUPLICATE KEY UPDATE id=id', [$bot, $normalized['chat'], $normalized['name'], $normalized['username']]);
             $thread = $this->row('SELECT * FROM plg_tg_threads WHERE bot_id=? AND chat_id=? FOR UPDATE', [$bot, $normalized['chat']]);
@@ -171,21 +240,37 @@ final class TelegramInbox
                 last_activity=GREATEST(COALESCE(last_activity,?),?),customer_name=?,username=?,revision=? WHERE id=?',
                 [$normalized['time'], mb_substr($normalized['text'] ?: $normalized['filename'], 0, 240), $normalized['time'], $normalized['time'],
                  $normalized['name'], $normalized['username'], $revision, $id]);
+            $agents = null;
             if ($notify && $thread['status'] !== 'assigned') {
-                foreach ($this->users(true) as $agent) {
+                $agents = $this->users(true);
+                foreach ($agents as $agent) {
                     $this->notify($id, (int) $agent['id']);
                 }
             }
+            if ($chatNotify) {
+                if ($thread['status'] === 'assigned' && (int) ($thread['owner_id'] ?? 0) > 0) {
+                    $targets = [(int) $thread['owner_id']];
+                } else {
+                    $agents ??= $this->users(true);
+                    $targets = array_map('intval', array_column($agents, 'id'));
+                }
+                $sender = trim($normalized['name'] !== '' ? $normalized['name'] : ($normalized['username'] !== '' ? '@' . ltrim($normalized['username'], '@') : $normalized['chat']));
+                $preview = $normalized['text'] !== '' ? $normalized['text'] : ($normalized['filename'] !== '' ? '[' . $normalized['filename'] . ']' : '[Attachment]');
+                $pushInfo = ['users' => $targets, 'text' => $sender . ': ' . $preview, 'id' => $id];
+            }
         });
+        if ($pushInfo !== null) {
+            $this->sendChatNotices($pushInfo['users'], $pushInfo['text'], $pushInfo['id']);
+        }
     }
 
-    public function receive(string $bot, array $update, bool $notify): void
+    public function receive(string $bot, array $update, bool $notify, bool $chatNotify = false): void
     {
         $message = self::incoming($update);
         if (!$message) {
             return;
         }
-        $this->storeIncoming($bot, $message, $notify);
+        $this->storeIncoming($bot, $message, $notify, $chatNotify);
     }
 
     private function requireAgent(int $user, bool $lock = false): void
@@ -221,9 +306,10 @@ final class TelegramInbox
             notified_at=IF(notified_at<UTC_TIMESTAMP()-INTERVAL 10 MINUTE,NULL,notified_at)', [$thread, $user]);
     }
 
-    public function change(string $bot, int $user, int $id, string $action, int $target, string $note, bool $notify): void
+    public function change(string $bot, int $user, int $id, string $action, int $target, string $note, bool $notify, bool $chatNotify = false): void
     {
-        $this->transaction(function () use ($bot, $user, $id, $action, $target, $note, $notify): void {
+        $pushInfo = null;
+        $this->transaction(function () use ($bot, $user, $id, $action, $target, $note, $notify, $chatNotify, &$pushInfo): void {
             $this->requireAgent($user, true);
             $thread = $this->thread($bot, $id, true);
             if (!$thread) {
@@ -243,14 +329,27 @@ final class TelegramInbox
                 if ($target === $user || !$this->isAgent($target, true)) {
                     throw new TelegramError('Choose another Telegram agent.');
                 }
-                $this->assign($id, $user, $target, 'transferred', mb_substr($note, 0, 500), $this->revision());
+                $cleanNote = mb_substr($note, 0, 500);
+                $this->assign($id, $user, $target, 'transferred', $cleanNote, $this->revision());
                 if ($notify) {
                     $this->notify($id, $target);
+                }
+                if ($chatNotify) {
+                    $sender = trim((string) ($thread['customer_name'] ?? ''));
+                    if ($sender === '') {
+                        $uName = trim((string) ($thread['username'] ?? ''));
+                        $sender = $uName !== '' ? '@' . ltrim($uName, '@') : (string) ($thread['chat_id'] ?? '');
+                    }
+                    $summary = 'Transferred: ' . $sender . ($cleanNote !== '' ? ' — ' . $cleanNote : '');
+                    $pushInfo = ['users' => [$target], 'text' => $summary, 'id' => $id];
                 }
             } elseif ($action === 'release' || $action === 'resolve') {
                 $this->assign($id, $user, null, $action === 'release' ? 'released' : 'resolved', '', $this->revision());
             }
         });
+        if ($pushInfo !== null) {
+            $this->sendChatNotices($pushInfo['users'], $pushInfo['text'], $pushInfo['id']);
+        }
     }
 
     public function send(string $bot, int $user, int $id, string $nonce, string $text, ?array $upload, TelegramClient $client): void

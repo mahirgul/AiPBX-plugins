@@ -7,5 +7,6 @@
   "settings.page_access_token.label": "Seiten-Zugriffstoken",
   "settings.graph_version.label": "Graph-API-Version",
   "settings.auto_unassign_hours.label": "Inaktive Unterhaltungen nach dieser Stundenzahl freigeben (0 deaktiviert)",
-  "settings.email_notify.label": "Agenten per E-Mail über neue Einträge und Weiterleitungen benachrichtigen"
+  "settings.email_notify.label": "Agenten per E-Mail über neue Einträge und Weiterleitungen benachrichtigen",
+  "settings.chat_notices.label": "Chat- und mobile Push-Benachrichtigungen für eingehende Nachrichten und Weiterleitungen senden"
 }

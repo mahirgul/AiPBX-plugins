@@ -10,10 +10,20 @@ $numbers = [];
 foreach (Sms::numbersFor($user) as $n) {
     $numbers[(int) $n['id']] = $n;
 }
-$nid = (int) ($_GET['n'] ?? array_key_first($numbers));
+$nid = (int) ($_GET['n'] ?? 0);
+$peer = SmsProvider::e164((string) ($_GET['peer'] ?? ''));
+if ($nid === 0 && $peer === '' && preg_match('/^([0-9]+):([0-9]{4,16})$/D', (string) ($_GET['focus'] ?? ''), $fm)) {
+    $focusNid = (int) $fm[1];
+    if (isset($numbers[$focusNid])) {
+        $nid = $focusNid;
+        $peer = '+' . $fm[2];
+    }
+}
+if ($nid === 0) {
+    $nid = (int) array_key_first($numbers);
+}
 $number = $numbers[$nid] ?? reset($numbers);
 $nid = (int) $number['id'];
-$peer = SmsProvider::e164((string) ($_GET['peer'] ?? ''));
 $threads = Sms::threads([$nid]);
 $messages = $peer !== '' ? Sms::thread($nid, $peer, false) : [];
 $link = static fn(int $n, string $p = ''): string => '/apps/sms?' . http_build_query(array_filter(['n' => $n, 'peer' => $p]));

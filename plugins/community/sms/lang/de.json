@@ -3,6 +3,7 @@
   "description": "Textnachrichten auf Ihren Nummern über Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS oder Openapi.com. Berechtigte Benutzer können sie lesen und beantworten. Erfordert AiPBX 1.71 oder neuer.",
   "user_page.label": "Nachrichten",
   "settings.email_notify.label": "Benutzer einer Nummer bei neuer Nachricht per E-Mail benachrichtigen (max. eine E-Mail pro Unterhaltung in 10 Minuten)",
+  "settings.chat_notices.label": "Chat- und mobile Push-Benachrichtigungen bei neuen Nachrichten senden",
   "settings.twilio_account_sid.label": "Twilio: Account SID",
   "settings.twilio_auth_token.label": "Twilio: Auth Token (prüft auch die Twilio-Signatur)",
   "settings.vonage_api_key.label": "Vonage: API-Schlüssel",

@@ -10,6 +10,9 @@ final class MessengerConflict extends RuntimeException
 
 final class MessengerInbox
 {
+    private const SLUG = 'messenger';
+    private const MAX_PUSH_AGENTS = 25;
+
     public function __construct(private PDO $db)
     {
     }
@@ -59,11 +62,76 @@ final class MessengerInbox
     }
 
     private ?bool $deviceColumn = null;
+    private ?bool $extensionColumn = null;
 
     private function deviceFilter(string $alias = ''): string
     {
         $this->deviceColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'is_device'")->fetchColumn();
         return $this->deviceColumn ? ' AND ' . $alias . 'is_device=0' : '';
+    }
+
+    private function hasExtensionColumn(): bool
+    {
+        $this->extensionColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'extension'")->fetchColumn();
+        return $this->extensionColumn;
+    }
+
+    /**
+     * @param list<int> $userIds
+     * @return list<string>
+     */
+    private function extensionsForUsers(array $userIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), static fn (int $v): bool => $v > 0)));
+        if ($ids === [] || !$this->hasExtensionColumn()) {
+            return [];
+        }
+        $ids = array_slice($ids, 0, self::MAX_PUSH_AGENTS);
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $rows = $this->rows(
+            "SELECT DISTINCT extension FROM sys_users WHERE id IN ({$placeholders}) AND is_active=1" . $this->deviceFilter(),
+            $ids
+        );
+        $exts = [];
+        foreach ($rows as $row) {
+            $ext = trim((string) ($row['extension'] ?? ''));
+            if (preg_match('/^[0-9]{2,16}$/D', $ext) === 1) {
+                $exts[] = $ext;
+            }
+        }
+        return $exts;
+    }
+
+    /**
+     * Best-effort chat & mobile push delivery via core PluginChat::notice() (AiPBX 1.87+).
+     * Always called AFTER transaction commit; never throws into webhook/action handlers.
+     *
+     * @param list<int> $userIds
+     */
+    private function sendChatNotices(array $userIds, string $text, int $conversationId): void
+    {
+        if (!class_exists('PluginChat') && class_exists('PluginManager', false)) {
+            $coreChat = dirname((string) (new ReflectionClass('PluginManager'))->getFileName()) . '/PluginChat.php';
+            if (is_file($coreChat)) {
+                require_once $coreChat;
+            }
+        }
+        if (!class_exists('PluginChat')) {
+            return;
+        }
+        $clean = trim((string) preg_replace('/\s+/u', ' ', str_replace("\0", '', $text)));
+        if ($clean === '') {
+            return;
+        }
+        $clean = mb_substr($clean, 0, 250);
+        $focus = $conversationId > 0 ? (string) $conversationId : '';
+        foreach ($this->extensionsForUsers($userIds) as $ext) {
+            try {
+                PluginChat::notice(self::SLUG, $ext, $clean, $focus);
+            } catch (Throwable) {
+                // Missing chat.notice scope, stopped chat daemon, or muted user must never affect inbox writes.
+            }
+        }
     }
 
     public function users(): array
@@ -182,9 +250,10 @@ final class MessengerInbox
             VALUES (?,?,?,?,?,UTC_TIMESTAMP(),?)', [$id, $actor, $event, $target, $note, $revision]);
     }
 
-    public function change(int $user, int $id, string $action, int $target, string $note, bool $notify): void
+    public function change(int $user, int $id, string $action, int $target, string $note, bool $notify, bool $chatNotify = false): void
     {
-        $this->transaction(function () use ($user, $id, $action, $target, $note, $notify): void {
+        $pushInfo = null;
+        $this->transaction(function () use ($user, $id, $action, $target, $note, $notify, $chatNotify, &$pushInfo): void {
             $thread = $this->thread($user, $id, true);
             if (!$thread) {
                 throw new MessengerError('Conversation not found.');
@@ -203,9 +272,18 @@ final class MessengerInbox
                 if ($target === $user || !in_array($target, array_map('intval', array_column($this->agents((int) $thread['page_row_id']), 'id')), true)) {
                     throw new MessengerError('Select another agent assigned to the page.');
                 }
-                $this->assign($id, $user, $target, 'transferred', mb_substr($note, 0, 500), $this->revision());
+                $cleanNote = mb_substr($note, 0, 500);
+                $this->assign($id, $user, $target, 'transferred', $cleanNote, $this->revision());
                 if ($notify) {
                     $this->notice($id, $target);
+                }
+                if ($chatNotify) {
+                    $sender = trim((string) ($thread['customer_name'] ?? ''));
+                    if ($sender === '') {
+                        $sender = 'Messenger #' . (string) ($thread['customer_psid'] ?? '');
+                    }
+                    $summary = 'Transferred: ' . $sender . ($cleanNote !== '' ? ' — ' . $cleanNote : '');
+                    $pushInfo = ['users' => [$target], 'text' => $summary, 'id' => $id];
                 }
                 return;
             }
@@ -213,6 +291,9 @@ final class MessengerInbox
                 $this->assign($id, $user, null, $action === 'close' ? 'closed' : 'released', '', $this->revision());
             }
         });
+        if ($pushInfo !== null) {
+            $this->sendChatNotices($pushInfo['users'], $pushInfo['text'], $pushInfo['id']);
+        }
     }
 
     private function notice(int $conversation, int $user): void
@@ -239,7 +320,7 @@ final class MessengerInbox
             ?? throw new MessengerError('Could not open the conversation.');
     }
 
-    public function inbound(array $page, array $message, bool $notify): void
+    public function inbound(array $page, array $message, bool $notify, bool $chatNotify = false): void
     {
         $mid = $message['mid'] ?? '';
         $psid = $message['psid'] ?? '';
@@ -259,7 +340,8 @@ final class MessengerInbox
         $name = is_string($message['name'] ?? null) ? mb_substr($message['name'], 0, 160) : '';
         $pageRowId = (int) $page['id'];
 
-        $this->transaction(function () use ($pageRowId, $psid, $mid, $type, $body, $mediaUrl, $filename, $name, $at, $notify): void {
+        $pushInfo = null;
+        $this->transaction(function () use ($pageRowId, $psid, $mid, $type, $body, $mediaUrl, $filename, $name, $at, $notify, $chatNotify, &$pushInfo): void {
             if (!$this->row('SELECT id FROM plg_msg_pages WHERE id=? AND enabled=1 FOR UPDATE', [$pageRowId])
                 || $this->row('SELECT id FROM plg_msg_messages WHERE msg_message_id=?', [$mid])) {
                 return;
@@ -278,12 +360,31 @@ final class MessengerInbox
                 last_message_at=GREATEST(COALESCE(last_message_at,?),?), last_customer_msg_at=GREATEST(COALESCE(last_customer_msg_at,?),?),
                 customer_name=IF(?='',customer_name,?),unread_count=unread_count+1,revision=? WHERE id=?",
                 [$at, $preview, $at, $at, $at, $at, $name, $name, $rev, $id]);
+            $agents = null;
             if ($notify && $thread['status'] !== 'assigned') {
-                foreach ($this->agents($pageRowId) as $agent) {
+                $agents = $this->agents($pageRowId);
+                foreach ($agents as $agent) {
                     $this->notice($id, (int) $agent['id']);
                 }
             }
+            if ($chatNotify) {
+                if ($thread['status'] === 'assigned' && (int) ($thread['assigned_user_id'] ?? 0) > 0) {
+                    $targets = [(int) $thread['assigned_user_id']];
+                } else {
+                    $agents ??= $this->agents($pageRowId);
+                    $targets = array_map('intval', array_column($agents, 'id'));
+                }
+                $sender = trim($name !== '' ? $name : (string) ($thread['customer_name'] ?? ''));
+                if ($sender === '') {
+                    $sender = 'Messenger #' . $psid;
+                }
+                $textPreview = $body !== '' ? $body : '[' . ucfirst($type) . ']';
+                $pushInfo = ['users' => $targets, 'text' => $sender . ': ' . $textPreview, 'id' => $id];
+            }
         });
+        if ($pushInfo !== null) {
+            $this->sendChatNotices($pushInfo['users'], $pushInfo['text'], $pushInfo['id']);
+        }
     }
 
     public function receipt(int $pageRowId, array $receipt): void
@@ -348,7 +449,7 @@ final class MessengerInbox
         });
     }
 
-    public function ingestBatches(array $batches, bool $notify): void
+    public function ingestBatches(array $batches, bool $notify, bool $chatNotify = false): void
     {
         foreach ($batches as $batch) {
             if (!is_array($batch)) {
@@ -364,7 +465,7 @@ final class MessengerInbox
             }
             foreach (is_array($batch['messages'] ?? null) ? $batch['messages'] : [] as $msg) {
                 if (is_array($msg)) {
-                    $this->inbound($page, $msg, $notify);
+                    $this->inbound($page, $msg, $notify, $chatNotify);
                 }
             }
             foreach (is_array($batch['receipts'] ?? null) ? $batch['receipts'] : [] as $rcpt) {
@@ -375,12 +476,12 @@ final class MessengerInbox
         }
     }
 
-    public function webhook(array $payload, bool $notify): void
+    public function webhook(array $payload, bool $notify, bool $chatNotify = false): void
     {
         if (!class_exists('MessengerWebhook', false)) {
             require_once __DIR__ . '/Webhook.php';
         }
-        $this->ingestBatches(MessengerWebhook::extractBatches($payload), $notify);
+        $this->ingestBatches(MessengerWebhook::extractBatches($payload), $notify, $chatNotify);
     }
 
     public function send(int $user, int $conversation, array $input, ?array $upload, MessengerClient $api): int

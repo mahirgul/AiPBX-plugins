@@ -22,8 +22,9 @@ through the [catalog contribution workflow](README.md#-contributing-a-community-
 - **Customer messaging.** [WhatsApp Business](plugins/community/whatsapp/README.md),
   [Telegram Inbox](plugins/community/telegram/README.md), and
   [Facebook Messenger](plugins/community/messenger/README.md) share the agent queue,
-  assignment/transfer/resolve workflow, and isolated `parseWebhook` / `httpRequest`
-  sidecar verification.
+  assignment/transfer/resolve workflow, isolated `parseWebhook` / `httpRequest`
+  sidecar verification, and instant `PluginChat::notice()` (`chat.notice`) alerts with
+  deep-linked mobile push notifications (shared with [SMS/MMS](plugins/community/sms/README.md)).
   Evaluate further channel parity with [SMS/MMS](plugins/community/sms/README.md) as needed.
 - **CRM and helpdesk.** Verify the [HubSpot](plugins/community/hubspot/) call log and
   [Zendesk](plugins/community/zendesk/) callback ticket pilots with provider test accounts.

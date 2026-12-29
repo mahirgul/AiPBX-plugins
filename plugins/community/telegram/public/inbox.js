@@ -46,7 +46,8 @@
         filter = next;
         renderList();
     });
-    let selected = Number(new URLSearchParams(location.search).get('thread')) || 0;
+    const query = new URLSearchParams(location.search);
+    let selected = Number(query.get('thread') || query.get('focus')) || 0;
     let thread = null, cursor = 0, threadCursor = 0;
     let sending = false, reachedStart = false, nonce = null;
     let currentFile = null, chipUrl = null;

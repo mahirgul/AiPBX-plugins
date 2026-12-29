@@ -20,10 +20,10 @@ $connect = static fn(): PDO => new PDO($dsn, getenv('TG_TEST_USER') ?: 'root', g
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $db = $connect();
 $db->exec("CREATE TABLE sys_users (id INT PRIMARY KEY,username VARCHAR(50),full_name VARCHAR(80),
-    email VARCHAR(90),is_active TINYINT,is_device TINYINT DEFAULT 0)");
+    email VARCHAR(90),extension VARCHAR(32) DEFAULT '',is_active TINYINT,is_device TINYINT DEFAULT 0)");
 $db->exec("INSERT INTO sys_users VALUES
-    (1,'one','Agent One','one@example.test',1,0),(2,'two','Agent Two','two@example.test',1,0),
-    (3,'three','Outside','three@example.test',1,0),(4,'device','Device','',1,1)");
+    (1,'one','Agent One','one@example.test','1001',1,0),(2,'two','Agent Two','two@example.test','1002',1,0),
+    (3,'three','Outside','three@example.test','1003',1,0),(4,'device','Device','','1004',1,1)");
 foreach (explode(';', (string) file_get_contents(dirname(__DIR__) . '/schema.sql')) as $sql) {
     if (trim($sql) !== '') {
         $db->exec($sql);
@@ -168,4 +168,66 @@ try {
 checkTelegram($inbox->attachment('100', 1, $attachment, $media)['mime'] === 'application/pdf', 'content inspected');
 $inbox->attachment('100', 2, $attachment, $media);
 checkTelegram($count === 1, 'authenticated attachment cached');
+
+if (!class_exists('PluginChat', false)) {
+    final class PluginChat
+    {
+        /** @var list<array{0: string, 1: string, 2: string, 3: string}> */
+        public static array $sent = [];
+        public static bool $refuse = false;
+
+        public static function notice(string $slug, string $extension, string $text, string $focus = ''): bool
+        {
+            if (self::$refuse) {
+                throw new RuntimeException('chat.notice refused');
+            }
+            self::$sent[] = [$slug, $extension, $text, $focus];
+            return true;
+        }
+    }
+}
+
+// Chat & mobile push notices (PluginChat::notice, AiPBX 1.87+)
+PluginChat::$sent = [];
+$pushUpdate = ['message' => ['message_id' => 20, 'chat' => ['id' => 41234567890, 'type' => 'private'],
+    'from' => ['id' => 41234567890, 'first_name' => 'Fixture', 'last_name' => 'Customer', 'is_bot' => false],
+    'date' => time(), 'text' => 'Need callback']];
+$inbox->receive('100', $pushUpdate, false, true);
+$sentExts = array_column(PluginChat::$sent, 1);
+sort($sentExts);
+checkTelegram($sentExts === ['1001', '1002'], 'queued incoming notifies only active non-device agents');
+checkTelegram(PluginChat::$sent[0][0] === 'telegram' && PluginChat::$sent[0][2] === 'Fixture Customer: Need callback'
+    && PluginChat::$sent[0][3] === (string) $id, 'notice payload carries sender, preview, and thread focus');
+
+PluginChat::$sent = [];
+$inbox->receive('100', $pushUpdate, false, true);
+checkTelegram(PluginChat::$sent === [], 'duplicate Telegram update does not resend chat notice');
+
+$inbox->change('100', 1, $id, 'claim', 0, '', false, true);
+PluginChat::$sent = [];
+$pushUpdate['message']['message_id'] = 21;
+$pushUpdate['message']['text'] = 'Assigned reply';
+$inbox->receive('100', $pushUpdate, false, true);
+checkTelegram(count(PluginChat::$sent) === 1 && PluginChat::$sent[0][1] === '1001', 'assigned thread notifies only owner');
+
+PluginChat::$sent = [];
+$inbox->change('100', 1, $id, 'transfer', 2, 'Handoff note', false, true);
+checkTelegram(count(PluginChat::$sent) === 1 && PluginChat::$sent[0][1] === '1002'
+    && str_contains(PluginChat::$sent[0][2], 'Transferred:') && str_contains(PluginChat::$sent[0][2], 'Handoff note')
+    && PluginChat::$sent[0][3] === (string) $id, 'transfer notifies only target with note');
+
+PluginChat::$sent = [];
+$pushUpdate['message']['message_id'] = 22;
+$inbox->receive('100', $pushUpdate, false, false);
+checkTelegram(PluginChat::$sent === [], 'chatNotify=false suppresses chat notices');
+
+PluginChat::$sent = [];
+PluginChat::$refuse = true;
+$pushUpdate['message']['message_id'] = 23;
+$pushUpdate['message']['text'] = 'Persisted despite refusal';
+$inbox->receive('100', $pushUpdate, false, true);
+PluginChat::$refuse = false;
+$afterRefusal = $inbox->poll('100', 2, 0, $id, 0)['messages'];
+checkTelegram(end($afterRefusal)['body'] === 'Persisted despite refusal', 'PluginChat exception never blocks Telegram receipt');
+
 echo "Telegram webhook, concurrency, bot isolation, delivery and attachment tests passed.\n";

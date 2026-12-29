@@ -54,7 +54,9 @@ return static function (string $slug, array $settings, array $user): array {
                 return ['json' => ['success' => false, 'error' => 'Read-only accounts cannot modify conversations.']];
             }
             $inbox->change($userId, $id, $action, (int) ($_POST['target'] ?? 0),
-                WhatsAppInbox::string($_POST['note'] ?? ''), (string) ($settings['email_notify'] ?? '0') === '1');
+                WhatsAppInbox::string($_POST['note'] ?? ''),
+                (string) ($settings['email_notify'] ?? '0') === '1',
+                (string) ($settings['chat_notices'] ?? '1') === '1');
             return ['json' => ['success' => true]];
         }
         if ($action === 'send') {

@@ -98,6 +98,11 @@ return static function (string $slug, array $settings): array {
                 PluginManager::setSetting(Sms::SLUG, 'email_notify', $enabled, false);
                 return ['message' => $enabled === '1' ? 'Email notifications enabled.' : 'Email notifications disabled.'];
 
+            case 'save_chat_notices':
+                $enabled = !empty($_POST['chat_notices']) ? '1' : '0';
+                PluginManager::setSetting(Sms::SLUG, 'chat_notices', $enabled, false);
+                return ['message' => $enabled === '1' ? 'Chat & mobile push notifications enabled.' : 'Chat & mobile push notifications disabled.'];
+
             case 'save_number':
                 Sms::saveNumber((int) ($_POST['number_id'] ?? 0), (string) ($_POST['number'] ?? ''), (string) ($_POST['provider'] ?? ''),
                     trim((string) ($_POST['label'] ?? '')), (array) ($_POST['user_ids'] ?? []));

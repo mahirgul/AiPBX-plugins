@@ -89,7 +89,11 @@ return static function (string $path, array $settings): void {
     }
     try {
         $batches = is_array($parsed['batches'] ?? null) ? $parsed['batches'] : [];
-        (new WhatsAppInbox(getDB()))->ingestBatches($batches, (string) ($settings['email_notify'] ?? '0') === '1');
+        (new WhatsAppInbox(getDB()))->ingestBatches(
+            $batches,
+            (string) ($settings['email_notify'] ?? '0') === '1',
+            (string) ($settings['chat_notices'] ?? '1') === '1'
+        );
         echo 'OK';
     } catch (Throwable $error) {
         // A public caller cannot trigger core plugin Safe Mode or receive a database error.

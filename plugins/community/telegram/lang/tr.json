@@ -4,5 +4,6 @@
   "user_page.label": "Telegram",
   "settings.bot_token.label": "BotFather belirteci",
   "settings.webhook_secret.label": "Webhook sırrı (16–256 harf, rakam, alt çizgi veya tire)",
-  "settings.email_notify.label": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder"
+  "settings.email_notify.label": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder",
+  "settings.chat_notices.label": "Gelen mesajlar ve devirler için sohbet ve mobil push bildirimi gönder"
 }

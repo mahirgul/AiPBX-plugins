@@ -3,6 +3,7 @@
   "description": "Text messages on your numbers through Twilio, Vonage, Plivo, Telnyx, Bandwidth, Sinch, VoIP.ms, BulkVS or Openapi.com. The users a number is given to read and answer them. Needs AiPBX 1.71 or newer.",
   "user_page.label": "Messages",
   "settings.email_notify.label": "E-mail a number's users when a message arrives (at most one mail per conversation in 10 minutes)",
+  "settings.chat_notices.label": "Send chat & mobile push notices when a message arrives",
   "settings.twilio_account_sid.label": "Twilio: Account SID",
   "settings.twilio_auth_token.label": "Twilio: Auth Token (also checks Twilio's signature)",
   "settings.vonage_api_key.label": "Vonage: API key",

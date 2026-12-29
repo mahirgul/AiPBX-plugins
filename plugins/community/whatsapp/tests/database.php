@@ -14,10 +14,10 @@ $connect = static fn(): PDO => new PDO($dsn, getenv('WA_TEST_USER') ?: 'root', g
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $db = $connect();
 $db->exec("CREATE TABLE sys_users (id INT PRIMARY KEY, username VARCHAR(40), full_name VARCHAR(80),
-    email VARCHAR(90), is_active TINYINT, is_device TINYINT DEFAULT 0)");
+    email VARCHAR(90), extension VARCHAR(32) DEFAULT '', is_active TINYINT, is_device TINYINT DEFAULT 0)");
 $db->exec("INSERT INTO sys_users VALUES
-    (1,'one','Agent One','one@example.test',1,0),(2,'two','Agent Two','two@example.test',1,0),
-    (3,'three','Other Agent','three@example.test',1,0)");
+    (1,'one','Agent One','one@example.test','1001',1,0),(2,'two','Agent Two','two@example.test','1002',1,0),
+    (3,'three','Other Agent','three@example.test','1003',1,0)");
 foreach (explode(';', (string) file_get_contents(dirname(__DIR__) . '/schema.sql')) as $sql) {
     if (trim($sql) !== '') {
         $db->exec($sql);
@@ -146,4 +146,60 @@ try {
 }
 waCheck($inbox->attachment(1, $attachment, $media)['mime'] === 'application/pdf', 'Meta attachment validated');
 waCheck($inbox->attachment(2, $attachment, $media)['data'] === $pdf && $downloads === 1, 'validated attachment cached');
+
+if (!class_exists('PluginChat', false)) {
+    final class PluginChat
+    {
+        /** @var list<array{0: string, 1: string, 2: string, 3: string}> */
+        public static array $sent = [];
+        public static bool $refuse = false;
+
+        public static function notice(string $slug, string $extension, string $text, string $focus = ''): bool
+        {
+            if (self::$refuse) {
+                throw new RuntimeException('chat.notice refused');
+            }
+            self::$sent[] = [$slug, $extension, $text, $focus];
+            return true;
+        }
+    }
+}
+
+// Chat & mobile push notices (PluginChat::notice, AiPBX 1.87+)
+PluginChat::$sent = [];
+$pushEvent = ['id' => 'wamid.push1', 'from' => '15557654321', 'timestamp' => (string) time(),
+    'type' => 'text', 'text' => ['body' => 'Need help']];
+$inbox->inbound($number, $pushEvent, 'Jane Doe', false, true);
+$sentExts = array_column(PluginChat::$sent, 1);
+sort($sentExts);
+waCheck($sentExts === ['1001', '1002'], 'unassigned inbound notifies all number agents');
+waCheck(PluginChat::$sent[0][0] === 'whatsapp' && PluginChat::$sent[0][2] === 'Jane Doe: Need help'
+    && PluginChat::$sent[0][3] === (string) $id, 'notice payload carries sender, preview, and conversation focus');
+
+PluginChat::$sent = [];
+$inbox->inbound($number, $pushEvent, 'Jane Doe', false, true);
+waCheck(PluginChat::$sent === [], 'duplicate webhook does not resend chat notice');
+
+$inbox->change(1, $id, 'claim', 0, '', false, true);
+PluginChat::$sent = [];
+$inbox->inbound($number, array_replace($pushEvent, ['id' => 'wamid.push2', 'text' => ['body' => 'Follow up']]), 'Jane Doe', false, true);
+waCheck(count(PluginChat::$sent) === 1 && PluginChat::$sent[0][1] === '1001', 'assigned thread notifies only owner agent');
+
+PluginChat::$sent = [];
+$inbox->change(1, $id, 'transfer', 2, 'Please take over', false, true);
+waCheck(count(PluginChat::$sent) === 1 && PluginChat::$sent[0][1] === '1002'
+    && str_contains(PluginChat::$sent[0][2], 'Transferred:') && str_contains(PluginChat::$sent[0][2], 'Please take over')
+    && PluginChat::$sent[0][3] === (string) $id, 'transfer notifies only target agent with note');
+
+PluginChat::$sent = [];
+$inbox->inbound($number, array_replace($pushEvent, ['id' => 'wamid.push3']), 'Jane Doe', false, false);
+waCheck(PluginChat::$sent === [], 'chatNotify=false suppresses chat notices');
+
+PluginChat::$sent = [];
+PluginChat::$refuse = true;
+$inbox->inbound($number, array_replace($pushEvent, ['id' => 'wamid.push4', 'text' => ['body' => 'Still saved']]), 'Jane Doe', false, true);
+PluginChat::$refuse = false;
+$allMsgs = $inbox->poll(2, 0, $id, 0)['messages'];
+waCheck(end($allMsgs)['body'] === 'Still saved', 'PluginChat exception never blocks message persistence');
+
 echo "WhatsApp MySQL workflow tests passed.\n";

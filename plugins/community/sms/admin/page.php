@@ -90,6 +90,7 @@ foreach ($providers as $id => $class) {
 
 $configuredProviders = array_filter($providerCatalog, static fn(array $item): bool => $item['configured']);
 $emailNotify = (($settings['email_notify'] ?? '1') === '1');
+$chatNotices = (($settings['chat_notices'] ?? '1') === '1');
 
 $pluginHideSettingsTab = true;
 $pluginDefaultTab = 'sms-providers';
@@ -101,15 +102,26 @@ $pluginTabs = [
 ?>
 <section id="sms-providers" class="u-pt-16 u-mb-20">
     <div class="u-flex-between u-wrap u-gap-12 u-mb-16">
-        <form method="post" action="/plugins/sms#sms-providers" class="u-d-inline-flex u-ai-center u-gap-8 u-m-0 no-dirty-track">
-            <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
-            <input type="hidden" name="sms_action" value="save_email_notify">
-            <label class="u-check-label u-m-0">
-                <input type="checkbox" name="email_notify" value="1" class="u-check" <?php echo $emailNotify ? 'checked' : ''; ?> onchange="this.form.submit()">
-                <span>Email notifications</span>
-            </label>
-            <?php echo uiHint("E-mail a number's users when a message arrives (at most one mail per conversation in 10 minutes)."); ?>
-        </form>
+        <div class="u-d-flex u-wrap u-ai-center u-gap-16">
+            <form method="post" action="/plugins/sms#sms-providers" class="u-d-inline-flex u-ai-center u-gap-8 u-m-0 no-dirty-track">
+                <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                <input type="hidden" name="sms_action" value="save_email_notify">
+                <label class="u-check-label u-m-0">
+                    <input type="checkbox" name="email_notify" value="1" class="u-check" <?php echo $emailNotify ? 'checked' : ''; ?> onchange="this.form.submit()">
+                    <span>Email notifications</span>
+                </label>
+                <?php echo uiHint("E-mail a number's users when a message arrives (at most one mail per conversation in 10 minutes)."); ?>
+            </form>
+            <form method="post" action="/plugins/sms#sms-providers" class="u-d-inline-flex u-ai-center u-gap-8 u-m-0 no-dirty-track">
+                <input type="hidden" name="csrf_token" value="<?php echo $h($csrf_token); ?>">
+                <input type="hidden" name="sms_action" value="save_chat_notices">
+                <label class="u-check-label u-m-0">
+                    <input type="checkbox" name="chat_notices" value="1" class="u-check" <?php echo $chatNotices ? 'checked' : ''; ?> onchange="this.form.submit()">
+                    <span>Chat &amp; mobile push</span>
+                </label>
+                <?php echo uiHint("Send an in-app chat notice and mobile push notification to a number's users when a message arrives."); ?>
+            </form>
+        </div>
         <button type="button" class="btn btn-primary btn-sm" id="smsAddProviderBtn">
             <i class="fas fa-plus" aria-hidden="true"></i> Add Provider
         </button>

@@ -19,6 +19,7 @@ final class Sms
     public const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
     public const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024;
     private const MAX_BODY_BYTES = 65535; // MariaDB TEXT, including UTF-8 bytes.
+    private const MAX_PUSH_AGENTS = 25;
 
     /** @return array<string, class-string<SmsProvider>> id => class, in the order shown */
     public static function providers(): array
@@ -369,6 +370,9 @@ final class Sms
             if (($settings['email_notify'] ?? '1') === '1') {
                 self::notify($numberId, $messageId, $from, $text, count($media));
             }
+            if (($settings['chat_notices'] ?? '1') === '1') {
+                self::chatNotify($numberId, $from, $text, count($media));
+            }
             $new++;
         }
         return $new;
@@ -425,6 +429,66 @@ final class Sms
             }
         } catch (\Throwable $e) {
             error_log('sms plugin: notify: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Best-effort chat & mobile push delivery via core PluginChat::notice() (AiPBX 1.87+).
+     * Always runs after message commit; never throws into webhook handlers.
+     */
+    private static function chatNotify(int $numberId, string $from, string $text, int $media): void
+    {
+        if (!class_exists('PluginChat') && class_exists('PluginManager', false)) {
+            $coreChat = dirname((string) (new \ReflectionClass('PluginManager'))->getFileName()) . '/PluginChat.php';
+            if (is_file($coreChat)) {
+                require_once $coreChat;
+            }
+        }
+        if (!class_exists('PluginChat')) {
+            return;
+        }
+        try {
+            $db = getDB();
+            $st = $db->prepare(
+                "SELECT DISTINCT u.extension FROM plg_sms_access a
+                 JOIN sys_users u ON u.id = a.user_id
+                 WHERE a.number_id = ? AND u.is_active = 1 AND COALESCE(u.is_device, 0) = 0
+                   AND u.extension <> ''
+                 LIMIT " . self::MAX_PUSH_AGENTS
+            );
+            $st->execute([$numberId]);
+            $exts = [];
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $rawExt) {
+                $ext = trim((string) $rawExt);
+                if (preg_match('/^[0-9]{2,16}$/D', $ext) === 1) {
+                    $exts[] = $ext;
+                }
+            }
+            if ($exts === []) {
+                return;
+            }
+            $name = self::contacts($numberId)[$from] ?? '';
+            $sender = $name !== '' ? $name : $from;
+            $body = trim((string) preg_replace('/\s+/u', ' ', str_replace("\0", '', $text)));
+            if ($media > 0) {
+                $tag = $media === 1 ? '[1 attachment]' : "[{$media} attachments]";
+                $body = $body !== '' ? "{$body} {$tag}" : $tag;
+            }
+            if ($body === '') {
+                $body = '[Message]';
+            }
+            $noticeText = mb_substr("{$sender}: {$body}", 0, 250);
+            $digits = ltrim($from, '+');
+            $focus = preg_match('/^[0-9]{4,16}$/D', $digits) === 1 ? "{$numberId}:{$digits}" : '';
+            foreach ($exts as $ext) {
+                try {
+                    PluginChat::notice(self::SLUG, $ext, $noticeText, $focus);
+                } catch (\Throwable) {
+                    // Missing chat.notice scope, stopped chat daemon, or muted user must never affect SMS receipt.
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('sms plugin: chatNotify: ' . $e->getMessage());
         }
     }
 

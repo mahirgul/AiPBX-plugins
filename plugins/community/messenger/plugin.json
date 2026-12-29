@@ -5,8 +5,8 @@
         "en": "Facebook Messenger",
         "tr": "Facebook Messenger"
     },
-    "version": "0.1.5",
-    "requires_aipbx": "1.82.39",
+    "version": "0.1.6",
+    "requires_aipbx": "1.87.0",
     "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/messenger",
     "type": "community",
@@ -26,7 +26,9 @@
         "plg_msg_clock",
         "plg_msg_notices"
     ],
-    "scopes": [],
+    "scopes": [
+        "chat.notice"
+    ],
     "service": {
         "runtime": "php",
         "entry": "service/runner.php",
@@ -125,6 +127,16 @@
             "label_i18n": {
                 "en": "Email agents about new queue items and transfers",
                 "tr": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder"
+            }
+        },
+        {
+            "key": "chat_notices",
+            "type": "boolean",
+            "default": "1",
+            "label": "Send chat & mobile push notifications for incoming messages and transfers",
+            "label_i18n": {
+                "en": "Send chat & mobile push notifications for incoming messages and transfers",
+                "tr": "Gelen mesajlar ve devirler için sohbet ve mobil push bildirimi gönder"
             }
         }
     ]

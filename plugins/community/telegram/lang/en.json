@@ -4,5 +4,6 @@
   "user_page.label": "Telegram",
   "settings.bot_token.label": "BotFather token",
   "settings.webhook_secret.label": "Webhook secret (16–256 letters, digits, underscores or hyphens)",
-  "settings.email_notify.label": "Email agents about new queue items and transfers"
+  "settings.email_notify.label": "Email agents about new queue items and transfers",
+  "settings.chat_notices.label": "Send chat & mobile push notifications for incoming messages and transfers"
 }

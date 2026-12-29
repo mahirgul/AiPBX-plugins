@@ -1,8 +1,8 @@
 {
     "slug": "telegram",
     "name": "Telegram Inbox",
-    "version": "0.4.6",
-    "requires_aipbx": "1.82.39",
+    "version": "0.4.7",
+    "requires_aipbx": "1.87.0",
     "author": "AiPBX Official Team",
     "author_url": "https://github.com/mahirgul/aipbx-plugins/tree/main/plugins/community/telegram",
     "type": "community",
@@ -19,7 +19,9 @@
         "plg_tg_media",
         "plg_tg_notices"
     ],
-    "scopes": [],
+    "scopes": [
+        "chat.notice"
+    ],
     "service": {
         "runtime": "php",
         "entry": "service/runner.php",
@@ -64,6 +66,12 @@
             "type": "boolean",
             "default": "0",
             "label": "Email agents about new queue items and transfers"
+        },
+        {
+            "key": "chat_notices",
+            "type": "boolean",
+            "default": "1",
+            "label": "Send chat & mobile push notifications for incoming messages and transfers"
         }
     ]
 }

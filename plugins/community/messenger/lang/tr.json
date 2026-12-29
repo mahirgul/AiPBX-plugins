@@ -7,5 +7,6 @@
   "settings.page_access_token.label": "Sayfa erişim belirteci",
   "settings.graph_version.label": "Graph API sürümü",
   "settings.auto_unassign_hours.label": "Etkin olmayan konuşmaları bu kadar saat sonra kuyruğa bırak (0 kapatır)",
-  "settings.email_notify.label": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder"
+  "settings.email_notify.label": "Yeni kuyruk kayıtları ve devirler için ajanlara e-posta gönder",
+  "settings.chat_notices.label": "Gelen mesajlar ve devirler için sohbet ve mobil push bildirimi gönder"
 }

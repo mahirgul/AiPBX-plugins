@@ -10,7 +10,9 @@ final class WhatsAppConflict extends RuntimeException
 
 final class WhatsAppInbox
 {
+    private const SLUG = 'whatsapp';
     private const RECEIPTS = [1 => 'sent', 2 => 'failed', 3 => 'delivered', 4 => 'read'];
+    private const MAX_PUSH_AGENTS = 25;
 
     public function __construct(private PDO $db)
     {
@@ -89,11 +91,76 @@ final class WhatsAppInbox
     }
 
     private ?bool $deviceColumn = null;
+    private ?bool $extensionColumn = null;
 
     private function deviceFilter(string $alias = ''): string
     {
         $this->deviceColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'is_device'")->fetchColumn();
         return $this->deviceColumn ? ' AND ' . $alias . 'is_device=0' : '';
+    }
+
+    private function hasExtensionColumn(): bool
+    {
+        $this->extensionColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'extension'")->fetchColumn();
+        return $this->extensionColumn;
+    }
+
+    /**
+     * @param list<int> $userIds
+     * @return list<string>
+     */
+    private function extensionsForUsers(array $userIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), static fn (int $v): bool => $v > 0)));
+        if ($ids === [] || !$this->hasExtensionColumn()) {
+            return [];
+        }
+        $ids = array_slice($ids, 0, self::MAX_PUSH_AGENTS);
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $rows = $this->rows(
+            "SELECT DISTINCT extension FROM sys_users WHERE id IN ({$placeholders}) AND is_active=1" . $this->deviceFilter(),
+            $ids
+        );
+        $exts = [];
+        foreach ($rows as $row) {
+            $ext = trim((string) ($row['extension'] ?? ''));
+            if (preg_match('/^[0-9]{2,16}$/D', $ext) === 1) {
+                $exts[] = $ext;
+            }
+        }
+        return $exts;
+    }
+
+    /**
+     * Best-effort chat & mobile push delivery via core PluginChat::notice() (AiPBX 1.87+).
+     * Always called AFTER transaction commit; never throws into webhook/action handlers.
+     *
+     * @param list<int> $userIds
+     */
+    private function sendChatNotices(array $userIds, string $text, int $conversationId): void
+    {
+        if (!class_exists('PluginChat') && class_exists('PluginManager', false)) {
+            $coreChat = dirname((string) (new ReflectionClass('PluginManager'))->getFileName()) . '/PluginChat.php';
+            if (is_file($coreChat)) {
+                require_once $coreChat;
+            }
+        }
+        if (!class_exists('PluginChat')) {
+            return;
+        }
+        $clean = trim((string) preg_replace('/\s+/u', ' ', str_replace("\0", '', $text)));
+        if ($clean === '') {
+            return;
+        }
+        $clean = mb_substr($clean, 0, 250);
+        $focus = $conversationId > 0 ? (string) $conversationId : '';
+        foreach ($this->extensionsForUsers($userIds) as $ext) {
+            try {
+                PluginChat::notice(self::SLUG, $ext, $clean, $focus);
+            } catch (Throwable) {
+                // Missing chat.notice scope, stopped chat daemon, or muted user must never affect inbox writes.
+            }
+        }
     }
 
     public function users(): array
@@ -196,9 +263,10 @@ final class WhatsAppInbox
             VALUES (?,?,?,?,?,UTC_TIMESTAMP(),?)', [$id, $actor, $event, $target, $note, $revision]);
     }
 
-    public function change(int $user, int $id, string $action, int $target, string $note, bool $notify): void
+    public function change(int $user, int $id, string $action, int $target, string $note, bool $notify, bool $chatNotify = false): void
     {
-        $this->transaction(function () use ($user, $id, $action, $target, $note, $notify): void {
+        $pushInfo = null;
+        $this->transaction(function () use ($user, $id, $action, $target, $note, $notify, $chatNotify, &$pushInfo): void {
             $thread = $this->thread($user, $id, true);
             if (!$thread) {
                 throw new WhatsAppError('Conversation not found.');
@@ -217,9 +285,18 @@ final class WhatsAppInbox
                 if ($target === $user || !in_array($target, array_map('intval', array_column($this->agents((int) $thread['number_id']), 'id')), true)) {
                     throw new WhatsAppError('Select another agent assigned to the number.');
                 }
-                $this->assign($id, $user, $target, 'transferred', mb_substr($note, 0, 500), $this->revision());
+                $cleanNote = mb_substr($note, 0, 500);
+                $this->assign($id, $user, $target, 'transferred', $cleanNote, $this->revision());
                 if ($notify) {
                     $this->notice($id, $target);
+                }
+                if ($chatNotify) {
+                    $sender = trim((string) ($thread['customer_name'] ?? ''));
+                    if ($sender === '') {
+                        $sender = '+' . (string) ($thread['customer_wa_id'] ?? '');
+                    }
+                    $summary = 'Transferred: ' . $sender . ($cleanNote !== '' ? ' — ' . $cleanNote : '');
+                    $pushInfo = ['users' => [$target], 'text' => $summary, 'id' => $id];
                 }
                 return;
             }
@@ -227,6 +304,9 @@ final class WhatsAppInbox
                 $this->assign($id, $user, null, $action === 'close' ? 'closed' : 'released', '', $this->revision());
             }
         });
+        if ($pushInfo !== null) {
+            $this->sendChatNotices($pushInfo['users'], $pushInfo['text'], $pushInfo['id']);
+        }
     }
 
     private function notice(int $conversation, int $user): void
@@ -253,7 +333,7 @@ final class WhatsAppInbox
             ?? throw new WhatsAppError('Could not open the conversation.');
     }
 
-    public function inbound(array $number, array $message, string $name, bool $notify): void
+    public function inbound(array $number, array $message, string $name, bool $notify, bool $chatNotify = false): void
     {
         $providerId = $message['id'] ?? '';
         if (!WhatsAppClient::validMessageId($providerId)) {
@@ -283,7 +363,8 @@ final class WhatsAppInbox
         $stamp = is_scalar($stamp) && ctype_digit((string) $stamp) && (int) $stamp > 0 ? min((int) $stamp, time()) : time();
         $at = gmdate('Y-m-d H:i:s', $stamp);
         $numberId = (int) $number['id'];
-        $this->transaction(function () use ($numberId, $peer, $providerId, $type, $body, $media, $filename, $name, $at, $notify): void {
+        $pushInfo = null;
+        $this->transaction(function () use ($numberId, $peer, $providerId, $type, $body, $media, $filename, $name, $at, $notify, $chatNotify, &$pushInfo): void {
             if (!$this->row('SELECT id FROM plg_wa_numbers WHERE id=? AND enabled=1 FOR UPDATE', [$numberId])
                 || $this->row('SELECT id FROM plg_wa_messages WHERE wa_message_id=?', [$providerId])) {
                 return;
@@ -301,12 +382,31 @@ final class WhatsAppInbox
                 last_message_at=GREATEST(COALESCE(last_message_at,?),?), last_customer_msg_at=GREATEST(COALESCE(last_customer_msg_at,?),?),
                 customer_name=IF(?='',customer_name,?),unread_count=unread_count+1,revision=? WHERE id=?",
                 [$at, $preview, $at, $at, $at, $at, $name, mb_substr($name, 0, 160), $rev, $id]);
+            $agents = null;
             if ($notify && $thread['status'] !== 'assigned') {
-                foreach ($this->agents($numberId) as $agent) {
+                $agents = $this->agents($numberId);
+                foreach ($agents as $agent) {
                     $this->notice($id, (int) $agent['id']);
                 }
             }
+            if ($chatNotify) {
+                if ($thread['status'] === 'assigned' && (int) ($thread['assigned_user_id'] ?? 0) > 0) {
+                    $targets = [(int) $thread['assigned_user_id']];
+                } else {
+                    $agents ??= $this->agents($numberId);
+                    $targets = array_map('intval', array_column($agents, 'id'));
+                }
+                $sender = trim($name !== '' ? $name : (string) ($thread['customer_name'] ?? ''));
+                if ($sender === '') {
+                    $sender = '+' . $peer;
+                }
+                $textPreview = $body !== '' ? $body : '[' . ucfirst($type) . ']';
+                $pushInfo = ['users' => $targets, 'text' => $sender . ': ' . $textPreview, 'id' => $id];
+            }
         });
+        if ($pushInfo !== null) {
+            $this->sendChatNotices($pushInfo['users'], $pushInfo['text'], $pushInfo['id']);
+        }
     }
 
     public function receipt(int $number, array $status): void
@@ -596,7 +696,7 @@ final class WhatsAppInbox
             'messages' => $messages, 'events' => $events, 'numbers' => $this->numbers($user)];
     }
 
-    public function ingestBatches(array $batches, bool $notify): void
+    public function ingestBatches(array $batches, bool $notify, bool $chatNotify = false): void
     {
         foreach ($batches as $batch) {
             if (!is_array($batch)) {
@@ -615,9 +715,9 @@ final class WhatsAppInbox
                     continue;
                 }
                 if (isset($item['message']) && is_array($item['message'])) {
-                    $this->inbound($number, $item['message'], is_string($item['name'] ?? null) ? $item['name'] : '', $notify);
+                    $this->inbound($number, $item['message'], is_string($item['name'] ?? null) ? $item['name'] : '', $notify, $chatNotify);
                 } else {
-                    $this->inbound($number, $item, '', $notify);
+                    $this->inbound($number, $item, '', $notify, $chatNotify);
                 }
             }
             foreach (is_array($batch['receipts'] ?? null) ? $batch['receipts'] : [] as $status) {
@@ -628,12 +728,12 @@ final class WhatsAppInbox
         }
     }
 
-    public function webhook(array $payload, bool $notify): void
+    public function webhook(array $payload, bool $notify, bool $chatNotify = false): void
     {
         if (!class_exists('WhatsAppWebhook', false)) {
             require_once __DIR__ . '/Webhook.php';
         }
-        $this->ingestBatches(WhatsAppWebhook::extractBatches($payload), $notify);
+        $this->ingestBatches(WhatsAppWebhook::extractBatches($payload), $notify, $chatNotify);
     }
 
     public function maintain(int $hours): void

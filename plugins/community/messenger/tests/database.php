@@ -14,10 +14,10 @@ $connect = static fn(): PDO => new PDO($dsn, getenv('MSG_TEST_USER') ?: 'root', 
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $db = $connect();
 $db->exec("CREATE TABLE sys_users (id INT PRIMARY KEY, username VARCHAR(40), full_name VARCHAR(80),
-    email VARCHAR(90), is_active TINYINT, is_device TINYINT DEFAULT 0)");
+    email VARCHAR(90), extension VARCHAR(32) DEFAULT '', is_active TINYINT, is_device TINYINT DEFAULT 0)");
 $db->exec("INSERT INTO sys_users VALUES
-    (1,'one','Agent One','one@example.test',1,0),(2,'two','Agent Two','two@example.test',1,0),
-    (3,'three','Other Agent','three@example.test',1,0)");
+    (1,'one','Agent One','one@example.test','1001',1,0),(2,'two','Agent Two','two@example.test','1002',1,0),
+    (3,'three','Other Agent','three@example.test','1003',1,0)");
 foreach (explode(';', (string) file_get_contents(dirname(__DIR__) . '/schema.sql')) as $sql) {
     if (trim($sql) !== '') {
         $db->exec($sql);
@@ -149,4 +149,73 @@ try {
 }
 msgCheck($inbox->attachment(1, $attachment, $media)['mime'] === 'application/pdf', 'Meta attachment validated');
 msgCheck($inbox->attachment(2, $attachment, $media)['data'] === $pdf && $downloads === 1, 'validated attachment cached');
+
+if (!class_exists('PluginChat', false)) {
+    final class PluginChat
+    {
+        /** @var list<array{0: string, 1: string, 2: string, 3: string}> */
+        public static array $sent = [];
+        public static bool $refuse = false;
+
+        public static function notice(string $slug, string $extension, string $text, string $focus = ''): bool
+        {
+            if (self::$refuse) {
+                throw new RuntimeException('chat.notice refused');
+            }
+            self::$sent[] = [$slug, $extension, $text, $focus];
+            return true;
+        }
+    }
+}
+
+// Chat & mobile push notices (PluginChat::notice, AiPBX 1.87+)
+PluginChat::$sent = [];
+$pushWebhook = [
+    'object' => 'page',
+    'entry'  => [[
+        'id'        => '101',
+        'messaging' => [[
+            'sender'    => ['id' => '999000111'],
+            'recipient' => ['id' => '101'],
+            'timestamp' => time() * 1000,
+            'message'   => ['mid' => 'm_push1', 'text' => 'Messenger inquiry'],
+        ]],
+    ]],
+];
+$inbox->webhook($pushWebhook, false, true);
+$sentExts = array_column(PluginChat::$sent, 1);
+sort($sentExts);
+msgCheck($sentExts === ['1001', '1002'], 'unassigned inbound notifies all page agents');
+msgCheck(PluginChat::$sent[0][0] === 'messenger' && str_contains(PluginChat::$sent[0][2], 'Messenger inquiry')
+    && PluginChat::$sent[0][3] === (string) $id, 'notice payload carries preview and conversation focus');
+
+PluginChat::$sent = [];
+$inbox->webhook($pushWebhook, false, true);
+msgCheck(PluginChat::$sent === [], 'duplicate webhook does not resend chat notice');
+
+$inbox->change(1, $id, 'claim', 0, '', false, true);
+PluginChat::$sent = [];
+$pushWebhook['entry'][0]['messaging'][0]['message'] = ['mid' => 'm_push2', 'text' => 'Second msg'];
+$inbox->webhook($pushWebhook, false, true);
+msgCheck(count(PluginChat::$sent) === 1 && PluginChat::$sent[0][1] === '1001', 'assigned thread notifies only owner');
+
+PluginChat::$sent = [];
+$inbox->change(1, $id, 'transfer', 2, 'Billing handoff', false, true);
+msgCheck(count(PluginChat::$sent) === 1 && PluginChat::$sent[0][1] === '1002'
+    && str_contains(PluginChat::$sent[0][2], 'Transferred:') && str_contains(PluginChat::$sent[0][2], 'Billing handoff')
+    && PluginChat::$sent[0][3] === (string) $id, 'transfer notifies only target with note');
+
+PluginChat::$sent = [];
+$pushWebhook['entry'][0]['messaging'][0]['message'] = ['mid' => 'm_push3', 'text' => 'Quiet'];
+$inbox->webhook($pushWebhook, false, false);
+msgCheck(PluginChat::$sent === [], 'chatNotify=false suppresses chat notices');
+
+PluginChat::$sent = [];
+PluginChat::$refuse = true;
+$pushWebhook['entry'][0]['messaging'][0]['message'] = ['mid' => 'm_push4', 'text' => 'Saved anyway'];
+$inbox->webhook($pushWebhook, false, true);
+PluginChat::$refuse = false;
+$afterMsgs = $inbox->poll(2, 0, $id, 0)['messages'];
+msgCheck(end($afterMsgs)['body'] === 'Saved anyway', 'PluginChat exception never blocks Messenger persistence');
+
 echo "Messenger MySQL workflow tests passed.\n";

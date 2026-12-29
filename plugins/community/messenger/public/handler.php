@@ -89,7 +89,11 @@ return static function (string $path, array $settings): void {
     }
     try {
         $batches = is_array($parsed['batches'] ?? null) ? $parsed['batches'] : [];
-        (new MessengerInbox(getDB()))->ingestBatches($batches, (string) ($settings['email_notify'] ?? '0') === '1');
+        (new MessengerInbox(getDB()))->ingestBatches(
+            $batches,
+            (string) ($settings['email_notify'] ?? '0') === '1',
+            (string) ($settings['chat_notices'] ?? '1') === '1'
+        );
         echo 'OK';
     } catch (Throwable $error) {
         error_log('messenger webhook delivery failed (' . get_class($error) . ')');

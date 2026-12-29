@@ -158,6 +158,7 @@ jobs:
           php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("SMS_TEST_USER"), getenv("SMS_TEST_PASSWORD")); $db->exec("CREATE DATABASE upgrade_test CHARACTER SET utf8mb4");'
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" PLUGIN_UPGRADE_DSN="mysql:host=127.0.0.1;dbname=upgrade_test;charset=utf8mb4" PLUGIN_UPGRADE_USER="$SMS_TEST_USER" PLUGIN_UPGRADE_PASSWORD="$SMS_TEST_PASSWORD" php scripts/tests/plugin-upgrade-paths.php
           python3 plugins/community/wss-voice-bridge/tests/bridge_test.py
+          php scripts/tests/build-catalog-hygiene.php
   publish:
     needs: validate
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next' || github.event_name == 'workflow_dispatch')
@@ -201,6 +202,17 @@ jobs:
                 done
                 unzip -p "dist/$asset" "$slug/public/admin.js" | cmp - "plugins/shared/inbox-admin.js"
                 unzip -p "dist/$asset" "$slug/admin/agent-picker.php" | cmp - "plugins/shared/agent-picker.php"
+                unzip -p "dist/$asset" "$slug/lib/inbox-common.php" | cmp - "plugins/shared/inbox-common.php"
+                if [ "$slug" != "telegram" ]; then
+                  unzip -p "dist/$asset" "$slug/lib/meta-inbox.php" | cmp - "plugins/shared/meta-inbox.php"
+                fi
+                ;;
+              carddav-sync|exchange-ews-sync|ldap-sync|outlook-sync|google-workspace)
+                unzip -p "dist/$asset" "$slug/lib/net-guard.php" | cmp - "plugins/shared/net-guard.php"
+                unzip -p "dist/$asset" "$slug/lib/phonebook-sync.php" | cmp - "plugins/shared/phonebook-sync.php"
+                ;;
+              zammad|cnam|helpdesk-bridge)
+                unzip -p "dist/$asset" "$slug/lib/net-guard.php" | cmp - "plugins/shared/net-guard.php"
                 ;;
             esac
           done < <(jq -r '.plugins[] | [.slug, .version, .asset, .sha256] | @tsv' dist/catalog.json)

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/net-guard.php';
+
 /**
  * AiPBX live call events -> Zammad Generic CTI (newCall, answer, hangup).
  *
@@ -18,93 +20,13 @@ final class ZammadCti
 
     public static function isPrivateLanIp(string $ip): bool
     {
-        $ip = trim($ip, '[]');
-        $packed = @inet_pton($ip);
-        if ($packed === false) {
-            return false;
-        }
-        if (strlen($packed) === 16) {
-            if ($packed === @inet_pton('fd00:ec2::254')) {
-                return false;
-            }
-            $prefix12 = substr($packed, 0, 12);
-            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
-                $packed = substr($packed, 12, 4);
-            } else {
-                return (ord($packed[0]) & 0xFE) === 0xFC;
-            }
-        }
-        if (strlen($packed) !== 4) {
-            return false;
-        }
-        $first = ord($packed[0]);
-        $second = ord($packed[1]);
-        return $first === 10
-            || ($first === 172 && $second >= 16 && $second <= 31)
-            || ($first === 192 && $second === 168);
+        return PluginNetGuard::isPrivateLanIp($ip);
     }
 
     /** Return true for loopback, link-local, cloud metadata (IMDS), unspecified, NAT64/6to4/Teredo, CGNAT, or multicast IPs. */
     public static function isBlockedIp(string $ip): bool
     {
-        $ip = trim($ip, '[]');
-        $packed = @inet_pton($ip);
-        if ($packed === false) {
-            return true;
-        }
-        if (strlen($packed) === 16) {
-            // ::/128 (unspecified), ::1/128 (loopback), AWS IPv6 IMDS (fd00:ec2::254)
-            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01"
-                || $packed === @inet_pton('fd00:ec2::254')) {
-                return true;
-            }
-            $b0 = ord($packed[0]);
-            $b1 = ord($packed[1]);
-            // fe80::/10 (link-local)
-            if ($b0 === 0xFE && ($b1 & 0xC0) === 0x80) {
-                return true;
-            }
-            // ff00::/8 (multicast)
-            if ($b0 === 0xFF) {
-                return true;
-            }
-            // NAT64 (64:ff9b::/96, 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001:0000::/32)
-            if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
-                || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01"
-                || substr($packed, 0, 2) === "\x20\x02"
-                || substr($packed, 0, 4) === "\x20\x01\x00\x00") {
-                return true;
-            }
-            // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::0.0.0.0/96)
-            $prefix12 = substr($packed, 0, 12);
-            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
-                $packed = substr($packed, 12, 4);
-            } else {
-                return false;
-            }
-        }
-        if (strlen($packed) !== 4) {
-            return true;
-        }
-        $first = ord($packed[0]);
-        $second = ord($packed[1]);
-        // 0.0.0.0/8 (unspecified), 127.0.0.0/8 (loopback)
-        if ($first === 0 || $first === 127) {
-            return true;
-        }
-        // 100.64.0.0/10 (CGNAT, includes Alibaba Cloud IMDS 100.100.100.200)
-        if ($first === 100 && ($second & 0xC0) === 64) {
-            return true;
-        }
-        // 169.254.0.0/16 (link-local / cloud metadata IMDS)
-        if ($first === 169 && $second === 254) {
-            return true;
-        }
-        // 224.0.0.0/4 (multicast) and 240.0.0.0/4 (reserved/broadcast)
-        if ($first >= 224) {
-            return true;
-        }
-        return false;
+        return PluginNetGuard::isBlockedIp($ip);
     }
 
     /** Validate the CTI endpoint copied from Zammad (Integrations → CTI (generic) → Endpoint). */
@@ -127,14 +49,13 @@ final class ZammadCti
             throw new InvalidArgumentException('Zammad CTI endpoint contains an invalid port.');
         }
         $normalizedHost = rtrim($host, '.');
-        if ($normalizedHost === 'localhost' || str_ends_with($normalizedHost, '.localhost')) {
+        if ($normalizedHost === 'localhost' || str_ends_with($normalizedHost, '.localhost') || $normalizedHost === 'localhost.localdomain') {
             throw new InvalidArgumentException('Zammad CTI endpoint cannot point to localhost.');
         }
-        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            if (self::isBlockedIp($host)) {
-                throw new InvalidArgumentException('Blocked Zammad server address.');
-            }
-        } elseif (preg_match('/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i', $normalizedHost)) {
+        if (PluginNetGuard::isLocalhostOrMetadataHost($normalizedHost) || PluginNetGuard::isNonCanonicalIpv4Host($normalizedHost)) {
+            throw new InvalidArgumentException('Blocked Zammad server address.');
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false && self::isBlockedIp($host)) {
             throw new InvalidArgumentException('Blocked Zammad server address.');
         }
         return $url;
@@ -149,57 +70,13 @@ final class ZammadCti
     public static function resolveSafeTarget(string $url, bool $allowHttp = false, ?Closure $resolver = null): array
     {
         $url = self::endpoint($url, $allowHttp);
-        $parts = parse_url($url);
-        $scheme = strtolower((string) ($parts['scheme'] ?? 'https'));
-        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
-        $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
-
-        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            if (self::isBlockedIp($host)) {
-                throw new RuntimeException('Blocked Zammad server address.');
-            }
-            if ($scheme === 'http' && !self::isPrivateLanIp($host)) {
-                throw new RuntimeException('Plain HTTP Zammad CTI is only allowed on private LAN addresses; use https://.');
-            }
-            return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $host, 'is_ip' => true];
-        }
-
-        if ($resolver !== null) {
-            $addresses = array_values(array_unique(array_map('strval', (array) $resolver($host))));
-        } else {
-            $addresses = [];
-            $records = @dns_get_record($host, DNS_A | DNS_AAAA);
-            if (is_array($records)) {
-                foreach ($records as $record) {
-                    if (isset($record['ip'])) {
-                        $addresses[] = (string) $record['ip'];
-                    }
-                    if (isset($record['ipv6'])) {
-                        $addresses[] = (string) $record['ipv6'];
-                    }
-                }
-            }
-            $v4List = @gethostbynamel($host);
-            if (is_array($v4List)) {
-                foreach ($v4List as $ip) {
-                    $addresses[] = (string) $ip;
-                }
-            }
-            $addresses = array_values(array_unique($addresses));
-        }
-
-        if ($addresses === []) {
-            throw new RuntimeException('Zammad host could not be resolved.');
-        }
-        foreach ($addresses as $ip) {
-            if (self::isBlockedIp($ip)) {
-                throw new RuntimeException('Blocked Zammad server address.');
-            }
-            if ($scheme === 'http' && !self::isPrivateLanIp($ip)) {
-                throw new RuntimeException('Plain HTTP Zammad CTI is only allowed on private LAN addresses; use https://.');
-            }
-        }
-        return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $addresses[0], 'is_ip' => false];
+        return PluginNetGuard::resolveTarget(
+            $url,
+            $resolver,
+            'Blocked Zammad server address.',
+            'Zammad host could not be resolved.',
+            'Plain HTTP Zammad CTI is only allowed on private LAN addresses; use https://.'
+        );
     }
 
     /**
@@ -393,40 +270,18 @@ final class ZammadCti
         } catch (InvalidArgumentException | RuntimeException $e) {
             return ['complete' => false, 'status' => 0, 'body' => '', 'error' => $e->getMessage()];
         }
-        $body = '';
-        $curl = curl_init($target['url']);
-        if ($curl === false) {
-            return ['complete' => false, 'status' => 0, 'body' => '', 'error' => 'HTTP client could not be initialized.'];
-        }
-        $curlOpts = [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode($params, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
-            CURLOPT_CONNECTTIMEOUT_MS => 2000,
-            CURLOPT_TIMEOUT_MS => 4000,
-            CURLOPT_NOSIGNAL => true,
-            CURLOPT_PROXY => '',
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_PROTOCOLS => $allowHttp ? (CURLPROTO_HTTPS | CURLPROTO_HTTP) : CURLPROTO_HTTPS,
-            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
-                if (strlen($body) + strlen($chunk) > self::MAX_BODY) {
-                    return 0;
-                }
-                $body .= $chunk;
-                return strlen($chunk);
-            },
-        ];
-        if (!$target['is_ip']) {
-            $pinnedIp = str_contains($target['ip'], ':') ? '[' . $target['ip'] . ']' : $target['ip'];
-            $curlOpts[CURLOPT_RESOLVE] = [$target['host'] . ':' . $target['port'] . ':' . $pinnedIp];
-        }
-        curl_setopt_array($curl, $curlOpts);
-        $complete = curl_exec($curl) !== false;
-        $out = ['complete' => $complete, 'status' => (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'body' => $body];
-        if (!$complete) {
-            $out['error'] = self::transferError(curl_errno($curl));
+        $res = PluginNetGuard::curlSend('POST', $target['url'], [
+            'headers'            => ['Content-Type: application/json', 'Accept: application/json'],
+            'body'               => json_encode($params, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'max_bytes'          => self::MAX_BODY,
+            'connect_timeout_ms' => 2000,
+            'timeout_ms'         => 4000,
+            'allow_http'         => $allowHttp,
+            'target'             => $target,
+        ]);
+        $out = ['complete' => $res['ok'], 'status' => $res['status'], 'body' => $res['body']];
+        if (!$res['ok']) {
+            $out['error'] = self::transferError($res['errno']);
         }
         return $out;
     }

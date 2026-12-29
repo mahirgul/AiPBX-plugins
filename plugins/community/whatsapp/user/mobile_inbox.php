@@ -71,38 +71,6 @@ return static function (
                 return ['_http_status' => 404, 'success' => false, 'error' => 'Conversation not found.'];
             }
             $peer = '+' . ltrim((string) ($t['customer_wa_id'] ?? ''), '+');
-            $messages = [];
-            foreach ($poll['messages'] ?? [] as $m) {
-                $hasMedia = !empty($m['has_media']);
-                $messages[] = [
-                    'id'           => (string) $m['id'],
-                    'direction'    => (string) ($m['direction'] ?? 'in'),
-                    'sender'       => (string) ($m['sender'] ?? ''),
-                    'msg_type'     => (string) ($m['msg_type'] ?? 'text'),
-                    'body'         => (string) ($m['body'] ?? ''),
-                    'filename'     => (string) ($m['filename'] ?? ''),
-                    'has_media'    => $hasMedia,
-                    'media_id'     => $hasMedia ? (string) $m['id'] : '',
-                    'status'       => (string) ($m['wa_status'] ?? 'sent'),
-                    'error_detail' => (string) ($m['error_detail'] ?? ''),
-                    'created_at'   => (string) ($m['created_at'] ?? ''),
-                ];
-            }
-            $events = [];
-            foreach ($poll['events'] ?? [] as $e) {
-                $events[] = [
-                    'id'         => (string) $e['id'],
-                    'event_type' => (string) ($e['event_type'] ?? ''),
-                    'actor'      => (string) ($e['actor'] ?? ''),
-                    'target'     => (string) ($e['target'] ?? ''),
-                    'note'       => (string) ($e['note'] ?? ''),
-                    'created_at' => (string) ($e['created_at'] ?? ''),
-                ];
-            }
-            $agents = [];
-            foreach ($t['agents'] ?? [] as $ag) {
-                $agents[] = ['id' => (int) ($ag['id'] ?? 0), 'name' => (string) ($ag['name'] ?? '')];
-            }
             return [
                 'thread' => [
                     'thread_id'        => (string) $t['id'],
@@ -116,10 +84,10 @@ return static function (
                     'last_preview'     => '',
                     'unread_count'     => 0,
                     'window_open'      => !empty($t['window_open']),
-                    'agents'           => $agents,
+                    'agents'           => PluginMobileInboxHelper::projectAgents($t['agents'] ?? []),
                 ],
-                'messages' => $messages,
-                'events'   => $events,
+                'messages' => PluginMobileInboxHelper::projectMessages($poll['messages'] ?? [], 'wa_status'),
+                'events'   => PluginMobileInboxHelper::projectEvents($poll['events'] ?? []),
             ];
         }
 
@@ -157,10 +125,7 @@ return static function (
             if ($isReadOnly) {
                 return ['_http_status' => 403, 'success' => false, 'error' => 'Read-only accounts cannot send messages.'];
             }
-            $reqId = (string) ($params['request_id'] ?? '');
-            if (!preg_match('/^[0-9a-f]{32}$/D', $reqId)) {
-                $reqId = bin2hex(random_bytes(16));
-            }
+            $reqId = PluginMobileInboxHelper::ensureRequestId($params['request_id'] ?? '');
             $template = trim((string) ($params['template'] ?? ''));
             $hasUpload = is_array($upload) && ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
             $type = $template !== '' ? 'template' : ($hasUpload ? 'media' : 'text');

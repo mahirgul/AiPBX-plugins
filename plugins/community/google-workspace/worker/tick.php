@@ -35,36 +35,18 @@ return static function (string $slug, array $settings): void {
             $every = max(5, (int) ($settings['contacts_interval_minutes'] ?? 60)) * 60;
             $last = PluginManager::kvGet($slug, 'state', 'contacts_last_run')['value'] ?? [];
             if ($contactsRequest !== null || time() - (int) ($last['at'] ?? 0) >= $every) {
-                PluginManager::kvDelete($slug, 'state', 'contacts_run_now');
-                try {
-                    $previousSource = PluginManager::kvGet($slug, 'state', 'source_fingerprint')['value'] ?? null;
-                    $currentSource = GoogleWorkspaceContacts::sourceFingerprint($settings);
-                    $incoming = GoogleWorkspaceContacts::fetch($settings);
-                    if ($currentSource !== GoogleWorkspaceContacts::sourceFingerprint(PluginManager::getAllSettings($slug))) {
-                        throw new RuntimeException('Google Workspace settings changed during the contact read. Preview or sync again.');
-                    }
-                    $approval = is_array($contactsRequest) ? ($contactsRequest['approval'] ?? null) : null;
-                    $expired = $approval !== null && (int) ($contactsRequest['expires'] ?? 0) <= time();
-                    $result = GoogleWorkspaceContacts::reconcile(
-                        $db,
-                        $incoming,
-                        $currentSource,
-                        is_string($previousSource) ? $previousSource : null,
-                        !$expired && is_string($approval) ? $approval : null,
-                        !empty($contactsRequest['preview']) || $expired
-                    );
-                    if (isset($result['source_fingerprint'])) {
-                        PluginManager::kvSet($slug, 'state', 'source_fingerprint', $result['source_fingerprint']);
-                        unset($result['source_fingerprint']);
-                    }
-                    PluginManager::kvSet($slug, 'state', 'contacts_last_run', ['at' => time(), 'ok' => empty($result['preview'])] + $result);
-                } catch (Throwable $e) {
-                    PluginManager::kvSet($slug, 'state', 'contacts_last_run', [
-                        'at'    => time(),
-                        'ok'    => false,
-                        'error' => mb_substr($e->getMessage(), 0, 300),
-                    ]);
-                }
+                PluginPhonebookSync::executeSyncCycle(
+                    $db,
+                    $slug,
+                    $settings,
+                    $contactsRequest,
+                    [GoogleWorkspaceContacts::class, 'sourceFingerprint'],
+                    [GoogleWorkspaceContacts::class, 'fetch'],
+                    [GoogleWorkspaceContacts::class, 'reconcile'],
+                    'Google Workspace settings changed during the contact read. Preview or sync again.',
+                    'contacts_last_run',
+                    'contacts_run_now'
+                );
             }
         }
 

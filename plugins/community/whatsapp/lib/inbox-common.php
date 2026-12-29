@@ -1,0 +1,1 @@
+../../../shared/inbox-common.php

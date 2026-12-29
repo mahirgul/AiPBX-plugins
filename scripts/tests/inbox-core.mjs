@@ -108,4 +108,13 @@ browser.document.dispatchEvent(new Event('visibilitychange'));
 assert.equal(refreshes.length, 3, 'no queued refresh after the page is detached');
 assert.equal(timers.size, 0);
 assert.equal(disposed, 1);
-console.log('Inbox transport, media cache, timeline ordering and refresh lifecycle tests passed.');
+
+const { initials, clock } = browser.window.AiPBXInboxCore;
+assert.equal(initials('Jane Doe'), 'JD');
+assert.equal(initials('+43690104846'), '43');
+assert.equal(initials('@alice_bot'), 'AL');
+assert.equal(initials(''), '?');
+assert.equal(clock(''), '');
+assert.equal(clock('invalid-date'), '');
+assert.equal(typeof clock('2026-01-15 12:30:00'), 'string');
+console.log('Inbox transport, media cache, timeline ordering, UI helpers and refresh lifecycle tests passed.');

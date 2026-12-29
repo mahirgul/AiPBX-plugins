@@ -3,44 +3,30 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/MessengerClient.php';
+require_once __DIR__ . '/meta-inbox.php';
 
 final class MessengerWebhook
 {
-    public const MAX_WEBHOOK_BYTES = 2 * 1024 * 1024;
+    public const MAX_WEBHOOK_BYTES = PluginMetaWebhook::MAX_WEBHOOK_BYTES;
 
     public static function challenge(array $query, string $token): ?string
     {
-        $provided = $query['hub_verify_token'] ?? null;
-        $challenge = $query['hub_challenge'] ?? null;
-        return ($query['hub_mode'] ?? '') === 'subscribe' && $token !== '' && is_string($provided)
-            && hash_equals($token, $provided) && is_string($challenge) && preg_match('/^[0-9]{1,128}$/D', $challenge)
-            ? $challenge : null;
+        return PluginMetaWebhook::challenge($query, $token);
     }
 
     public static function verifies(string $body, string $signature, string $secret): bool
     {
-        return $secret !== '' && preg_match('/^sha256=[0-9a-f]{64}$/D', $signature) === 1
-            && hash_equals('sha256=' . hash_hmac('sha256', $body, $secret), $signature);
+        return PluginMetaWebhook::verifies($body, $signature, $secret);
     }
 
     public static function baseUrl(): string
     {
-        $host = function_exists('portalEnv') ? (string) portalEnv('PORTAL_DOMAIN', '') : '';
-        return preg_match('/^[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/D', $host) ? 'https://' . $host : '';
+        return PluginMetaWebhook::baseUrl();
     }
 
     public static function normalizeTimestamp(mixed $ts): string
     {
-        if (is_scalar($ts) && ctype_digit((string) $ts)) {
-            $num = (int) $ts;
-            if ($num > 9999999999) {
-                $num = intdiv($num, 1000);
-            }
-            if ($num > 0) {
-                return gmdate('Y-m-d H:i:s', min($num, time()));
-            }
-        }
-        return gmdate('Y-m-d H:i:s');
+        return PluginMetaWebhook::normalizeTimestamp($ts);
     }
 
     /**
@@ -162,46 +148,6 @@ final class MessengerWebhook
      */
     public static function handleWebhook(array $input): array
     {
-        $method = strtoupper((string) ($input['method'] ?? ''));
-        if ($method === 'GET') {
-            $query = is_array($input['query'] ?? null) ? $input['query'] : [];
-            $challenge = self::challenge($query, (string) ($input['verify_token'] ?? ''));
-            if ($challenge === null) {
-                return ['ok' => false, 'status' => 403, 'body' => ''];
-            }
-            return ['ok' => true, 'status' => 200, 'body' => $challenge];
-        }
-        if ($method !== 'POST') {
-            return ['ok' => false, 'status' => 405, 'body' => '', 'allow' => 'GET, POST'];
-        }
-        if (!empty($input['body_too_large'])) {
-            return ['ok' => false, 'status' => 413, 'body' => ''];
-        }
-        $raw = null;
-        if (isset($input['body_b64']) && is_string($input['body_b64'])) {
-            $raw = base64_decode($input['body_b64'], true);
-        } elseif (isset($input['body']) && is_string($input['body'])) {
-            $raw = $input['body'];
-        }
-        if (!is_string($raw)) {
-            return ['ok' => false, 'status' => 400, 'body' => ''];
-        }
-        if (strlen($raw) > self::MAX_WEBHOOK_BYTES) {
-            return ['ok' => false, 'status' => 413, 'body' => ''];
-        }
-        $signature = (string) ($input['signature'] ?? ($input['headers']['x-hub-signature-256'] ?? ''));
-        $secret = (string) ($input['app_secret'] ?? '');
-        if (!self::verifies($raw, $signature, $secret)) {
-            return ['ok' => false, 'status' => 403, 'body' => ''];
-        }
-        $payload = json_decode($raw, true, 64);
-        if (!is_array($payload)) {
-            return ['ok' => false, 'status' => 400, 'body' => ''];
-        }
-        return [
-            'ok'      => true,
-            'status'  => 200,
-            'batches' => self::extractBatches($payload),
-        ];
+        return PluginMetaWebhook::handleWebhook($input, [self::class, 'extractBatches']);
     }
 }

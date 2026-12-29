@@ -3,133 +3,22 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/TelegramClient.php';
+require_once __DIR__ . '/inbox-common.php';
 
 final class TelegramInbox
 {
-    private const SLUG = 'telegram';
-    private const MAX_PUSH_AGENTS = 25;
+    use PluginInboxDbTrait;
 
-    private ?bool $deviceColumn = null;
-    private ?bool $extensionColumn = null;
+    private const SLUG = 'telegram';
 
     public function __construct(private PDO $db)
     {
     }
 
-    private function query(string $sql, array $params = []): PDOStatement
-    {
-        $statement = $this->db->prepare($sql);
-        $statement->execute($params);
-        return $statement;
-    }
-
-    private function row(string $sql, array $params = []): ?array
-    {
-        return $this->query($sql, $params)->fetch(PDO::FETCH_ASSOC) ?: null;
-    }
-
-    private function rows(string $sql, array $params = []): array
-    {
-        return $this->query($sql, $params)->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    private function transaction(Closure $operation): mixed
-    {
-        for ($attempt = 0; ; $attempt++) {
-            $this->db->beginTransaction();
-            try {
-                $value = $operation();
-                $this->db->commit();
-                return $value;
-            } catch (Throwable $error) {
-                if ($this->db->inTransaction()) {
-                    $this->db->rollBack();
-                }
-                if ($attempt >= 2 || !$error instanceof PDOException
-                    || !in_array((int) ($error->errorInfo[1] ?? 0), [1020, 1205, 1213], true)) {
-                    throw $error;
-                }
-                usleep(random_int(1000, 10000));
-            }
-        }
-    }
-
     private function revision(): int
     {
         // Serialize revisions at the end of writes, after taking the thread lock.
-        $this->query('INSERT INTO plg_tg_clock VALUES (1,1) ON DUPLICATE KEY UPDATE revision=revision+1');
-        return (int) $this->query('SELECT revision FROM plg_tg_clock WHERE id=1')->fetchColumn();
-    }
-
-    private function activeUser(): string
-    {
-        // SIP-only device accounts were introduced after the minimum core version.
-        $this->deviceColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'is_device'")->fetchColumn();
-        return 'u.is_active=1' . ($this->deviceColumn ? ' AND u.is_device=0' : '');
-    }
-
-    private function hasExtensionColumn(): bool
-    {
-        $this->extensionColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'extension'")->fetchColumn();
-        return $this->extensionColumn;
-    }
-
-    /**
-     * @param list<int> $userIds
-     * @return list<string>
-     */
-    private function extensionsForUsers(array $userIds): array
-    {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), static fn (int $v): bool => $v > 0)));
-        if ($ids === [] || !$this->hasExtensionColumn()) {
-            return [];
-        }
-        $ids = array_slice($ids, 0, self::MAX_PUSH_AGENTS);
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $rows = $this->rows(
-            "SELECT DISTINCT u.extension FROM sys_users u WHERE u.id IN ({$placeholders}) AND " . $this->activeUser(),
-            $ids
-        );
-        $exts = [];
-        foreach ($rows as $row) {
-            $ext = trim((string) ($row['extension'] ?? ''));
-            if (preg_match('/^[0-9]{2,16}$/D', $ext) === 1) {
-                $exts[] = $ext;
-            }
-        }
-        return $exts;
-    }
-
-    /**
-     * Best-effort chat & mobile push delivery via core PluginChat::notice() (AiPBX 1.87+).
-     * Always called AFTER transaction commit; never throws into webhook/action handlers.
-     *
-     * @param list<int> $userIds
-     */
-    private function sendChatNotices(array $userIds, string $text, int $threadId): void
-    {
-        if (!class_exists('PluginChat') && class_exists('PluginManager', false)) {
-            $coreChat = dirname((string) (new ReflectionClass('PluginManager'))->getFileName()) . '/PluginChat.php';
-            if (is_file($coreChat)) {
-                require_once $coreChat;
-            }
-        }
-        if (!class_exists('PluginChat')) {
-            return;
-        }
-        $clean = trim((string) preg_replace('/\s+/u', ' ', str_replace("\0", '', $text)));
-        if ($clean === '') {
-            return;
-        }
-        $clean = mb_substr($clean, 0, 250);
-        $focus = $threadId > 0 ? (string) $threadId : '';
-        foreach ($this->extensionsForUsers($userIds) as $ext) {
-            try {
-                PluginChat::notice(self::SLUG, $ext, $clean, $focus);
-            } catch (Throwable) {
-                // Missing chat.notice scope, stopped chat daemon, or muted user must never affect inbox writes.
-            }
-        }
+        return $this->bumpRevisionClock('plg_tg_clock');
     }
 
     public function users(bool $agentsOnly = false): array

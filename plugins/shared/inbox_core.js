@@ -104,6 +104,307 @@ window.AiPBXInboxCore = {
         return node;
     },
 
+    node(tag, className, value) {
+        const element = document.createElement(tag);
+        if (className) element.className = className;
+        if (value !== undefined) element.textContent = value;
+        return element;
+    },
+
+    clock(stamp) {
+        if (!stamp) return '';
+        const date = new Date(String(stamp).replace(' ', 'T') + 'Z');
+        if (Number.isNaN(date.getTime())) return '';
+        const time = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+        return date.toDateString() === new Date().toDateString() ? time
+            : date.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' + time;
+    },
+
+    initials(value) {
+        const parts = String(value || '').replace(/^[+@]/, '').split(/\s+/).filter(Boolean);
+        return ((parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2))).toUpperCase();
+    },
+
+    lazyMediaObserver(historyEl, mountFn) {
+        if (typeof IntersectionObserver !== 'function') return null;
+        const observer = new IntersectionObserver(entries => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                observer.unobserve(entry.target);
+                mountFn(entry.target);
+            }
+        }, {root: historyEl, rootMargin: '320px'});
+        return observer;
+    },
+
+    /**
+     * Shared composer attachment & optional live voice-note controller across Messenger,
+     * WhatsApp, and Telegram inboxes.
+     */
+    attachmentComposer(options) {
+        const core = this;
+        const {
+            prefix,
+            fileInput,
+            fileChip,
+            dropTarget,
+            composer,
+            attachBtn,
+            recordBtn,
+            recordStatus,
+            acceptTypes,
+            acceptExtensions,
+            unsupportedMessage = 'Unsupported attachment. Use a picture, voice note, video or PDF.',
+            maxBytes = 10 * 1024 * 1024,
+            isBusy = () => false,
+            canPaste = () => true,
+            onClearNonce = () => {},
+            onReport = () => {},
+            onStateChange = () => {},
+            onEnsureMediaMode = null,
+            onVoiceRecorded = null,
+            clearOnInvalidInput = true,
+        } = options;
+
+        const recordMime = (typeof window.MediaRecorder !== 'undefined' && typeof window.MediaRecorder.isTypeSupported === 'function')
+            ? (window.MediaRecorder.isTypeSupported('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus'
+                : (window.MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''))
+            : '';
+
+        let currentFile = null;
+        let chipUrl = null;
+        let recorder = null;
+        let recordStream = null;
+        let recordChunks = [];
+        let recordTimer = null;
+        let recordStartedAt = 0;
+        let recording = false;
+
+        function clearChip() {
+            currentFile = null;
+            if (chipUrl) {
+                URL.revokeObjectURL(chipUrl);
+                chipUrl = null;
+            }
+            if (fileChip) {
+                fileChip.hidden = true;
+                fileChip.replaceChildren();
+            }
+            if (fileInput) fileInput.value = '';
+        }
+
+        function fileProblem(file) {
+            const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+            const type = acceptTypes.has(file.type) ? file.type : acceptExtensions[extension];
+            if (!type) return unsupportedMessage;
+            if (file.size > maxBytes) return 'The attachment is larger than 10 MB.';
+            return '';
+        }
+
+        function showChip(file) {
+            clearChip();
+            currentFile = file;
+            if (!fileChip) return;
+            if (String(file.type || '').startsWith('image/')) {
+                chipUrl = URL.createObjectURL(file);
+                const image = document.createElement('img');
+                image.src = chipUrl;
+                image.alt = '';
+                fileChip.append(image);
+            } else {
+                const icon = core.node('div', prefix + '-media-icon');
+                icon.append(core.node('i', 'fas ' + core.attachmentIcon(file.name, file.type)));
+                fileChip.append(icon);
+            }
+            const info = core.node('div', prefix + '-media-doc');
+            info.append(core.node('span', null, file.name), core.node('small', null, core.attachmentSize(file.size)));
+            const remove = core.node('button', null);
+            remove.type = 'button';
+            remove.title = 'Remove attachment';
+            remove.append(core.node('i', 'fas fa-times'));
+            remove.addEventListener('click', () => {
+                if (isBusy()) return;
+                onClearNonce();
+                clearChip();
+            });
+            fileChip.append(info, remove);
+            fileChip.hidden = false;
+        }
+
+        function attachFile(file) {
+            if (!file || isBusy()) return;
+            const problem = fileProblem(file);
+            if (problem) {
+                onReport(problem);
+                return;
+            }
+            if (onEnsureMediaMode) onEnsureMediaMode(false);
+            onClearNonce();
+            onReport('');
+            showChip(file);
+        }
+
+        function stopVoiceRecorder(discard = true) {
+            if (recordTimer) {
+                clearInterval(recordTimer);
+                recordTimer = null;
+            }
+            const active = recorder;
+            recorder = null;
+            recording = false;
+            if (recordBtn) {
+                recordBtn.classList.remove(prefix + '-recording');
+                recordBtn.innerHTML = '<i class="fas fa-microphone"></i>';
+            }
+            if (recordStatus) {
+                recordStatus.hidden = true;
+                recordStatus.textContent = '';
+            }
+            if (active && active.state !== 'inactive') {
+                if (discard) active.onstop = null;
+                try { active.stop(); } catch (_) {}
+            }
+            if (recordStream) {
+                for (const track of recordStream.getTracks()) track.stop();
+                recordStream = null;
+            }
+            if (discard) recordChunks = [];
+            onStateChange();
+        }
+
+        if (attachBtn && fileInput) {
+            attachBtn.addEventListener('click', () => {
+                if (isBusy() || recording) return;
+                if (onEnsureMediaMode) onEnsureMediaMode(false);
+                fileInput.click();
+            });
+        }
+
+        if (fileInput) {
+            fileInput.addEventListener('change', () => {
+                if (isBusy()) return;
+                const file = fileInput.files?.[0];
+                if (!file) {
+                    if (clearOnInvalidInput) {
+                        onClearNonce();
+                        clearChip();
+                    }
+                    return;
+                }
+                const problem = fileProblem(file);
+                if (problem) {
+                    onReport(problem);
+                    if (clearOnInvalidInput) {
+                        onClearNonce();
+                        clearChip();
+                    }
+                    return;
+                }
+                onClearNonce();
+                onReport('');
+                showChip(file);
+            });
+        }
+
+        if (recordBtn && recordMime) {
+            recordBtn.addEventListener('click', async () => {
+                if (isBusy()) return;
+                if (recording) {
+                    stopVoiceRecorder(false);
+                    return;
+                }
+                if (!navigator.mediaDevices?.getUserMedia) {
+                    onReport('Microphone access is not available in this browser.');
+                    return;
+                }
+                try {
+                    recordStream = await navigator.mediaDevices.getUserMedia({audio: true});
+                    recordChunks = [];
+                    const active = new MediaRecorder(recordStream, {mimeType: recordMime});
+                    recorder = active;
+                    recording = true;
+                    recordStartedAt = Date.now();
+                    recordBtn.classList.add(prefix + '-recording');
+                    recordBtn.innerHTML = '<i class="fas fa-stop"></i>';
+                    if (recordStatus) {
+                        recordStatus.hidden = false;
+                        recordStatus.textContent = 'Recording 00:00';
+                    }
+                    recordTimer = setInterval(() => {
+                        const sec = Math.max(0, Math.floor((Date.now() - recordStartedAt) / 1000));
+                        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+                        const ss = String(sec % 60).padStart(2, '0');
+                        if (recordStatus) recordStatus.textContent = 'Recording ' + mm + ':' + ss;
+                    }, 500);
+                    active.ondataavailable = e => {
+                        if (e.data && e.data.size > 0) recordChunks.push(e.data);
+                    };
+                    active.onstop = () => {
+                        const isOgg = recordMime.startsWith('audio/ogg');
+                        const baseMime = isOgg ? 'audio/ogg' : 'audio/mp4';
+                        const ext = isOgg ? 'ogg' : 'm4a';
+                        const blob = new Blob(recordChunks, {type: baseMime});
+                        recordChunks = [];
+                        if (blob.size < 256) return;
+                        const file = new File([blob], 'voice-' + Date.now() + '.' + ext, {type: baseMime});
+                        if (onVoiceRecorded) onVoiceRecorded();
+                        attachFile(file);
+                    };
+                    active.start();
+                    onStateChange();
+                } catch (_) {
+                    stopVoiceRecorder(true);
+                    onReport('Microphone permission was denied.');
+                }
+            });
+        }
+
+        if (dropTarget) {
+            const dropClass = prefix + '-drop-over';
+            ['dragenter', 'dragover'].forEach(name => dropTarget.addEventListener(name, event => {
+                event.preventDefault();
+                dropTarget.classList.add(dropClass);
+            }));
+            ['dragleave', 'drop'].forEach(name => dropTarget.addEventListener(name, event => {
+                event.preventDefault();
+                dropTarget.classList.remove(dropClass);
+            }));
+            dropTarget.addEventListener('drop', event => {
+                const file = event.dataTransfer?.files?.[0];
+                if (!file) return;
+                if (onEnsureMediaMode) onEnsureMediaMode(true);
+                attachFile(file);
+            });
+        }
+
+        if (composer) {
+            composer.addEventListener('paste', event => {
+                if (isBusy() || !canPaste()) return;
+                const items = event.clipboardData?.items;
+                if (!items) return;
+                for (const item of items) {
+                    if (item.kind === 'file') {
+                        const file = item.getAsFile();
+                        if (file) {
+                            event.preventDefault();
+                            attachFile(file);
+                            return;
+                        }
+                    }
+                }
+            });
+        }
+
+        return {
+            getFile: () => currentFile,
+            isRecording: () => recording,
+            hasVoiceSupport: () => Boolean(recordMime),
+            clearChip,
+            stopVoiceRecorder,
+            attachFile,
+        };
+    },
+
     button(label, fn) {
         const node = document.createElement('button');
         node.type = 'button';

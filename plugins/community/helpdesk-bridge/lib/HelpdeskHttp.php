@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/net-guard.php';
+
 /**
  * Outbound HTTP for Helpdesk Bridge: one request description, executed in the plugin's isolated
  * service when the PBX enforces it, or here otherwise. Helpdesks usually live on the company LAN,
@@ -17,54 +19,7 @@ final class HelpdeskHttp
     /** Return true for loopback, link-local, cloud metadata (IMDS), CGNAT, tunneling, unspecified, or multicast IPs. */
     public static function isBlockedIp(string $ip): bool
     {
-        $ip = trim($ip, '[]');
-        $packed = @inet_pton($ip);
-        if ($packed === false) {
-            return true;
-        }
-        if (strlen($packed) === 16) {
-            // ::/128 (unspecified), ::1/128 (loopback), AWS IPv6 IMDS (fd00:ec2::254)
-            if ($packed === str_repeat("\x00", 16)
-                || $packed === str_repeat("\x00", 15) . "\x01"
-                || $packed === @inet_pton('fd00:ec2::254')
-            ) {
-                return true;
-            }
-            $b0 = ord($packed[0]);
-            $b1 = ord($packed[1]);
-            // fe80::/10 (link-local), ff00::/8 (multicast)
-            if (($b0 === 0xFE && ($b1 & 0xC0) === 0x80) || $b0 === 0xFF) {
-                return true;
-            }
-            // NAT64 (64:ff9b::/96, 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001:0000::/32)
-            if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
-                || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01"
-                || substr($packed, 0, 2) === "\x20\x02"
-                || substr($packed, 0, 4) === "\x20\x01\x00\x00"
-            ) {
-                return true;
-            }
-            $prefix12 = substr($packed, 0, 12);
-            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
-                $packed = substr($packed, 12, 4);
-            } else {
-                return false;
-            }
-        }
-        if (strlen($packed) !== 4) {
-            return true;
-        }
-        $first = ord($packed[0]);
-        $second = ord($packed[1]);
-        // 0.0.0.0/8, 127.0.0.0/8, 100.64.0.0/10 (CGNAT + Alibaba IMDS), 169.254.0.0/16 (IMDS), 224.0.0.0/4+
-        if ($first === 0 || $first === 127
-            || ($first === 100 && ($second & 0xC0) === 64)
-            || ($first === 169 && $second === 254)
-            || $first >= 224
-        ) {
-            return true;
-        }
-        return false;
+        return PluginNetGuard::isBlockedIp($ip);
     }
 
     /** A base address such as https://glpi.example.com/glpi (no query, no fragment, no credentials). */
@@ -118,50 +73,15 @@ final class HelpdeskHttp
         if ($parts === false || !in_array($scheme, $allowHttp ? ['https', 'http'] : ['https'], true) || empty($parts['host'])) {
             throw new InvalidArgumentException('Request address not allowed.');
         }
-        $host = strtolower(trim((string) $parts['host'], '[]'));
-        $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
-        if ($host === 'localhost' || str_ends_with($host, '.localhost')) {
-            throw new RuntimeException('Blocked helpdesk server address.');
+        if (isset($parts['port']) && ((int) $parts['port'] < 1 || (int) $parts['port'] > 65535)) {
+            throw new InvalidArgumentException('Request address not allowed.');
         }
-        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
-            if (self::isBlockedIp($host)) {
-                throw new RuntimeException('Blocked helpdesk server address.');
-            }
-            return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $host, 'is_ip' => true];
-        }
-        // Reject non-standard integer / hex / octal IPv4 host encodings (e.g. 0x7f000001, 2130706433).
-        if (preg_match('/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i', $host)) {
-            throw new RuntimeException('Blocked helpdesk server address.');
-        }
-        if ($resolver !== null) {
-            $addresses = array_values(array_unique(array_map('strval', (array) $resolver($host))));
-        } else {
-            $addresses = [];
-            $records = @dns_get_record($host, DNS_A | DNS_AAAA);
-            foreach (is_array($records) ? $records : [] as $record) {
-                if (isset($record['ip'])) {
-                    $addresses[] = (string) $record['ip'];
-                }
-                if (isset($record['ipv6'])) {
-                    $addresses[] = (string) $record['ipv6'];
-                }
-            }
-            foreach ((array) @gethostbynamel($host) as $ip) {
-                if (is_string($ip)) {
-                    $addresses[] = $ip;
-                }
-            }
-            $addresses = array_values(array_unique($addresses));
-        }
-        if ($addresses === []) {
-            throw new RuntimeException('The helpdesk host could not be resolved.');
-        }
-        foreach ($addresses as $ip) {
-            if (self::isBlockedIp($ip)) {
-                throw new RuntimeException('Blocked helpdesk server address.');
-            }
-        }
-        return ['url' => $url, 'host' => $host, 'port' => $port, 'ip' => $addresses[0], 'is_ip' => false];
+        return PluginNetGuard::resolveTarget(
+            $url,
+            $resolver,
+            'Blocked helpdesk server address.',
+            'The helpdesk host could not be resolved.'
+        );
     }
 
     /**
@@ -206,38 +126,18 @@ final class HelpdeskHttp
         } catch (InvalidArgumentException | RuntimeException $e) {
             return ['complete' => false, 'status' => 0, 'body' => '', 'error' => $e->getMessage()];
         }
-        $body = '';
-        $curl = curl_init($target['url']);
-        $opts = [
-            CURLOPT_CUSTOMREQUEST => $req['method'],
-            CURLOPT_HTTPHEADER => $req['headers'],
-            CURLOPT_CONNECTTIMEOUT_MS => 3000,
-            CURLOPT_TIMEOUT_MS => $req['timeout_ms'],
-            CURLOPT_NOSIGNAL => true,
-            CURLOPT_PROXY => '',
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_PROTOCOLS => $req['allow_http'] ? (CURLPROTO_HTTPS | CURLPROTO_HTTP) : CURLPROTO_HTTPS,
-            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
-                if (strlen($body) + strlen($chunk) > self::MAX_BODY) {
-                    return 0;
-                }
-                $body .= $chunk;
-                return strlen($chunk);
-            },
-        ];
-        if (!$target['is_ip']) {
-            $opts[CURLOPT_RESOLVE] = [$target['host'] . ':' . $target['port'] . ':' . (str_contains($target['ip'], ':') ? '[' . $target['ip'] . ']' : $target['ip'])];
-        }
-        if ($req['method'] !== 'GET') {
-            $opts[CURLOPT_POSTFIELDS] = $req['body'];
-        }
-        curl_setopt_array($curl, $opts);
-        $complete = curl_exec($curl) !== false;
-        $out = ['complete' => $complete, 'status' => (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), 'body' => $body];
-        if (!$complete) {
-            $out['error'] = self::transferError(curl_errno($curl));
+        $res = PluginNetGuard::curlSend($req['method'], $target['url'], [
+            'headers'            => $req['headers'],
+            'body'               => $req['method'] !== 'GET' ? $req['body'] : null,
+            'max_bytes'          => self::MAX_BODY,
+            'connect_timeout_ms' => 3000,
+            'timeout_ms'         => $req['timeout_ms'],
+            'allow_http'         => $req['allow_http'],
+            'target'             => $target,
+        ]);
+        $out = ['complete' => $res['ok'], 'status' => $res['status'], 'body' => $res['body']];
+        if (!$res['ok']) {
+            $out['error'] = self::transferError($res['errno']);
         }
         return $out;
     }

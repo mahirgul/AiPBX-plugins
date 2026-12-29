@@ -3,10 +3,31 @@
 declare(strict_types=1);
 
 /**
- * php scripts/build-catalog.php [out-dir]: every community plugin as <slug>.zip (its folder, tests
- * left out) and catalog.json listing them with version and SHA-256. CI publishes them on the release
- * "catalog"; AiPBX 1.72+ installs from there when an administrator turns the catalog on.
+ * php scripts/build-catalog.php [out-dir]: every community plugin as <slug>.zip (its folder, with
+ * tests/docs/examples and bytecode caches left out) and catalog.json listing them with version and
+ * SHA-256. CI publishes them on the release "catalog"; AiPBX 1.72+ installs from there when an
+ * administrator turns the catalog on.
  */
+function shouldExcludeFromPluginZip(string $rel): bool
+{
+    $norm = str_replace('\\', '/', $rel);
+    if (preg_match('#^(?:tests|docs|examples)(?:/|$)#', $norm) === 1) {
+        return true;
+    }
+    foreach (explode('/', $norm) as $segment) {
+        if ($segment === '__pycache__'
+            || $segment === '.pytest_cache'
+            || $segment === '.mypy_cache'
+            || $segment === '.ruff_cache'
+            || $segment === '.DS_Store'
+            || str_starts_with($segment, '.git')
+        ) {
+            return true;
+        }
+    }
+    return preg_match('/\.(?:pyc|pyo|swp)$/i', $norm) === 1 || str_ends_with($norm, '~');
+}
+
 $root = dirname(__DIR__);
 $out = $argv[1] ?? $root . '/dist';
 if (!is_dir($out) && !mkdir($out, 0755, true) && !is_dir($out)) {
@@ -51,7 +72,7 @@ foreach (glob($root . '/plugins/community/*/plugin.json') ?: [] as $manifestPath
             if (!$allowedShared) {
                 throw new RuntimeException("Refusing symlink inside plugin {$slug}: {$pathname}");
             }
-            if (!str_starts_with($rel, 'tests/')) {
+            if (!shouldExcludeFromPluginZip($rel)) {
                 $names[$rel] = $targetReal;
             }
             continue;
@@ -62,7 +83,7 @@ foreach (glob($root . '/plugins/community/*/plugin.json') ?: [] as $manifestPath
         if (!$file->isFile() || filetype($pathname) !== 'file') {
             throw new RuntimeException("Refusing non-regular file inside plugin {$slug}: {$pathname}");
         }
-        if (!str_starts_with($rel, 'tests/')) {
+        if (!shouldExcludeFromPluginZip($rel)) {
             $names[$rel] = $pathname;
         }
     }

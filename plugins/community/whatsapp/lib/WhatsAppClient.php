@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/meta-inbox.php';
+
 class WhatsAppError extends RuntimeException
 {
 }
@@ -27,20 +29,12 @@ final class WhatsAppClient
 
     public static function validId(mixed $value): bool
     {
-        return is_string($value) && preg_match('/^[0-9]{1,32}$/D', $value) === 1;
+        return PluginMetaClientHelper::validId($value);
     }
 
     public static function validGraphUrl(string $url): bool
     {
-        if (preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
-            return false;
-        }
-        $parts = parse_url($url);
-        $host = strtolower((string) ($parts['host'] ?? ''));
-        return is_array($parts) && ($parts['scheme'] ?? '') === 'https'
-            && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['fragment'])
-            && (!isset($parts['port']) || $parts['port'] === 443)
-            && $host === 'graph.facebook.com';
+        return PluginMetaClientHelper::validGraphUrl($url);
     }
 
     public static function validMediaUrl(string $url): bool
@@ -59,14 +53,7 @@ final class WhatsAppClient
 
     private function graph(string $path, array $query = [], array|string|null $data = null): array
     {
-        $version = $this->settings['graph_version'] ?? 'v26.0';
-        if (!is_string($version) || !preg_match('/^v(21|22|23|24|25|26)\.0$/D', $version)) {
-            throw new WhatsAppError('Select a supported Graph API version.');
-        }
-        $url = 'https://graph.facebook.com/' . $version . '/' . $path;
-        if ($query) {
-            $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
-        }
+        $url = PluginMetaClientHelper::buildGraphUrl($this->settings['graph_version'] ?? 'v26.0', $path, $query, WhatsAppError::class);
         $reply = json_decode($this->request($url, $data, 2 * 1024 * 1024), true);
         if (!is_array($reply)) {
             throw new WhatsAppError('Meta returned an invalid response.');
@@ -90,165 +77,38 @@ final class WhatsAppClient
         int $limit,
         ?array $directPost = null
     ): array {
-        if (!self::validGraphUrl($url) && !self::validMediaUrl($url)) {
-            throw new WhatsAppError('Refused non-Meta WhatsApp URL.');
-        }
-        if ($token === '' || !preg_match('/^[A-Za-z0-9._|=-]{1,4096}$/D', $token)) {
-            throw new WhatsAppError('Configure the Meta access token first.');
-        }
-
-        $boundedLimit = max(1024, min(self::MAX_MEDIA, $limit));
-        $tmpFiles = [];
-        try {
-            $postFields = $jsonBody;
-            $headers = ['Authorization: Bearer ' . $token];
-            if ($directPost !== null) {
-                $postFields = $directPost;
-            } elseif ($multipart !== null) {
-                $fields = [];
-                foreach ((array) ($multipart['fields'] ?? []) as $k => $v) {
-                    $fields[(string) $k] = (string) $v;
-                }
-                foreach ((array) ($multipart['files'] ?? []) as $k => $fileSpec) {
-                    if (!is_array($fileSpec)) {
-                        continue;
-                    }
-                    $raw = base64_decode((string) ($fileSpec['data_b64'] ?? ''), true);
-                    if (!is_string($raw) || $raw === '' || strlen($raw) > self::MAX_MEDIA) {
-                        throw new WhatsAppError('Invalid attachment payload.');
-                    }
-                    $tmp = tempnam(sys_get_temp_dir(), 'aipbx-wa-');
-                    if ($tmp === false || file_put_contents($tmp, $raw) !== strlen($raw)) {
-                        throw new WhatsAppUnconfirmed('Failed to stage attachment upload.');
-                    }
-                    $tmpFiles[] = $tmp;
-                    $fields[(string) $k] = new CURLFile(
-                        $tmp,
-                        (string) ($fileSpec['mime'] ?? 'application/octet-stream'),
-                        (string) ($fileSpec['name'] ?? 'attachment')
-                    );
-                }
-                $postFields = $fields;
-            } elseif (is_string($jsonBody)) {
-                $headers[] = 'Content-Type: application/json';
-            }
-
-            $curl = curl_init($url);
-            if ($curl === false) {
-                return ['ok' => false, 'status' => 0, 'body' => ''];
-            }
-            $response = '';
-            curl_setopt_array($curl, [
-                CURLOPT_HTTPHEADER => $headers,
-                CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-                CURLOPT_FOLLOWLOCATION => false,
-                CURLOPT_PROXY => '',
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_SSL_VERIFYHOST => 2,
-                CURLOPT_CONNECTTIMEOUT => 4,
-                CURLOPT_TIMEOUT => 15,
-                CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$response, $boundedLimit): int {
-                    if (strlen($response) + strlen($chunk) > $boundedLimit) {
-                        return 0;
-                    }
-                    $response .= $chunk;
-                    return strlen($chunk);
-                },
-            ]);
-            if ($postFields !== null) {
-                curl_setopt($curl, CURLOPT_POSTFIELDS, $postFields);
-            }
-            $ok = curl_exec($curl);
-            $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-            return [
-                'ok'     => $ok !== false,
-                'status' => $status,
-                'body'   => $response,
-            ];
-        } finally {
-            foreach ($tmpFiles as $tmp) {
-                @unlink($tmp);
-            }
-        }
+        return PluginMetaClientHelper::executeHttp(
+            $url,
+            $token,
+            $jsonBody,
+            $multipart,
+            $limit,
+            $directPost,
+            [self::class, 'validMediaUrl'],
+            true,
+            'Refused non-Meta WhatsApp URL.',
+            'Configure the Meta access token first.',
+            'aipbx-wa-',
+            WhatsAppError::class,
+            WhatsAppUnconfirmed::class
+        );
     }
 
     private function request(string $url, array|string|null $data, int $limit): string
     {
-        $token = $this->settings['access_token'] ?? '';
-        if (!is_string($token) || $token === '' || !preg_match('/^[A-Za-z0-9._|=-]{1,4096}$/D', $token)) {
-            throw new WhatsAppError('Configure the Meta access token first.');
-        }
-        if ($this->transport) {
-            return ($this->transport)($url, $data, $limit);
-        }
-
-        if (class_exists('PluginManager', false)
-            && method_exists('PluginManager', 'isServiceEnforced')
-            && method_exists('PluginManager', 'callServiceHook')
-            && PluginManager::isServiceEnforced('whatsapp')
-        ) {
-            $jsonBody = is_string($data) ? $data : null;
-            $multipart = null;
-            if (is_array($data)) {
-                $fields = [];
-                $files = [];
-                foreach ($data as $k => $v) {
-                    if ($v instanceof CURLFile) {
-                        $path = $v->getFilename();
-                        $size = is_file($path) ? @filesize($path) : false;
-                        if ($size === false || $size > self::MAX_MEDIA) {
-                            throw new WhatsAppError('Attachment exceeds size limit.');
-                        }
-                        $raw = @file_get_contents($path);
-                        if (!is_string($raw) || $raw === '' || strlen($raw) > self::MAX_MEDIA) {
-                            throw new WhatsAppError('Could not read attachment upload.');
-                        }
-                        $files[(string) $k] = [
-                            'mime'     => $v->getMimeType(),
-                            'name'     => $v->getPostFilename(),
-                            'data_b64' => base64_encode($raw),
-                        ];
-                    } else {
-                        $fields[(string) $k] = (string) $v;
-                    }
-                }
-                $multipart = ['fields' => $fields, 'files' => $files];
-            }
-            $http = PluginManager::callServiceHook('whatsapp', 'httpRequest', [
-                'url'       => $url,
-                'token'     => $token,
-                'json_body' => $jsonBody,
-                'multipart' => $multipart,
-                'limit'     => $limit,
-            ], 20000);
-            $ok = !empty($http['ok']);
-            $status = (int) ($http['status'] ?? 0);
-            $response = isset($http['body_b64']) ? base64_decode((string) $http['body_b64'], true) : '';
-            if (!is_string($response)) {
-                throw new WhatsAppUnconfirmed('Meta did not confirm the request. Check the timeline before retrying.');
-            }
-        } else {
-            $http = self::executeHttp(
-                $url,
-                $token,
-                is_string($data) ? $data : null,
-                null,
-                $limit,
-                is_array($data) ? $data : null
-            );
-            $ok = $http['ok'];
-            $status = $http['status'];
-            $response = $http['body'];
-        }
-
-        if ($ok === false || $status < 200 || $status >= 300) {
-            $code = json_decode($response, true)['error']['code'] ?? null;
-            if ($ok === false || $status >= 500) {
-                throw new WhatsAppUnconfirmed('Meta did not confirm the request. Check the timeline before retrying.');
-            }
-            throw new WhatsAppError('Meta refused the request (HTTP ' . $status . (is_int($code) ? ', code ' . $code : '') . ').');
-        }
-        return $response;
+        return PluginMetaClientHelper::sendRequest(
+            'whatsapp',
+            $url,
+            $this->settings['access_token'] ?? '',
+            true,
+            'Configure the Meta access token first.',
+            $data,
+            $limit,
+            $this->transport,
+            [self::class, 'executeHttp'],
+            WhatsAppError::class,
+            WhatsAppUnconfirmed::class
+        );
     }
 
     public function test(string $number): array
@@ -276,18 +136,7 @@ final class WhatsAppClient
 
     public static function inspect(string $bytes): ?array
     {
-        if ($bytes === '' || strlen($bytes) > self::MAX_MEDIA) {
-            return null;
-        }
-        $mime = (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-        if (!isset(self::MEDIA[$mime])) {
-            return null;
-        }
-        [$type, $extension] = self::MEDIA[$mime];
-        if (str_starts_with($mime, 'image/') && strlen($bytes) > 5 * 1024 * 1024) {
-            return null;
-        }
-        return ['mime' => $mime, 'type' => $type, 'extension' => $extension];
+        return PluginMetaClientHelper::inspectMedia($bytes, self::MEDIA);
     }
 
     public function upload(string $number, string $file, array $media, string $name): string

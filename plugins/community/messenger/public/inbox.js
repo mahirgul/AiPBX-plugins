@@ -6,19 +6,13 @@
     const byId = id => root.querySelector('#' + id);
 
     const core = window.AiPBXInboxCore;
+    const {node, clock, initials} = core;
     const request = core.transport({
         root,
         endpoint: '/apps/messenger',
         actionField: 'msg_action',
         errorPrefix: 'The Messenger action failed.',
     });
-
-    const node = (tag, className, value) => {
-        const element = document.createElement(tag);
-        if (className) element.className = className;
-        if (value !== undefined) element.textContent = value;
-        return element;
-    };
 
     const owner = Number(root.dataset.agent);
     const selectPage = byId('msg-page');
@@ -47,8 +41,6 @@
     let sending = false;
     let pendingNonce = null;
     let oldestFirst = false;
-    let currentFile = null;
-    let chipUrl = null;
 
     const report = value => { byId('msg-feedback').textContent = value; };
 
@@ -60,28 +52,30 @@
         failed: 'Failed',
         unconfirmed: 'Delivery unconfirmed',
     };
-    const acceptTypes = new Set([
-        'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-        'application/pdf', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4',
-    ]);
-    const acceptExtensions = {
-        jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
-        pdf: 'application/pdf', ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4',
-    };
-
-    function clock(stamp) {
-        if (!stamp) return '';
-        const date = new Date(String(stamp).replace(' ', 'T') + 'Z');
-        if (Number.isNaN(date.getTime())) return '';
-        const time = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-        return date.toDateString() === new Date().toDateString() ? time
-            : date.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' + time;
-    }
-
-    function initials(value) {
-        const parts = String(value || '').split(/\s+/).filter(Boolean);
-        return ((parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2))).toUpperCase();
-    }
+    const attachments = core.attachmentComposer({
+        prefix: 'msg',
+        fileInput,
+        fileChip,
+        dropTarget: drop,
+        acceptTypes: new Set([
+            'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+            'application/pdf', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4',
+        ]),
+        acceptExtensions: {
+            jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
+            pdf: 'application/pdf', ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4',
+        },
+        isBusy: () => sending,
+        onClearNonce: () => { pendingNonce = null; },
+        onReport: report,
+        onEnsureMediaMode: dispatch => {
+            if (mode.value !== 'media') {
+                mode.value = 'media';
+                if (dispatch) mode.dispatchEvent(new Event('change'));
+                else controls();
+            }
+        },
+    });
 
     function list() {
         const page = Number(selectPage.value);
@@ -169,13 +163,7 @@
         }
     }
 
-    const lazy = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
-        for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            lazy.unobserve(entry.target);
-            mountMedia(entry.target);
-        }
-    }, {root: historyEl, rootMargin: '320px'}) : null;
+    const lazy = core.lazyMediaObserver(historyEl, mountMedia);
 
     async function saveMedia(item) {
         try {
@@ -337,7 +325,7 @@
         messages.clear();
         events.clear();
         core.media.clear();
-        clearChip();
+        attachments.clearChip();
         timeline();
         composer.reset();
         pendingNonce = null;
@@ -377,7 +365,7 @@
         }
     }, () => {
         core.media.clear();
-        clearChip();
+        attachments.clearChip();
     });
 
     async function change(action, values = {}, control) {
@@ -419,98 +407,6 @@
         finally { control.disabled = false; }
     });
 
-    function clearChip() {
-        currentFile = null;
-        if (chipUrl) {
-            URL.revokeObjectURL(chipUrl);
-            chipUrl = null;
-        }
-        fileChip.hidden = true;
-        fileChip.replaceChildren();
-        fileInput.value = '';
-    }
-
-    function fileProblem(file) {
-        const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
-        const type = acceptTypes.has(file.type) ? file.type : acceptExtensions[extension];
-        if (!type) return 'Unsupported attachment. Use a picture, voice note, video or PDF.';
-        if (file.size > 10 * 1024 * 1024) return 'The attachment is larger than 10 MB.';
-        return '';
-    }
-
-    function showChip(file) {
-        clearChip();
-        currentFile = file;
-        if (file.type.startsWith('image/')) {
-            chipUrl = URL.createObjectURL(file);
-            const image = document.createElement('img');
-            image.src = chipUrl;
-            image.alt = '';
-            fileChip.append(image);
-        } else {
-            const icon = node('div', 'msg-media-icon');
-            icon.append(node('i', 'fas ' + core.attachmentIcon(file.name, file.type)));
-            fileChip.append(icon);
-        }
-        const info = node('div', 'msg-media-doc');
-        info.append(node('span', null, file.name), node('small', null, core.attachmentSize(file.size)));
-        const remove = node('button', null);
-        remove.type = 'button';
-        remove.title = 'Remove attachment';
-        remove.append(node('i', 'fas fa-times'));
-        remove.addEventListener('click', () => {
-            if (sending) return;
-            pendingNonce = null;
-            clearChip();
-        });
-        fileChip.append(info, remove);
-        fileChip.hidden = false;
-    }
-
-    fileInput.addEventListener('change', () => {
-        if (sending) return;
-        pendingNonce = null;
-        const file = fileInput.files[0];
-        if (!file) {
-            clearChip();
-            return;
-        }
-        const problem = fileProblem(file);
-        if (problem) {
-            report(problem);
-            clearChip();
-            return;
-        }
-        report('');
-        showChip(file);
-    });
-
-    ['dragenter', 'dragover'].forEach(name => drop.addEventListener(name, event => {
-        event.preventDefault();
-        drop.classList.add('msg-drop-over');
-    }));
-    ['dragleave', 'drop'].forEach(name => drop.addEventListener(name, event => {
-        event.preventDefault();
-        drop.classList.remove('msg-drop-over');
-    }));
-    drop.addEventListener('drop', event => {
-        const file = event.dataTransfer?.files[0];
-        if (!file) return;
-        if (mode.value !== 'media') {
-            mode.value = 'media';
-            mode.dispatchEvent(new Event('change'));
-        }
-        const problem = fileProblem(file);
-        if (problem) {
-            report(problem);
-            return;
-        }
-        report('');
-        if (sending) return;
-        pendingNonce = null;
-        showChip(file);
-    });
-
     composer.elements.text.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
@@ -524,11 +420,12 @@
         const form = new FormData(composer);
         form.delete('attachment');
         if (mode.value === 'media') {
-            if (!currentFile) {
+            const selectedFile = attachments.getFile();
+            if (!selectedFile) {
                 report('Choose an attachment to send.');
                 return;
             }
-            form.set('attachment', currentFile);
+            form.set('attachment', selectedFile);
         }
         pendingNonce ??= core.nonce();
         sending = true;
@@ -537,7 +434,7 @@
             await request('send', { request_id: pendingNonce, conversation: selected }, form);
             pendingNonce = null;
             composer.elements.text.value = '';
-            clearChip();
+            attachments.clearChip();
             report('');
         } catch (error) {
             if (error.confirmed) pendingNonce = null;

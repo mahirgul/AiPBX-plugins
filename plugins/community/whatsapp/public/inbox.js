@@ -8,15 +8,9 @@
     // The transport, the media object-URL store and the lightbox come from the shared inbox
     // core; everything below it is WhatsApp's own rendering and controls.
     const core = window.AiPBXInboxCore;
+    const {node, clock, initials} = core;
     const request = core.transport({root, endpoint: '/apps/whatsapp', actionField: 'wa_action',
         errorPrefix: 'The WhatsApp action failed.'});
-
-    const node = (tag, className, value) => {
-        const element = document.createElement(tag);
-        if (className) element.className = className;
-        if (value !== undefined) element.textContent = value;
-        return element;
-    };
 
     const owner = Number(root.dataset.agent);
     const selectNumber = byId('wa-number');
@@ -47,41 +41,41 @@
     let templateNumber = 0;
     let templates = [];
     let oldestFirst = false;
-    let currentFile = null;
-    let chipUrl = null;
+    const attachBtn = byId('wa-attach-btn');
     const recordBtn = byId('wa-record-btn');
     const recordStatus = byId('wa-record-status');
-    const recordMime = (typeof window.MediaRecorder !== 'undefined' && typeof window.MediaRecorder.isTypeSupported === 'function')
-        ? (window.MediaRecorder.isTypeSupported('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus'
-            : (window.MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''))
-        : '';
-    let recorder = null;
-    let recordStream = null;
-    let recordChunks = [];
-    let recordTimer = null;
-    let recordStartedAt = 0;
-    let recording = false;
 
     const report = value => { byId('wa-feedback').textContent = value; };
 
     const receipts = { queued: 'Sending', sent: '✓ Sent', delivered: '✓✓ Delivered', read: '✓✓ Read', failed: 'Failed', unconfirmed: 'Delivery unconfirmed' };
-    const acceptTypes = new Set(['image/jpeg', 'image/png', 'application/pdf', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4']);
-    const acceptExtensions = {jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf',
-        ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4'};
-
-    function clock(stamp) {
-        if (!stamp) return '';
-        const date = new Date(String(stamp).replace(' ', 'T') + 'Z');
-        if (Number.isNaN(date.getTime())) return '';
-        const time = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-        return date.toDateString() === new Date().toDateString() ? time
-            : date.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' + time;
-    }
-
-    function initials(value) {
-        const parts = String(value || '').replace(/^\+/, '').split(/\s+/).filter(Boolean);
-        return ((parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2))).toUpperCase();
-    }
+    const attachments = core.attachmentComposer({
+        prefix: 'wa',
+        fileInput,
+        fileChip,
+        dropTarget: drop,
+        composer,
+        attachBtn,
+        recordBtn,
+        recordStatus,
+        acceptTypes: new Set(['image/jpeg', 'image/png', 'application/pdf', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4']),
+        acceptExtensions: {jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf',
+            ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4'},
+        isBusy: () => sending,
+        canPaste: () => mode.value !== 'template',
+        onClearNonce: () => { pendingNonce = null; },
+        onReport: report,
+        onStateChange: () => controls(),
+        onEnsureMediaMode: dispatch => {
+            if (mode.value !== 'media') {
+                mode.value = 'media';
+                if (dispatch) mode.dispatchEvent(new Event('change'));
+                else controls();
+            }
+        },
+        onVoiceRecorded: () => {
+            composer.elements.text.value = '';
+        },
+    });
 
     function numberId() {
         return opening ? Number(selectNumber.value || numbers[0]?.id || 0) : Number(thread?.number_id || 0);
@@ -178,13 +172,7 @@
         }
     }
 
-    const lazy = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
-        for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            lazy.unobserve(entry.target);
-            mountMedia(entry.target);
-        }
-    }, {root: historyEl, rootMargin: '320px'}) : null;
+    const lazy = core.lazyMediaObserver(historyEl, mountMedia);
 
     async function saveMedia(item) {
         try {
@@ -331,10 +319,9 @@
         fileInput.disabled = mode.value !== 'media';
         byId('wa-templates').hidden = !usingTemplate;
         byId('wa-variables').querySelectorAll('input').forEach(input => { input.disabled = !usingTemplate; });
-        const attachBtn = byId('wa-attach-btn');
         if (attachBtn) attachBtn.hidden = usingTemplate;
-        if (recordBtn) recordBtn.hidden = usingTemplate || !recordMime;
-        byId('wa-send').disabled = sending || recording || (usingTemplate && !templates.length);
+        if (recordBtn) recordBtn.hidden = usingTemplate || !attachments.hasVoiceSupport();
+        byId('wa-send').disabled = sending || attachments.isRecording() || (usingTemplate && !templates.length);
         if (!composer.hidden && usingTemplate && numberId() !== templateNumber) loadTemplates(numberId());
     }
 
@@ -380,7 +367,7 @@
 
     function choose(id) {
         if (sending) return;
-        stopVoiceRecorder(true);
+        attachments.stopVoiceRecorder(true);
         selected = id;
         opening = false;
         thread = null;
@@ -389,7 +376,7 @@
         messages.clear();
         events.clear();
         core.media.clear();
-        clearChip();
+        attachments.clearChip();
         timeline();
         composer.reset();
         pendingNonce = null;
@@ -442,9 +429,9 @@
             if (root.isConnected) report(error.message);
         }
     }, () => {
-        stopVoiceRecorder(true);
+        attachments.stopVoiceRecorder(true);
         core.media.clear();
-        clearChip();
+        attachments.clearChip();
     });
 
     async function change(action, values = {}, control) {
@@ -474,7 +461,7 @@
         selected = 0;
         thread = null;
         composer.reset();
-        clearChip();
+        attachments.clearChip();
         pendingNonce = null;
         mode.value = 'template';
         report('');
@@ -499,217 +486,6 @@
         finally { control.disabled = false; }
     });
 
-    // --- Composer attachments & live voice note ------------------------------
-
-    function stopVoiceRecorder(discard = true) {
-        if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
-        const active = recorder;
-        recorder = null;
-        recording = false;
-        if (recordBtn) {
-            recordBtn.classList.remove('wa-recording');
-            recordBtn.innerHTML = '<i class="fas fa-microphone"></i>';
-        }
-        if (recordStatus) { recordStatus.hidden = true; recordStatus.textContent = ''; }
-        if (active && active.state !== 'inactive') {
-            if (discard) active.onstop = null;
-            try { active.stop(); } catch (_) {}
-        }
-        if (recordStream) {
-            for (const track of recordStream.getTracks()) track.stop();
-            recordStream = null;
-        }
-        if (discard) recordChunks = [];
-        controls();
-    }
-
-    function attachFile(file) {
-        if (!file || sending) return;
-        const problem = fileProblem(file);
-        if (problem) {
-            report(problem);
-            return;
-        }
-        if (mode.value !== 'media') {
-            mode.value = 'media';
-            controls();
-        }
-        pendingNonce = null;
-        report('');
-        showChip(file);
-    }
-
-    const attachBtn = byId('wa-attach-btn');
-    if (attachBtn) {
-        attachBtn.addEventListener('click', () => {
-            if (sending || recording) return;
-            if (mode.value !== 'media') {
-                mode.value = 'media';
-                controls();
-            }
-            fileInput.click();
-        });
-    }
-
-    if (recordBtn && recordMime) {
-        recordBtn.addEventListener('click', async () => {
-            if (sending) return;
-            if (recording) {
-                stopVoiceRecorder(false);
-                return;
-            }
-            if (!navigator.mediaDevices?.getUserMedia) {
-                report('Microphone access is not available in this browser.');
-                return;
-            }
-            try {
-                recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                recordChunks = [];
-                const active = new MediaRecorder(recordStream, { mimeType: recordMime });
-                recorder = active;
-                recording = true;
-                recordStartedAt = Date.now();
-                recordBtn.classList.add('wa-recording');
-                recordBtn.innerHTML = '<i class="fas fa-stop"></i>';
-                if (recordStatus) {
-                    recordStatus.hidden = false;
-                    recordStatus.textContent = 'Recording 00:00';
-                }
-                recordTimer = setInterval(() => {
-                    const sec = Math.max(0, Math.floor((Date.now() - recordStartedAt) / 1000));
-                    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-                    const ss = String(sec % 60).padStart(2, '0');
-                    if (recordStatus) recordStatus.textContent = 'Recording ' + mm + ':' + ss;
-                }, 500);
-                active.ondataavailable = e => { if (e.data && e.data.size > 0) recordChunks.push(e.data); };
-                active.onstop = () => {
-                    const isOgg = recordMime.startsWith('audio/ogg');
-                    const baseMime = isOgg ? 'audio/ogg' : 'audio/mp4';
-                    const ext = isOgg ? 'ogg' : 'm4a';
-                    const blob = new Blob(recordChunks, { type: baseMime });
-                    recordChunks = [];
-                    if (blob.size < 256) return;
-                    const file = new File([blob], 'voice-' + Date.now() + '.' + ext, { type: baseMime });
-                    composer.elements.text.value = '';
-                    attachFile(file);
-                };
-                active.start();
-                controls();
-            } catch (_) {
-                stopVoiceRecorder(true);
-                report('Microphone permission was denied.');
-            }
-        });
-    }
-
-    composer.addEventListener('paste', event => {
-        if (sending || mode.value === 'template') return;
-        const items = event.clipboardData?.items;
-        if (!items) return;
-        for (const item of items) {
-            if (item.kind === 'file') {
-                const file = item.getAsFile();
-                if (file) {
-                    event.preventDefault();
-                    attachFile(file);
-                    return;
-                }
-            }
-        }
-    });
-
-    function clearChip() {
-        currentFile = null;
-        if (chipUrl) {
-            URL.revokeObjectURL(chipUrl);
-            chipUrl = null;
-        }
-        fileChip.hidden = true;
-        fileChip.replaceChildren();
-        fileInput.value = '';
-    }
-
-    function fileProblem(file) {
-        const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
-        const type = acceptTypes.has(file.type) ? file.type : acceptExtensions[extension];
-        if (!type) return 'Unsupported attachment. Use a picture, voice note, video or PDF.';
-        if (file.size > 10 * 1024 * 1024) return 'The attachment is larger than 10 MB.';
-        return '';
-    }
-
-    function showChip(file) {
-        clearChip();
-        currentFile = file;
-        if (file.type.startsWith('image/')) {
-            chipUrl = URL.createObjectURL(file);
-            const image = document.createElement('img');
-            image.src = chipUrl;
-            image.alt = '';
-            fileChip.append(image);
-        } else {
-            const icon = node('div', 'wa-media-icon');
-            icon.append(node('i', 'fas ' + core.attachmentIcon(file.name, file.type)));
-            fileChip.append(icon);
-        }
-        const info = node('div', 'wa-media-doc');
-        info.append(node('span', null, file.name), node('small', null, core.attachmentSize(file.size)));
-        const remove = node('button', null);
-        remove.type = 'button';
-        remove.title = 'Remove attachment';
-        remove.append(node('i', 'fas fa-times'));
-        remove.addEventListener('click', () => {
-            if (sending) return;
-            pendingNonce = null;
-            clearChip();
-        });
-        fileChip.append(info, remove);
-        fileChip.hidden = false;
-    }
-
-    fileInput.addEventListener('change', () => {
-        if (sending) return;
-        pendingNonce = null;
-        const file = fileInput.files[0];
-        if (!file) {
-            clearChip();
-            return;
-        }
-        const problem = fileProblem(file);
-        if (problem) {
-            report(problem);
-            clearChip();
-            return;
-        }
-        report('');
-        showChip(file);
-    });
-
-    ['dragenter', 'dragover'].forEach(name => drop.addEventListener(name, event => {
-        event.preventDefault();
-        drop.classList.add('wa-drop-over');
-    }));
-    ['dragleave', 'drop'].forEach(name => drop.addEventListener(name, event => {
-        event.preventDefault();
-        drop.classList.remove('wa-drop-over');
-    }));
-    drop.addEventListener('drop', event => {
-        const file = event.dataTransfer?.files[0];
-        if (!file) return;
-        if (mode.value !== 'media') {
-            mode.value = 'media';
-            mode.dispatchEvent(new Event('change'));
-        }
-        const problem = fileProblem(file);
-        if (problem) {
-            report(problem);
-            return;
-        }
-        report('');
-        if (sending) return;
-        pendingNonce = null;
-        showChip(file);
-    });
-
     composer.elements.text.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
@@ -731,15 +507,16 @@
         // Serialize the selected File explicitly for both picker and drag-and-drop.
         form.delete('attachment');
         if (mode.value === 'media') {
-            if (!currentFile) {
+            const selectedFile = attachments.getFile();
+            if (!selectedFile) {
                 report('Choose an attachment to send.');
                 return;
             }
-            if (String(currentFile.type).startsWith('audio/') && composer.elements.text.value.trim() !== '') {
+            if (String(selectedFile.type).startsWith('audio/') && composer.elements.text.value.trim() !== '') {
                 report('Voice notes cannot carry a caption. Send the text as its own message.');
                 return;
             }
-            form.set('attachment', currentFile);
+            form.set('attachment', selectedFile);
         }
         form.set('number_id', numberId());
         pendingNonce ??= core.nonce();
@@ -751,7 +528,7 @@
                 template: selectedTemplate?.name || '', language: selectedTemplate?.language || '' }, form);
             pendingNonce = null;
             composer.elements.text.value = '';
-            clearChip();
+            attachments.clearChip();
             if (opening) {
                 sending = false;
                 choose(Number(data.conversation));

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/WhatsAppClient.php';
+require_once __DIR__ . '/inbox-common.php';
 
 final class WhatsAppConflict extends RuntimeException
 {
@@ -10,58 +11,20 @@ final class WhatsAppConflict extends RuntimeException
 
 final class WhatsAppInbox
 {
+    use PluginInboxDbTrait;
+
     private const SLUG = 'whatsapp';
     private const RECEIPTS = [1 => 'sent', 2 => 'failed', 3 => 'delivered', 4 => 'read'];
-    private const MAX_PUSH_AGENTS = 25;
 
     public function __construct(private PDO $db)
     {
-    }
-
-    private function query(string $sql, array $parameters = []): PDOStatement
-    {
-        $statement = $this->db->prepare($sql);
-        $statement->execute($parameters);
-        return $statement;
-    }
-
-    private function row(string $sql, array $parameters = []): ?array
-    {
-        return $this->query($sql, $parameters)->fetch(PDO::FETCH_ASSOC) ?: null;
-    }
-
-    private function rows(string $sql, array $parameters = []): array
-    {
-        return $this->query($sql, $parameters)->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    private function transaction(Closure $operation): mixed
-    {
-        for ($attempt = 0; ; $attempt++) {
-            $this->db->beginTransaction();
-            try {
-                $result = $operation();
-                $this->db->commit();
-                return $result;
-            } catch (Throwable $failure) {
-                if ($this->db->inTransaction()) {
-                    $this->db->rollBack();
-                }
-                if ($attempt >= 2 || !$failure instanceof PDOException
-                    || !in_array((int) ($failure->errorInfo[1] ?? 0), [1205, 1213], true)) {
-                    throw $failure;
-                }
-                usleep(random_int(1000, 10000));
-            }
-        }
     }
 
     // Acquire the clock after the conversation lock, so the public revision cannot
     // skip a slower transaction that got an auto-increment ID before committing.
     private function revision(): int
     {
-        $this->query('INSERT INTO plg_wa_clock VALUES (1, 1) ON DUPLICATE KEY UPDATE revision = revision + 1');
-        return (int) $this->query('SELECT revision FROM plg_wa_clock WHERE id=1')->fetchColumn();
+        return $this->bumpRevisionClock('plg_wa_clock');
     }
 
     public static function peer(mixed $value): string
@@ -88,79 +51,6 @@ final class WhatsAppInbox
             $number['agents'] = $agents[$number['id']] ?? [];
         }
         return $numbers;
-    }
-
-    private ?bool $deviceColumn = null;
-    private ?bool $extensionColumn = null;
-
-    private function deviceFilter(string $alias = ''): string
-    {
-        $this->deviceColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'is_device'")->fetchColumn();
-        return $this->deviceColumn ? ' AND ' . $alias . 'is_device=0' : '';
-    }
-
-    private function hasExtensionColumn(): bool
-    {
-        $this->extensionColumn ??= (bool) $this->query("SHOW COLUMNS FROM sys_users LIKE 'extension'")->fetchColumn();
-        return $this->extensionColumn;
-    }
-
-    /**
-     * @param list<int> $userIds
-     * @return list<string>
-     */
-    private function extensionsForUsers(array $userIds): array
-    {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $userIds), static fn (int $v): bool => $v > 0)));
-        if ($ids === [] || !$this->hasExtensionColumn()) {
-            return [];
-        }
-        $ids = array_slice($ids, 0, self::MAX_PUSH_AGENTS);
-        $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $rows = $this->rows(
-            "SELECT DISTINCT extension FROM sys_users WHERE id IN ({$placeholders}) AND is_active=1" . $this->deviceFilter(),
-            $ids
-        );
-        $exts = [];
-        foreach ($rows as $row) {
-            $ext = trim((string) ($row['extension'] ?? ''));
-            if (preg_match('/^[0-9]{2,16}$/D', $ext) === 1) {
-                $exts[] = $ext;
-            }
-        }
-        return $exts;
-    }
-
-    /**
-     * Best-effort chat & mobile push delivery via core PluginChat::notice() (AiPBX 1.87+).
-     * Always called AFTER transaction commit; never throws into webhook/action handlers.
-     *
-     * @param list<int> $userIds
-     */
-    private function sendChatNotices(array $userIds, string $text, int $conversationId): void
-    {
-        if (!class_exists('PluginChat') && class_exists('PluginManager', false)) {
-            $coreChat = dirname((string) (new ReflectionClass('PluginManager'))->getFileName()) . '/PluginChat.php';
-            if (is_file($coreChat)) {
-                require_once $coreChat;
-            }
-        }
-        if (!class_exists('PluginChat')) {
-            return;
-        }
-        $clean = trim((string) preg_replace('/\s+/u', ' ', str_replace("\0", '', $text)));
-        if ($clean === '') {
-            return;
-        }
-        $clean = mb_substr($clean, 0, 250);
-        $focus = $conversationId > 0 ? (string) $conversationId : '';
-        foreach ($this->extensionsForUsers($userIds) as $ext) {
-            try {
-                PluginChat::notice(self::SLUG, $ext, $clean, $focus);
-            } catch (Throwable) {
-                // Missing chat.notice scope, stopped chat daemon, or muted user must never affect inbox writes.
-            }
-        }
     }
 
     public function users(): array
@@ -615,12 +505,6 @@ final class WhatsAppInbox
             throw $failure;
         }
         return $job['conversation'];
-    }
-
-    public static function filename(string $hint, string $extension): string
-    {
-        $base = preg_replace('/[^A-Za-z0-9_-]+/', '-', pathinfo(str_replace('\\', '/', $hint), PATHINFO_FILENAME)) ?: 'attachment';
-        return substr($base, 0, 120) . '.' . $extension;
     }
 
     public function attachment(int $user, int $message, WhatsAppClient $api): array

@@ -8,16 +8,9 @@
     // The transport, DOM helpers and the shared media cache come from the inbox core;
     // everything below it is Telegram's own rendering and controls.
     const core = window.AiPBXInboxCore;
-    const {text} = core;
+    const {text, node, clock, initials} = core;
     const request = core.transport({root, endpoint: '/apps/telegram', actionField: 'tg_action',
         errorPrefix: 'The Telegram action failed.'});
-
-    const node = (tag, className, value) => {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (value !== undefined) el.textContent = value;
-        return el;
-    };
 
     const owner = Number(root.dataset.agent);
     const threads = new Map(), messages = new Map(), events = new Map();
@@ -36,11 +29,6 @@
     const acceptExtensions = {jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf',
         ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4'};
 
-    const recordMime = (typeof window.MediaRecorder !== 'undefined' && typeof window.MediaRecorder.isTypeSupported === 'function')
-        ? (window.MediaRecorder.isTypeSupported('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus'
-            : (window.MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''))
-        : '';
-
     let bot = '';
     let filter = core.initFilterTabs(root, ['queued', 'mine', 'all'], 'queued', next => {
         filter = next;
@@ -50,26 +38,29 @@
     let selected = Number(query.get('thread') || query.get('focus')) || 0;
     let thread = null, cursor = 0, threadCursor = 0;
     let sending = false, reachedStart = false, nonce = null;
-    let currentFile = null, chipUrl = null;
-    let recorder = null, recordStream = null, recordChunks = [], recordTimer = null, recordStartedAt = 0, recording = false;
 
     const feedback = value => { element('tg-feedback').textContent = value; };
 
+    const attachments = core.attachmentComposer({
+        prefix: 'tg',
+        fileInput,
+        fileChip,
+        dropTarget: composer,
+        composer,
+        attachBtn,
+        recordBtn,
+        recordStatus,
+        acceptTypes,
+        acceptExtensions,
+        unsupportedMessage: 'Unsupported attachment. Use an image, voice note, video or PDF.',
+        clearOnInvalidInput: false,
+        isBusy: () => sending,
+        onClearNonce: () => { nonce = null; },
+        onReport: feedback,
+        onStateChange: () => { element('tg-send').disabled = sending || attachments.isRecording(); },
+    });
+
     const title = entry => entry.customer_name || (entry.username ? '@' + entry.username : 'Telegram conversation ' + entry.id);
-
-    function clock(stamp) {
-        if (!stamp) return '';
-        const date = new Date(String(stamp).replace(' ', 'T') + 'Z');
-        if (Number.isNaN(date.getTime())) return '';
-        const time = date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-        return date.toDateString() === new Date().toDateString() ? time
-            : date.toLocaleDateString([], {day: 'numeric', month: 'short'}) + ' ' + time;
-    }
-
-    function initials(value) {
-        const parts = String(value || '').replace(/^@/, '').split(/\s+/).filter(Boolean);
-        return ((parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] || '?').slice(0, 2))).toUpperCase();
-    }
 
     function renderList() {
         const search = element('tg-search').value.trim().toLowerCase();
@@ -170,13 +161,7 @@
         return media;
     }
 
-    const lazy = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
-        for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            lazy.unobserve(entry.target);
-            mountMedia(entry.target);
-        }
-    }, {root: historyEl, rootMargin: '320px'}) : null;
+    const lazy = core.lazyMediaObserver(historyEl, mountMedia);
 
     async function mountMedia(slot) {
         const row = slot.item;
@@ -254,7 +239,7 @@
         if (historyEl) historyEl.hidden = !thread;
         if (emptyEl) emptyEl.hidden = !!thread;
         composer.hidden = !owns;
-        if (recordBtn) recordBtn.hidden = !recordMime;
+        if (recordBtn) recordBtn.hidden = !attachments.hasVoiceSupport();
         transfer.hidden = !owns || !eligible.length;
         if (!transfer.hidden) {
             const target = element('tg-agent');
@@ -264,171 +249,16 @@
         }
     }
 
-    // --- Attachments & live voice notes -------------------------------------
-
-    function clearChip() {
-        currentFile = null;
-        if (chipUrl) { URL.revokeObjectURL(chipUrl); chipUrl = null; }
-        if (fileChip) { fileChip.hidden = true; fileChip.replaceChildren(); }
-        if (fileInput) fileInput.value = '';
-    }
-
-    function fileProblem(file) {
-        const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
-        const type = acceptTypes.has(file.type) ? file.type : acceptExtensions[ext];
-        if (!type) return 'Unsupported attachment. Use an image, voice note, video or PDF.';
-        if (file.size > 10 * 1024 * 1024) return 'The attachment is larger than 10 MB.';
-        return '';
-    }
-
-    function showChip(file) {
-        clearChip();
-        currentFile = file;
-        if (!fileChip) return;
-        if (file.type.startsWith('image/')) {
-            chipUrl = URL.createObjectURL(file);
-            const image = document.createElement('img');
-            image.src = chipUrl;
-            image.alt = '';
-            fileChip.append(image);
-        } else {
-            const icon = node('div', 'tg-media-icon');
-            icon.append(node('i', 'fas ' + core.attachmentIcon(file.name, file.type)));
-            fileChip.append(icon);
-        }
-        const info = node('div', 'tg-media-doc');
-        info.append(text('span', file.name), text('small', core.attachmentSize(file.size)));
-        const remove = document.createElement('button');
-        remove.type = 'button';
-        remove.title = 'Remove attachment';
-        remove.append(node('i', 'fas fa-times'));
-        remove.addEventListener('click', () => {
-            if (sending) return;
-            nonce = null;
-            clearChip();
-        });
-        fileChip.append(info, remove);
-        fileChip.hidden = false;
-    }
-
-    function attachFile(file) {
-        if (!file || sending) return;
-        const problem = fileProblem(file);
-        if (problem) { feedback(problem); return; }
-        nonce = null;
-        feedback('');
-        showChip(file);
-    }
-
-    function stopVoiceRecorder(discard = true) {
-        if (recordTimer) { clearInterval(recordTimer); recordTimer = null; }
-        const active = recorder;
-        recorder = null;
-        recording = false;
-        if (recordBtn) {
-            recordBtn.classList.remove('tg-recording');
-            recordBtn.innerHTML = '<i class="fas fa-microphone"></i>';
-        }
-        if (recordStatus) { recordStatus.hidden = true; recordStatus.textContent = ''; }
-        if (active && active.state !== 'inactive') {
-            if (discard) active.onstop = null;
-            try { active.stop(); } catch (_) {}
-        }
-        if (recordStream) {
-            for (const track of recordStream.getTracks()) track.stop();
-            recordStream = null;
-        }
-        if (discard) recordChunks = [];
-        element('tg-send').disabled = sending;
-    }
-
-    if (attachBtn && fileInput) {
-        attachBtn.addEventListener('click', () => {
-            if (!sending && !recording) fileInput.click();
-        });
-        fileInput.addEventListener('change', () => {
-            const file = fileInput.files?.[0];
-            if (file) attachFile(file);
-        });
-    }
-
-    if (recordBtn && recordMime) {
-        recordBtn.addEventListener('click', async () => {
-            if (sending) return;
-            if (recording) { stopVoiceRecorder(false); return; }
-            if (!navigator.mediaDevices?.getUserMedia) {
-                feedback('Microphone access is not available in this browser.');
-                return;
-            }
-            try {
-                recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                recordChunks = [];
-                const active = new MediaRecorder(recordStream, { mimeType: recordMime });
-                recorder = active;
-                recording = true;
-                recordStartedAt = Date.now();
-                element('tg-send').disabled = true;
-                recordBtn.classList.add('tg-recording');
-                recordBtn.innerHTML = '<i class="fas fa-stop"></i>';
-                if (recordStatus) { recordStatus.hidden = false; recordStatus.textContent = 'Recording 00:00'; }
-                recordTimer = setInterval(() => {
-                    const sec = Math.max(0, Math.floor((Date.now() - recordStartedAt) / 1000));
-                    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-                    const ss = String(sec % 60).padStart(2, '0');
-                    if (recordStatus) recordStatus.textContent = 'Recording ' + mm + ':' + ss;
-                }, 500);
-                active.ondataavailable = e => { if (e.data && e.data.size > 0) recordChunks.push(e.data); };
-                active.onstop = () => {
-                    const isOgg = recordMime.startsWith('audio/ogg');
-                    const baseMime = isOgg ? 'audio/ogg' : 'audio/mp4';
-                    const ext = isOgg ? 'ogg' : 'm4a';
-                    const blob = new Blob(recordChunks, { type: baseMime });
-                    recordChunks = [];
-                    if (blob.size < 256) return;
-                    const file = new File([blob], 'voice-' + Date.now() + '.' + ext, { type: baseMime });
-                    attachFile(file);
-                };
-                active.start();
-            } catch (_) {
-                stopVoiceRecorder(true);
-                feedback('Microphone permission was denied.');
-            }
-        });
-    }
-
-    ['dragenter', 'dragover'].forEach(name => composer.addEventListener(name, e => {
-        e.preventDefault();
-        composer.classList.add('tg-drop-over');
-    }));
-    ['dragleave', 'drop'].forEach(name => composer.addEventListener(name, e => {
-        e.preventDefault();
-        composer.classList.remove('tg-drop-over');
-    }));
-    composer.addEventListener('drop', e => {
-        const file = e.dataTransfer?.files?.[0];
-        if (file) attachFile(file);
-    });
-    composer.addEventListener('paste', e => {
-        if (sending) return;
-        const items = e.clipboardData?.items;
-        if (!items) return;
-        for (const item of items) {
-            if (item.kind === 'file') {
-                const file = item.getAsFile();
-                if (file) { e.preventDefault(); attachFile(file); return; }
-            }
-        }
-    });
     composer.elements.text.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
             e.preventDefault();
-            if (!sending && !recording) composer.requestSubmit();
+            if (!sending && !attachments.isRecording()) composer.requestSubmit();
         }
     });
 
     function clearThread() {
-        stopVoiceRecorder(true);
-        clearChip();
+        attachments.stopVoiceRecorder(true);
+        attachments.clearChip();
         thread = null;
         threadCursor = 0;
         reachedStart = false;
@@ -491,8 +321,8 @@
             feedback(error.message);
         }
     }, () => {
-        stopVoiceRecorder(true);
-        clearChip();
+        attachments.stopVoiceRecorder(true);
+        attachments.clearChip();
         lazy?.disconnect();
         core.media.clear();
         resume.clear();
@@ -531,18 +361,19 @@
     composer.addEventListener('input', () => { if (!sending) nonce = null; });
     composer.addEventListener('submit', async event => {
         event.preventDefault();
-        if (sending || recording) return;
+        if (sending || attachments.isRecording()) return;
         const control = element('tg-send');
         const form = new FormData(composer);
         form.delete('attachment');
-        if (currentFile) form.set('attachment', currentFile);
+        const selectedFile = attachments.getFile();
+        if (selectedFile) form.set('attachment', selectedFile);
         nonce ??= core.nonce();
         sending = true;
         control.disabled = true;
         try {
             await request('send', {thread: selected, request_id: nonce}, form);
             composer.reset();
-            clearChip();
+            attachments.clearChip();
             nonce = null;
             feedback('');
         } catch (error) {

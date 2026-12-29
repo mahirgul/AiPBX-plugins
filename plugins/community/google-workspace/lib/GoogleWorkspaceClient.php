@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/net-guard.php';
+
 /**
  * Hardened Google Workspace OAuth2 / People API / Calendar FreeBusy HTTP client.
  *
@@ -174,41 +176,7 @@ final class GoogleWorkspaceClient
      */
     public static function defaultTransport(): Closure
     {
-        return static function (string $method, string $url, array $headers, ?string $body): array {
-            $ch = curl_init($url);
-            if ($ch === false) {
-                throw new RuntimeException('Failed to initialize HTTP client.');
-            }
-            $resp = '';
-            $maxBytes = 4 * 1024 * 1024;
-            curl_setopt_array($ch, [
-                CURLOPT_CUSTOMREQUEST  => $method,
-                CURLOPT_HTTPHEADER     => $headers,
-                CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,
-                CURLOPT_FOLLOWLOCATION => false,
-                CURLOPT_PROXY          => '',
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_SSL_VERIFYHOST => 2,
-                CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_TIMEOUT        => 15,
-                CURLOPT_WRITEFUNCTION  => static function ($handle, string $chunk) use (&$resp, $maxBytes): int {
-                    if (strlen($resp) + strlen($chunk) > $maxBytes) {
-                        return 0;
-                    }
-                    $resp .= $chunk;
-                    return strlen($chunk);
-                },
-            ]);
-            if ($body !== null) {
-                curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
-            }
-            $ok = curl_exec($ch);
-            $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-            if ($ok === false) {
-                throw new RuntimeException('Google API request failed.');
-            }
-            return [$status, $resp];
-        };
+        return PluginNetGuard::httpsTransport('Google API request failed.');
     }
 
     /**

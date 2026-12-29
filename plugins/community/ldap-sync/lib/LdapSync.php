@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/net-guard.php';
+require_once __DIR__ . '/phonebook-sync.php';
+
 /**
  * Reads people from a company LDAP / Active Directory and keeps them in the
  * AiPBX shared phonebook (phonebook_contacts, source "ldap-sync"). The desk
@@ -11,10 +14,9 @@ declare(strict_types=1);
 final class LdapSync
 {
     public const SOURCE = 'ldap-sync';
-    public const APPROVAL_SECONDS = 900;
-    public const FIELDS = ['display_name', 'first_name', 'last_name', 'company', 'phone_work', 'phone_mobile', 'phone_other', 'email'];
-    private const LIMITS = ['display_name' => 150, 'first_name' => 80, 'last_name' => 80, 'company' => 120,
-        'phone_work' => 40, 'phone_mobile' => 40, 'phone_other' => 40, 'email' => 191];
+    public const APPROVAL_SECONDS = PluginPhonebookSync::APPROVAL_SECONDS;
+    public const FIELDS = PluginPhonebookSync::FIELDS;
+    private const LIMITS = PluginPhonebookSync::LIMITS;
 
     /** Phonebook field => settings key of the LDAP attribute it is read from. */
     public const MAP = ['display_name' => 'attr_name', 'first_name' => 'attr_first', 'last_name' => 'attr_last',
@@ -91,161 +93,37 @@ final class LdapSync
     }
 
     /**
-     * What to change so the phonebook holds exactly $incoming.
-     *
-     * @param array<string, array<string, string>> $existing external_id => row (with id)
-     * @param array<string, array<string, string>> $incoming external_id => row
+     * @param array<string, array<string, string>> $existing
+     * @param array<string, array<string, string>> $incoming
      * @return array{insert: list<array>, update: list<array>, delete: list<int>}
      */
     public static function plan(array $existing, array $incoming): array
     {
-        $plan = ['insert' => [], 'update' => [], 'delete' => []];
-        foreach ($incoming as $ext => $row) {
-            $old = $existing[$ext] ?? null;
-            if ($old === null) {
-                $plan['insert'][] = $row;
-                continue;
-            }
-            foreach (self::FIELDS as $f) {
-                if ((string) ($old[$f] ?? '') !== $row[$f]) {
-                    $plan['update'][] = $row + ['id' => (int) $old['id']];
-                    break;
-                }
-            }
-        }
-        foreach ($existing as $ext => $old) {
-            if (!isset($incoming[(string) $ext])) {
-                $plan['delete'][] = (int) $old['id'];
-            }
-        }
-        return $plan;
+        return PluginPhonebookSync::plan($existing, $incoming);
     }
 
     /** @return array{insert: int, update: int, delete: int} */
     public static function apply(PDO $db, array $plan): array
     {
-        $cols = self::FIELDS;
-        $ins = $db->prepare('INSERT INTO phonebook_contacts (source, external_id, ' . implode(', ', $cols) . ') VALUES (?, ?'
-            . str_repeat(', ?', count($cols)) . ')');
-        $upd = $db->prepare('UPDATE phonebook_contacts SET ' . implode(', ', array_map(fn($c) => "$c = ?", $cols))
-            . ' WHERE id = ? AND source = ?');
-        $del = $db->prepare('DELETE FROM phonebook_contacts WHERE id = ? AND source = ?');
-        $db->beginTransaction();
-        try {
-            // Delete before insert so case-only external_id changes do not hit
-            // MySQL's case-insensitive UNIQUE(source, external_id).
-            foreach ($plan['delete'] as $id) {
-                $del->execute([$id, self::SOURCE]);
-            }
-            foreach ($plan['update'] as $r) {
-                $upd->execute([...array_map(fn($c) => $r[$c], $cols), $r['id'], self::SOURCE]);
-            }
-            foreach ($plan['insert'] as $r) {
-                $ins->execute([self::SOURCE, $r['external_id'], ...array_map(fn($c) => $r[$c], $cols)]);
-            }
-            $db->commit();
-        } catch (Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
-        return ['insert' => count($plan['insert']), 'update' => count($plan['update']), 'delete' => count($plan['delete'])];
+        return PluginPhonebookSync::apply($db, self::SOURCE, $plan);
     }
 
     /** @return array<string, array<string, string>> external_id => row */
     public static function existing(PDO $db): array
     {
-        $st = $db->prepare('SELECT id, external_id, ' . implode(', ', self::FIELDS) . ' FROM phonebook_contacts WHERE source = ?');
-        $st->execute([self::SOURCE]);
-        $out = [];
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $out[(string) $r['external_id']] = $r;
-        }
-        return $out;
+        return PluginPhonebookSync::existing($db, self::SOURCE);
     }
 
     // ---- the directory ----
 
     public static function isPrivateLanIp(string $ip): bool
     {
-        $ip = trim($ip, '[]');
-        $packed = @inet_pton($ip);
-        if ($packed === false) {
-            return false;
-        }
-        if (strlen($packed) === 16) {
-            if ($packed === @inet_pton('fd00:ec2::254')) {
-                return false;
-            }
-            $prefix12 = substr($packed, 0, 12);
-            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
-                $packed = substr($packed, 12, 4);
-            } else {
-                return (ord($packed[0]) & 0xFE) === 0xFC;
-            }
-        }
-        if (strlen($packed) !== 4) {
-            return false;
-        }
-        $first = ord($packed[0]);
-        $second = ord($packed[1]);
-        return $first === 10
-            || ($first === 172 && $second >= 16 && $second <= 31)
-            || ($first === 192 && $second === 168);
+        return PluginNetGuard::isPrivateLanIp($ip);
     }
 
     public static function isBlockedIp(string $ip): bool
     {
-        $ip = trim($ip, '[]');
-        $packed = @inet_pton($ip);
-        if ($packed === false) {
-            return true;
-        }
-        if (strlen($packed) === 16) {
-            if ($packed === str_repeat("\x00", 16) || $packed === str_repeat("\x00", 15) . "\x01") {
-                return true;
-            }
-            if ($packed === @inet_pton('fd00:ec2::254')) {
-                return true;
-            }
-            $b0 = ord($packed[0]);
-            $b1 = ord($packed[1]);
-            if ($b0 === 0xFE && ($b1 & 0xC0) === 0x80) {
-                return true;
-            }
-            if ($b0 === 0xFF) {
-                return true;
-            }
-            if (substr($packed, 0, 12) === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
-                || substr($packed, 0, 6) === "\x00\x64\xff\x9b\x00\x01"
-                || substr($packed, 0, 2) === "\x20\x02"
-                || substr($packed, 0, 4) === "\x20\x01\x00\x00") {
-                return true;
-            }
-            $prefix12 = substr($packed, 0, 12);
-            if ($prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff" || $prefix12 === str_repeat("\x00", 12)) {
-                $packed = substr($packed, 12, 4);
-            } else {
-                return false;
-            }
-        }
-        if (strlen($packed) !== 4) {
-            return true;
-        }
-        $first = ord($packed[0]);
-        $second = ord($packed[1]);
-        if ($first === 0 || $first === 127) {
-            return true;
-        }
-        if ($first === 100 && ($second & 0xC0) === 64) {
-            return true;
-        }
-        if ($first === 169 && $second === 254) {
-            return true;
-        }
-        if ($first >= 224) {
-            return true;
-        }
-        return false;
+        return PluginNetGuard::isBlockedIp($ip);
     }
 
     /**
@@ -261,8 +139,11 @@ final class LdapSync
             throw new RuntimeException('Enter the directory server address.');
         }
         $normHost = strtolower(rtrim($host, '.'));
-        if ($normHost === 'localhost' || str_ends_with($normHost, '.localhost')) {
+        if ($normHost === 'localhost' || str_ends_with($normHost, '.localhost') || $normHost === 'localhost.localdomain') {
             throw new RuntimeException('Directory server cannot point to localhost.');
+        }
+        if (PluginNetGuard::isLocalhostOrMetadataHost($normHost)) {
+            throw new RuntimeException('Blocked directory server address.');
         }
 
         $security = strtolower(trim((string) ($s['security'] ?? 'ldaps')));
@@ -287,32 +168,10 @@ final class LdapSync
             if (($security === 'none' || $skipCert) && !self::isPrivateLanIp($host)) {
                 throw new RuntimeException('Unencrypted LDAP or disabled certificate verification is only allowed on private LAN addresses.');
             }
-        } elseif (preg_match('/^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$/i', $normHost) === 1) {
+        } elseif (PluginNetGuard::isNonCanonicalIpv4Host($normHost)) {
             throw new RuntimeException('Blocked directory server address.');
         } elseif ($resolveDns) {
-            if ($resolver !== null) {
-                $addresses = array_values(array_unique(array_map('strval', (array) $resolver($host))));
-            } else {
-                $addresses = [];
-                $records = @dns_get_record($host, DNS_A | DNS_AAAA);
-                if (is_array($records)) {
-                    foreach ($records as $record) {
-                        if (isset($record['ip'])) {
-                            $addresses[] = (string) $record['ip'];
-                        }
-                        if (isset($record['ipv6'])) {
-                            $addresses[] = (string) $record['ipv6'];
-                        }
-                    }
-                }
-                $v4List = @gethostbynamel($host);
-                if (is_array($v4List)) {
-                    foreach ($v4List as $ip) {
-                        $addresses[] = (string) $ip;
-                    }
-                }
-                $addresses = array_values(array_unique($addresses));
-            }
+            $addresses = PluginNetGuard::resolveHostIps($host, $resolver);
             if ($addresses === []) {
                 throw new RuntimeException('Directory server host could not be resolved.');
             }
@@ -383,22 +242,14 @@ final class LdapSync
      */
     public static function fetch(array $s, int $max = 20000, bool $preview = false): array
     {
-        if (class_exists('PluginManager', false)
-            && method_exists('PluginManager', 'isServiceEnforced')
-            && method_exists('PluginManager', 'callServiceHook')
-            && PluginManager::isServiceEnforced('ldap-sync')
-        ) {
-            $res = PluginManager::callServiceHook('ldap-sync', 'ldapFetch', [
-                'config'  => $s,
-                'max'     => $max,
-                'preview' => $preview,
-            ], 65000);
-            if (empty($res['ok'])) {
-                throw new RuntimeException((string) ($res['error'] ?? 'LDAP directory read failed.'));
-            }
-            return is_array($res['rows'] ?? null) ? $res['rows'] : [];
-        }
-        return self::fetchLocal($s, $max, $preview);
+        return PluginPhonebookSync::fetchViaServiceIfEnforced(
+            self::SOURCE,
+            'ldapFetch',
+            $s,
+            $max,
+            $preview,
+            'LDAP directory read failed.'
+        ) ?? self::fetchLocal($s, $max, $preview);
     }
 
     /**
@@ -555,45 +406,25 @@ final class LdapSync
     }
 
     /**
-     * Binds approval to the plan shown to the administrator. LDAP paging can
-     * return the same entries in a different order between reads.
-     *
      * @return array{approval: string, requires_approval: bool, found: int, insert: int, update: int, delete: int, examples: list<string>, source_changed: bool}
      */
     public static function reviewPlan(array $plan, array $existing, int $found, string $source, ?string $previousSource): array
     {
-        usort($plan['insert'], static fn(array $a, array $b): int => strcmp($a['external_id'], $b['external_id']));
-        usort($plan['update'], static fn(array $a, array $b): int => $a['id'] <=> $b['id']);
-        sort($plan['delete'], SORT_NUMERIC);
-        $deletions = count($plan['delete']);
-        $sourceChanged = $previousSource !== null && $previousSource !== $source && $existing !== [];
-        $bulkDelete = $deletions >= 50 || ($deletions >= 2 && $deletions * 5 >= count($existing));
-        $names = array_column($existing, 'display_name', 'id');
-        return [
-            'approval' => hash('sha256', json_encode([$source, count($existing), $found, $plan], JSON_THROW_ON_ERROR)),
-            'requires_approval' => $sourceChanged || $bulkDelete || ($previousSource === null && $deletions > 0),
-            'found' => $found,
-            'insert' => count($plan['insert']),
-            'update' => count($plan['update']),
-            'delete' => $deletions,
-            'examples' => array_map(static fn(int $id): string => (string) ($names[$id] ?? ''), array_slice($plan['delete'], 0, 10)),
-            'source_changed' => $sourceChanged,
-        ];
+        return PluginPhonebookSync::reviewPlan($plan, $existing, $found, $source, $previousSource);
     }
 
     /** Reconcile a complete LDAP snapshot supplied by fetch(). */
     public static function reconcile(PDO $db, array $incoming, string $source, ?string $previousSource, ?string $approval, bool $preview): array
     {
-        $existing = self::existing($db);
-        if ($incoming === [] && $existing !== []) {
-            throw new RuntimeException('The directory returned no contacts; the phonebook was left as it is. Check the base DN and the filter.');
-        }
-        $plan = self::plan($existing, $incoming);
-        $review = self::reviewPlan($plan, $existing, count($incoming), $source, $previousSource);
-        $approved = $approval !== null && hash_equals($review['approval'], $approval);
-        if ($preview || ($approval !== null && !$approved) || ($review['requires_approval'] && !$approved)) {
-            return ['preview' => true] + $review;
-        }
-        return self::apply($db, $plan) + ['found' => count($incoming), 'source_fingerprint' => $source];
+        return PluginPhonebookSync::reconcile(
+            $db,
+            self::SOURCE,
+            $incoming,
+            $source,
+            $previousSource,
+            $approval,
+            $preview,
+            'The directory returned no contacts; the phonebook was left as it is. Check the base DN and the filter.'
+        );
     }
 }

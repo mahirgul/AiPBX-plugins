@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/GoogleWorkspaceClient.php';
+require_once __DIR__ . '/phonebook-sync.php';
 
 /**
  * Synchronizes contacts from Google Workspace (Directory and/or My Contacts via
@@ -12,36 +13,18 @@ require_once __DIR__ . '/GoogleWorkspaceClient.php';
 final class GoogleWorkspaceContacts
 {
     public const SOURCE = 'google-workspace';
-    public const APPROVAL_SECONDS = 900;
-    public const FIELDS = ['display_name', 'first_name', 'last_name', 'company', 'phone_work', 'phone_mobile', 'phone_other', 'email'];
-    private const LIMITS = [
-        'display_name' => 150,
-        'first_name'   => 80,
-        'last_name'    => 80,
-        'company'      => 120,
-        'phone_work'   => 40,
-        'phone_mobile' => 40,
-        'phone_other'  => 40,
-        'email'        => 191,
-    ];
+    public const APPROVAL_SECONDS = PluginPhonebookSync::APPROVAL_SECONDS;
+    public const FIELDS = PluginPhonebookSync::FIELDS;
+    private const LIMITS = PluginPhonebookSync::LIMITS;
 
     private static function cleanText(mixed $value, int $max): string
     {
-        if (!is_string($value)) {
-            return '';
-        }
-        $clean = trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $value) ?? '');
-        return mb_substr($clean, 0, $max);
+        return PluginPhonebookSync::cleanText($value, $max);
     }
 
     private static function cleanPhone(mixed $value): string
     {
-        if (!is_string($value)) {
-            return '';
-        }
-        $clean = trim(preg_replace('/[\x00-\x1F\x7F]/u', '', $value) ?? '');
-        $clean = trim(preg_replace('/[^0-9+*# ]/', '', $clean) ?? '');
-        return mb_substr($clean, 0, self::LIMITS['phone_work']);
+        return PluginPhonebookSync::cleanPhone($value);
     }
 
     /**
@@ -184,22 +167,14 @@ final class GoogleWorkspaceContacts
      */
     public static function fetch(array $cfg, int $max = 20000, bool $preview = false): array
     {
-        if (class_exists('PluginManager', false)
-            && method_exists('PluginManager', 'isServiceEnforced')
-            && method_exists('PluginManager', 'callServiceHook')
-            && PluginManager::isServiceEnforced('google-workspace')
-        ) {
-            $res = PluginManager::callServiceHook('google-workspace', 'googleFetchContacts', [
-                'config'  => $cfg,
-                'max'     => $max,
-                'preview' => $preview,
-            ], 65000);
-            if (empty($res['ok'])) {
-                throw new RuntimeException((string) ($res['error'] ?? 'Google Workspace contact read failed.'));
-            }
-            return is_array($res['rows'] ?? null) ? $res['rows'] : [];
-        }
-        return self::fetchLocal($cfg, $max, $preview);
+        return PluginPhonebookSync::fetchViaServiceIfEnforced(
+            self::SOURCE,
+            'googleFetchContacts',
+            $cfg,
+            $max,
+            $preview,
+            'Google Workspace contact read failed.'
+        ) ?? self::fetchLocal($cfg, $max, $preview);
     }
 
     /**
@@ -332,75 +307,25 @@ final class GoogleWorkspaceContacts
     }
 
     /**
-     * Computes insert/update/delete diffs so phonebook_contacts matches $incoming.
-     *
-     * @param array<string, array<string, mixed>> $existing external_id => row (with id)
-     * @param array<string, array<string, string>> $incoming external_id => row
+     * @param array<string, array<string, mixed>> $existing
+     * @param array<string, array<string, string>> $incoming
      * @return array{insert: list<array<string, mixed>>, update: list<array<string, mixed>>, delete: list<int>}
      */
     public static function plan(array $existing, array $incoming): array
     {
-        $plan = ['insert' => [], 'update' => [], 'delete' => []];
-        foreach ($incoming as $ext => $row) {
-            $old = $existing[$ext] ?? null;
-            if ($old === null) {
-                $plan['insert'][] = $row;
-                continue;
-            }
-            foreach (self::FIELDS as $f) {
-                if ((string) ($old[$f] ?? '') !== $row[$f]) {
-                    $plan['update'][] = $row + ['id' => (int) $old['id']];
-                    break;
-                }
-            }
-        }
-        foreach ($existing as $ext => $old) {
-            if (!isset($incoming[(string) $ext])) {
-                $plan['delete'][] = (int) $old['id'];
-            }
-        }
-        return $plan;
+        return PluginPhonebookSync::plan($existing, $incoming);
     }
 
     /** @return array{insert: int, update: int, delete: int} */
     public static function apply(PDO $db, array $plan): array
     {
-        $cols = self::FIELDS;
-        $ins = $db->prepare('INSERT INTO phonebook_contacts (source, external_id, ' . implode(', ', $cols) . ') VALUES (?, ?'
-            . str_repeat(', ?', count($cols)) . ')');
-        $upd = $db->prepare('UPDATE phonebook_contacts SET ' . implode(', ', array_map(static fn (string $c): string => "$c = ?", $cols))
-            . ' WHERE id = ? AND source = ?');
-        $del = $db->prepare('DELETE FROM phonebook_contacts WHERE id = ? AND source = ?');
-        $db->beginTransaction();
-        try {
-            // Delete before insert so case-only external_id changes do not violate MySQL UNIQUE(source, external_id).
-            foreach ($plan['delete'] as $id) {
-                $del->execute([$id, self::SOURCE]);
-            }
-            foreach ($plan['update'] as $r) {
-                $upd->execute([...array_map(static fn (string $c): string => (string) $r[$c], $cols), $r['id'], self::SOURCE]);
-            }
-            foreach ($plan['insert'] as $r) {
-                $ins->execute([self::SOURCE, $r['external_id'], ...array_map(static fn (string $c): string => (string) $r[$c], $cols)]);
-            }
-            $db->commit();
-        } catch (Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
-        return ['insert' => count($plan['insert']), 'update' => count($plan['update']), 'delete' => count($plan['delete'])];
+        return PluginPhonebookSync::apply($db, self::SOURCE, $plan);
     }
 
     /** @return array<string, array<string, mixed>> external_id => row */
     public static function existing(PDO $db): array
     {
-        $st = $db->prepare('SELECT id, external_id, ' . implode(', ', self::FIELDS) . ' FROM phonebook_contacts WHERE source = ?');
-        $st->execute([self::SOURCE]);
-        $out = [];
-        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $out[(string) $r['external_id']] = $r;
-        }
-        return $out;
+        return PluginPhonebookSync::existing($db, self::SOURCE);
     }
 
     /** Identifies source settings that determine which Google contacts belong to this sync. */
@@ -425,44 +350,25 @@ final class GoogleWorkspaceContacts
     }
 
     /**
-     * Binds approval to the exact diff plan shown to the administrator.
-     *
      * @return array{approval: string, requires_approval: bool, found: int, insert: int, update: int, delete: int, examples: list<string>, source_changed: bool}
      */
     public static function reviewPlan(array $plan, array $existing, int $found, string $source, ?string $previousSource): array
     {
-        usort($plan['insert'], static fn (array $a, array $b): int => strcmp($a['external_id'], $b['external_id']));
-        usort($plan['update'], static fn (array $a, array $b): int => $a['id'] <=> $b['id']);
-        sort($plan['delete'], SORT_NUMERIC);
-        $deletions = count($plan['delete']);
-        $sourceChanged = $previousSource !== null && $previousSource !== $source && $existing !== [];
-        $bulkDelete = $deletions >= 50 || ($deletions >= 2 && $deletions * 5 >= count($existing));
-        $names = array_column($existing, 'display_name', 'id');
-        return [
-            'approval'          => hash('sha256', json_encode([$source, count($existing), $found, $plan], JSON_THROW_ON_ERROR)),
-            'requires_approval' => $sourceChanged || $bulkDelete || ($previousSource === null && $deletions > 0),
-            'found'             => $found,
-            'insert'            => count($plan['insert']),
-            'update'            => count($plan['update']),
-            'delete'            => $deletions,
-            'examples'          => array_map(static fn (int $id): string => (string) ($names[$id] ?? ''), array_slice($plan['delete'], 0, 10)),
-            'source_changed'    => $sourceChanged,
-        ];
+        return PluginPhonebookSync::reviewPlan($plan, $existing, $found, $source, $previousSource);
     }
 
     /** Reconciles a snapshot returned by fetch(). */
     public static function reconcile(PDO $db, array $incoming, string $source, ?string $previousSource, ?string $approval, bool $preview): array
     {
-        $existing = self::existing($db);
-        if ($incoming === [] && $existing !== []) {
-            throw new RuntimeException('Google Workspace returned no contacts with phone numbers; the phonebook was left as it is.');
-        }
-        $plan = self::plan($existing, $incoming);
-        $review = self::reviewPlan($plan, $existing, count($incoming), $source, $previousSource);
-        $approved = $approval !== null && hash_equals($review['approval'], $approval);
-        if ($preview || ($approval !== null && !$approved) || ($review['requires_approval'] && !$approved)) {
-            return ['preview' => true] + $review;
-        }
-        return self::apply($db, $plan) + ['found' => count($incoming), 'source_fingerprint' => $source];
+        return PluginPhonebookSync::reconcile(
+            $db,
+            self::SOURCE,
+            $incoming,
+            $source,
+            $previousSource,
+            $approval,
+            $preview,
+            'Google Workspace returned no contacts with phone numbers; the phonebook was left as it is.'
+        );
     }
 }

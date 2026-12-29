@@ -29,7 +29,7 @@ $callback = MessengerWebhook::baseUrl() . '/api/plugins/messenger/webhook';
         </div>
     </section>
 
-    <section id="msg-pages" class="u-pt-16" data-admin-panel data-tab-pane="msg-pages">
+    <section id="msg-pages" class="u-pt-16" data-admin-panel data-tab-pane="msg-pages" hidden>
         <?php foreach ([...$pages, ['id' => 0, 'label' => '', 'page_id' => '', 'page_name' => '', 'enabled' => 1, 'agents' => []]] as $page): ?>
             <details class="u-pb-16 u-mb-16 u-border-bottom-1-solid-border-color" <?= $page['id'] ? '' : 'open' ?>>
                 <summary class="u-fw-600 u-pointer"><?= $page['id'] ? $h($page['label'] . ($page['page_name'] !== '' ? ' · ' . $page['page_name'] : ' · ' . $page['page_id'])) : 'Add a Facebook Page' ?></summary>

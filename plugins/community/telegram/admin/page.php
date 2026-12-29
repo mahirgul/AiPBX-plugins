@@ -39,7 +39,7 @@ $base = TelegramClient::origin();
         </div>
     </section>
 
-    <section id="tg-agents" class="u-pt-16" data-admin-panel data-tab-pane="tg-agents">
+    <section id="tg-agents" class="u-pt-16" data-admin-panel data-tab-pane="tg-agents" hidden>
         <form method="post">
             <input type="hidden" name="csrf_token" value="<?= $h($csrf_token) ?>">
             <?php

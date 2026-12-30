@@ -251,6 +251,7 @@ final class OperatorPanel
         $raw['queues_db'] = self::safeRows($db, 'SELECT queue_name, title FROM pbx_queues WHERE is_active = 1');
         $raw['trunks_db'] = self::safeRows($db, 'SELECT trunk_name, title, is_active FROM pbx_trunks ORDER BY sort_order, id');
         $raw['conferences_db'] = self::safeRows($db, 'SELECT room_number, title FROM pbx_conferences WHERE is_active = 1 ORDER BY room_number');
+        $raw['push_extensions'] = self::collectPushReachableExtensions($db);
 
         $endpoints = self::cli('pjsip show endpoints');
         $raw['asterisk'] = $endpoints !== null;
@@ -299,10 +300,12 @@ final class OperatorPanel
         }
 
         $calls = self::callsByExtension($channels);
+        $pushMap = array_fill_keys(array_map('strval', (array) ($raw['push_extensions'] ?? [])), true);
         $extensions = [];
         foreach ($raw['users'] ?? [] as $u) {
             $ext = (string) $u['extension'];
             $dnd = !empty($u['dnd_enabled']);
+            $pushReachable = isset($pushMap[$ext]);
             $dev = [
                 'sip' => self::registered($endpoints[$ext . '-sip'] ?? null),
                 'webrtc' => self::registered($endpoints[$ext . '-webrtc'] ?? null),
@@ -319,9 +322,10 @@ final class OperatorPanel
                 'user_id' => isset($u['id']) ? (int) $u['id'] : 0,
                 'ext' => $ext,
                 'name' => (string) ($u['full_name'] ?? ''),
-                'state' => self::extensionState($ext, $endpoints, $call, $dnd, !empty($raw['asterisk'])),
+                'state' => self::extensionState($ext, $endpoints, $call, $dnd, !empty($raw['asterisk']), $pushReachable),
                 'dnd' => $dnd,
                 'devices' => $dev,
+                'push_reachable' => $pushReachable,
                 'call' => $call,
                 'calls' => count($calls[$ext] ?? []),
                 'paused' => !empty($agent[$ext]['paused']),
@@ -637,8 +641,8 @@ final class OperatorPanel
         return $out;
     }
 
-    /** @return 'offline'|'available'|'ringing'|'dialing'|'busy'|'dnd'|'unknown' */
-    public static function extensionState(string $ext, array $endpoints, ?array $call, bool $dnd, bool $asteriskOk): string
+    /** @return 'offline'|'available'|'standby'|'ringing'|'dialing'|'busy'|'dnd'|'unknown' */
+    public static function extensionState(string $ext, array $endpoints, ?array $call, bool $dnd, bool $asteriskOk, bool $pushReachable = false): string
     {
         if ($call !== null) {
             return match ($call['state']) {
@@ -666,7 +670,10 @@ final class OperatorPanel
         if (in_array('idle', $cls, true)) {
             return $dnd ? 'dnd' : 'available';
         }
-        return $dnd ? 'dnd' : 'offline';
+        if ($dnd) {
+            return 'dnd';
+        }
+        return $pushReachable ? 'standby' : 'offline';
     }
 
     /** Same classes as AsteriskHelper::classifyStatus(). */
@@ -788,6 +795,46 @@ final class OperatorPanel
             return null;
         }
         return $lines;
+    }
+
+    /** @return list<string> */
+    private static function collectPushReachableExtensions(PDO $db): array
+    {
+        try {
+            if (function_exists('getSystemSetting')) {
+                $pushOn = (string) getSystemSetting('push_enabled', '0') === '1'
+                    && ((string) getSystemSetting('push_provider', 'none') !== 'none'
+                        || (string) getSystemSetting('push_apns_enabled', '0') === '1');
+                if (!$pushOn) {
+                    return [];
+                }
+            }
+            $rows = $db->query(
+                "SELECT DISTINCT d.extension, u.allowed_phone_mode
+                   FROM sys_mobile_devices d
+                   INNER JOIN sys_users u ON u.extension = d.extension AND u.is_active = 1
+                  WHERE d.is_active = 1
+                    AND d.push_type <> 'none'
+                    AND d.updated_at >= (NOW() - INTERVAL 45 DAY)
+                    AND ((d.fcm_token IS NOT NULL AND d.fcm_token <> '') OR (d.voip_token IS NOT NULL AND d.voip_token <> ''))"
+            )->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            $out = [];
+            foreach ($rows as $r) {
+                $ext = trim((string) ($r['extension'] ?? ''));
+                if ($ext === '') {
+                    continue;
+                }
+                $modes = function_exists('parsePhoneModes')
+                    ? parsePhoneModes($r['allowed_phone_mode'] ?? null)
+                    : ['web', 'mobil', 'sip', 'video'];
+                if (in_array('mobil', $modes, true)) {
+                    $out[] = $ext;
+                }
+            }
+            return $out;
+        } catch (\Throwable $e) {
+            return [];
+        }
     }
 
     private static function safeRows(PDO $db, string $sql): array

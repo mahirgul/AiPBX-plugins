@@ -7,7 +7,7 @@
         "tr": "Operatör Paneli",
         "de": "Operator-Panel"
     },
-    "version": "0.3.3",
+    "version": "0.3.4",
     "requires_aipbx": "1.84.0",
     "author": "soymgomez",
     "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/operator-panel",
@@ -24,28 +24,36 @@
     "scopes": [],
     "hooks": {
         "admin_page": {
-            "group": "call_center"
+            "group": "dashboard",
+            "after": "contacts",
+            "label": "Operator",
+            "label_i18n": {
+                "en": "Operator",
+                "es": "Operador",
+                "tr": "Operatör",
+                "de": "Operator"
+            }
         },
         "public_endpoints": true,
         "settings_validate": true,
         "user_page": {
-            "label": "Operator Panel",
+            "label": "Operator",
             "label_i18n": {
-                "en": "Operator Panel",
-                "es": "Panel de operador",
-                "tr": "Operatör Paneli",
-                "de": "Operator-Panel"
+                "en": "Operator",
+                "es": "Operador",
+                "tr": "Operatör",
+                "de": "Operator"
             },
             "icon": "fas fa-table-cells",
-            "group": "call_center"
+            "group": "dashboard",
+            "after": "contacts"
         }
     },
     "settings_schema": [
         {
             "key": "visible_roles",
-            "type": "text",
+            "type": "roles",
             "default": "admin,cc_manager,read_only_admin",
-            "placeholder": "admin,cc_manager,read_only_admin",
             "label": "Roles that may open the panel",
             "label_i18n": {
                 "en": "Roles that may open the panel",
@@ -53,19 +61,19 @@
                 "tr": "Paneli açabilecek roller",
                 "de": "Rollen, die das Panel öffnen dürfen"
             },
-            "help": "Comma-separated role keys. The panel shows every active call and caller number.",
+            "help": "Select which roles may view the panel. It shows every active call and caller number.",
             "help_i18n": {
-                "en": "Comma-separated role keys. The panel shows every active call and caller number.",
-                "es": "Roles separados por comas. El panel muestra todas las llamadas activas y números.",
-                "tr": "Virgülle ayrılmış rol anahtarları. Panel tüm aktif çağrıları ve arayan numaralarını gösterir.",
-                "de": "Durch Kommas getrennte Rollen. Das Panel zeigt alle aktiven Anrufe und Rufnummern."
+                "en": "Select which roles may view the panel. It shows every active call and caller number.",
+                "es": "Seleccione qué roles pueden abrir el panel. Muestra todas las llamadas activas y números.",
+                "tr": "Paneli görüntüleyebilecek rolleri seçin. Panel tüm aktif çağrıları ve arayan numaralarını gösterir.",
+                "de": "Wählen Sie die Rollen aus, die das Panel öffnen dürfen. Es zeigt alle aktiven Anrufe und Rufnummern."
             }
         },
         {
             "key": "control_roles",
-            "type": "text",
+            "type": "roles",
+            "exclude": ["read_only_admin"],
             "default": "admin,cc_manager",
-            "placeholder": "admin,cc_manager",
             "label": "Roles that may hang up and transfer",
             "label_i18n": {
                 "en": "Roles that may hang up and transfer",
@@ -73,19 +81,19 @@
                 "tr": "Çağrı kapatabilecek ve aktarabilecek roller",
                 "de": "Rollen zum Auflegen und Weiterleiten"
             },
-            "help": "Comma-separated role keys (empty: nobody). read_only_admin is always refused. Transfers dial with the operator's own outbound routes and permission group.",
+            "help": "Select roles allowed to hang up and transfer calls (none selected: nobody). read_only_admin is always refused. Transfers dial with the operator's own outbound routes and permission group.",
             "help_i18n": {
-                "en": "Comma-separated role keys (empty: nobody). read_only_admin is always refused. Transfers dial with the operator's own outbound routes and permission group.",
-                "es": "Roles separados por comas (vacío: nadie). read_only_admin nunca puede. Las transferencias marcan con las rutas salientes y el grupo de permisos del operador.",
-                "tr": "Virgülle ayrılmış roller (boş: hiç kimse). read_only_admin asla işlem yapamaz. Aktarma, operatörün kendi giden rotaları ve izin grubuyla arar.",
-                "de": "Durch Kommas getrennte Rollen (leer: niemand). read_only_admin wird immer abgelehnt. Weiterleitungen wählen mit den ausgehenden Routen und der Berechtigungsgruppe des Vermittlers."
+                "en": "Select roles allowed to hang up and transfer calls (none selected: nobody). read_only_admin is always refused. Transfers dial with the operator's own outbound routes and permission group.",
+                "es": "Seleccione los roles que pueden colgar y transferir (ninguno: nadie). read_only_admin nunca puede. Las transferencias marcan con las rutas salientes y el grupo de permisos del operador.",
+                "tr": "Çağrı kapatıp aktarabilecek rolleri seçin (hiçbiri seçilmezse: kimse). read_only_admin asla işlem yapamaz. Aktarma, operatörün kendi giden rotaları ve izin grubuyla arar.",
+                "de": "Wählen Sie Rollen zum Auflegen und Weiterleiten (keine Auswahl: niemand). read_only_admin wird immer abgelehnt. Weiterleitungen wählen mit den ausgehenden Routen und der Berechtigungsgruppe des Vermittlers."
             }
         },
         {
             "key": "listen_roles",
-            "type": "text",
+            "type": "roles",
+            "exclude": ["read_only_admin"],
             "default": "admin,cc_manager",
-            "placeholder": "admin,cc_manager",
             "label": "Roles that may listen, whisper or barge",
             "label_i18n": {
                 "en": "Roles that may listen, whisper or barge",
@@ -93,12 +101,12 @@
                 "tr": "Dinleme, fısıldama veya araya girme rolleri",
                 "de": "Rollen zum Mithören, Flüstern oder Aufschalten"
             },
-            "help": "Comma-separated role keys (empty: nobody). The operator needs an extension of their own (their phone rings first). read_only_admin is always refused.",
+            "help": "Select roles allowed to listen, whisper or barge (none selected: nobody). The operator needs an extension of their own (their phone rings first). read_only_admin is always refused.",
             "help_i18n": {
-                "en": "Comma-separated role keys (empty: nobody). The operator needs an extension of their own (their phone rings first). read_only_admin is always refused.",
-                "es": "Roles separados por comas (vacío: nadie). El operador necesita una extensión propia (primero suena su teléfono). read_only_admin nunca puede.",
-                "tr": "Virgülle ayrılmış roller (boş: hiç kimse). Operatörün kendi dahilisi olmalıdır (önce kendi telefonu çalar). read_only_admin asla işlem yapamaz.",
-                "de": "Durch Kommas getrennte Rollen (leer: niemand). Der Benutzer benötigt eine eigene Nebenstelle (zuerst klingelt sein Telefon). read_only_admin wird immer abgelehnt."
+                "en": "Select roles allowed to listen, whisper or barge (none selected: nobody). The operator needs an extension of their own (their phone rings first). read_only_admin is always refused.",
+                "es": "Seleccione los roles que pueden escuchar, susurrar o intervenir (ninguno: nadie). El operador necesita una extensión propia (primero suena su teléfono). read_only_admin nunca puede.",
+                "tr": "Dinleme, fısıldama veya araya girme yapabilecek rolleri seçin (hiçbiri seçilmezse: kimse). Operatörün kendi dahilisi olmalıdır (önce kendi telefonu çalar). read_only_admin asla işlem yapamaz.",
+                "de": "Wählen Sie Rollen zum Mithören, Flüstern oder Aufschalten (keine Auswahl: niemand). Der Benutzer benötigt eine eigene Nebenstelle (zuerst klingelt sein Telefon). read_only_admin wird immer abgelehnt."
             }
         },
         {

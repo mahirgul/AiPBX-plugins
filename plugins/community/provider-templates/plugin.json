@@ -22,10 +22,11 @@
     "hooks": {
         "admin_page": {
             "group": "integrations",
-            "label": "SIP Templates",
+            "label": "Templates",
             "label_i18n": {
-                "en": "SIP Templates",
-                "tr": "SIP Şablonları"
+                "en": "Templates",
+                "tr": "Şablonlar",
+                "de": "Vorlagen"
             }
         }
     },

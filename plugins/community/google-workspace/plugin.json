@@ -34,7 +34,7 @@
     "hooks": {
         "admin_page": {
             "group": "integrations",
-            "label": "Google Workspace"
+            "label": "Workspace"
         },
         "worker": true
     },

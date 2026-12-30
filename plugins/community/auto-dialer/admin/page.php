@@ -37,8 +37,11 @@ try {
 $adUsers = $adRoles = [];
 if (!$adManagerView) {
     try {
-        $adUsers = $db->query("SELECT id, full_name, username FROM sys_users WHERE is_active = 1 ORDER BY full_name ASC")->fetchAll(PDO::FETCH_ASSOC) ?: [];
-        $adRoles = $db->query("SELECT role_key FROM sys_roles WHERE role_key <> 'admin' ORDER BY id ASC")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+        $adUsers = $db->query("SELECT id, full_name, username, extension FROM sys_users WHERE is_active = 1 ORDER BY full_name ASC")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $adRoles = $db->query("SELECT role_key, role_name FROM sys_roles WHERE role_key <> 'admin' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        if (function_exists('localizeRoles')) {
+            $adRoles = localizeRoles($adRoles);
+        }
     } catch (\Throwable $e) {
     }
 }
@@ -214,20 +217,70 @@ $adExtFields = static function (array $ext) use ($h, $isTr, $adReadQueries, $adW
     <div class="u-grid-2">
         <div class="form-group">
             <label class="form-label"><?php echo $isTr ? 'Yönetebilecek kullanıcılar' : 'Users who manage it'; ?></label>
-            <select name="manager_users[]" class="form-control" multiple size="4">
-                <?php foreach ($adUsers as $u): ?>
-                    <option value="<?php echo (int)$u['id']; ?>" <?php echo in_array((string)$u['id'], $mu, true) ? 'selected' : ''; ?>><?php echo $h(($u['full_name'] ?: $u['username'])); ?></option>
-                <?php endforeach; ?>
-            </select>
+            <?php if (function_exists('uiCheckPicker')): ?>
+                <?php
+                $adUserItems = [];
+                foreach ($adUsers as $u) {
+                    $full = trim((string) ($u['full_name'] ?? ''));
+                    $uname = trim((string) ($u['username'] ?? ''));
+                    $extNum = trim((string) ($u['extension'] ?? ''));
+                    $adUserItems[] = [
+                        'value' => (string) ((int) $u['id']),
+                        'label' => $full !== '' ? $full : $uname,
+                        'sub' => $extNum !== '' ? $extNum : $uname,
+                    ];
+                }
+                echo uiCheckPicker([
+                    'name' => 'manager_users[]',
+                    'items' => $adUserItems,
+                    'selected' => $mu,
+                    'columns' => 'compact',
+                    'max_height' => 170,
+                ]);
+                ?>
+            <?php else: ?>
+                <select name="manager_users[]" class="form-control" multiple size="4">
+                    <?php foreach ($adUsers as $u): ?>
+                        <option value="<?php echo (int)$u['id']; ?>" <?php echo in_array((string)$u['id'], $mu, true) ? 'selected' : ''; ?>><?php echo $h(($u['full_name'] ?: $u['username'])); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            <?php endif; ?>
         </div>
         <div class="form-group">
-            <label class="form-label"><?php echo $isTr ? 'Yönetebilecek roller' : 'Roles that manage it'; ?></label>
-            <select name="manager_roles[]" class="form-control" multiple size="4">
-                <?php foreach ($adRoles as $r): ?>
-                    <option value="<?php echo $h($r); ?>" <?php echo in_array((string)$r, $mr, true) ? 'selected' : ''; ?>><?php echo $h($r); ?></option>
-                <?php endforeach; ?>
-            </select>
-            <small class="u-hint"><?php echo $isTr ? 'Seçilenler kampanyayı Uygulamalar → Kampanyalar\'dan görür, başlatır, duraklatır ve sonuçlarını indirir. Yönetici her zaman görür.' : 'They see, start, pause and download it under Apps → Campaigns. Administrators always see it.'; ?></small>
+            <label class="form-label">
+                <?php echo $isTr ? 'Yönetebilecek roller' : 'Roles that manage it'; ?>
+                <?php if (function_exists('uiHint')): ?>
+                    <?php echo uiHint($isTr ? 'Seçilenler kampanyayı Uygulamalar → Kampanyalar\'dan görür, başlatır, duraklatır ve sonuçlarını indirir. Yönetici her zaman görür.' : 'They see, start, pause and download it under Apps → Campaigns. Administrators always see it.'); ?>
+                <?php endif; ?>
+            </label>
+            <?php if (function_exists('uiCheckPicker')): ?>
+                <?php
+                $adRoleItems = [];
+                foreach ($adRoles as $r) {
+                    $rk = is_array($r) ? (string) ($r['role_key'] ?? '') : (string) $r;
+                    $rn = is_array($r) ? (string) ($r['role_name'] ?? $rk) : $rk;
+                    if ($rk === '') continue;
+                    $adRoleItems[] = [
+                        'value' => $rk,
+                        'label' => $rn !== '' ? $rn : $rk,
+                        'sub' => $rk,
+                    ];
+                }
+                echo uiCheckPicker([
+                    'name' => 'manager_roles[]',
+                    'items' => $adRoleItems,
+                    'selected' => $mr,
+                    'columns' => 'compact',
+                    'max_height' => 170,
+                ]);
+                ?>
+            <?php else: ?>
+                <select name="manager_roles[]" class="form-control" multiple size="4">
+                    <?php foreach ($adRoles as $r): $rk = is_array($r) ? (string) ($r['role_key'] ?? '') : (string) $r; ?>
+                        <option value="<?php echo $h($rk); ?>" <?php echo in_array($rk, $mr, true) ? 'selected' : ''; ?>><?php echo $h(is_array($r) ? (string) ($r['role_name'] ?? $rk) : $rk); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            <?php endif; ?>
         </div>
     </div>
     <div class="form-group">
@@ -415,10 +468,11 @@ try {
 $amdArgsPreview = AsteriskSettingsService::amdDialplanArgs();
 if (!$adManagerView) {
     $pluginTabs = [
-        'ad-create' => ['label' => $isTr ? 'Yeni Kampanya' : 'New Campaign', 'icon' => 'fa-plus'],
         'ad-campaigns' => ['label' => $isTr ? 'Kampanyalar' : 'Campaigns', 'icon' => 'fa-bullhorn'],
+        'ad-create' => ['label' => $isTr ? 'Yeni Kampanya' : 'New Campaign', 'icon' => 'fa-plus'],
         'ad-dnc' => ['label' => $isTr ? 'DNC Kara Liste' : 'DNC List', 'icon' => 'fa-ban'],
     ];
+    $pluginDefaultTab = 'ad-campaigns';
     if ($selectedCampaign) {
         $pluginTabs['ad-results'] = ['label' => $isTr ? 'Numaralar ve Sonuçlar' : 'Numbers & Results', 'icon' => 'fa-address-book'];
         if (isset($_GET['campaign_id'])) {

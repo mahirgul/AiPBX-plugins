@@ -111,6 +111,10 @@ function makeNode(tag) {
                 cur = cur.parentNode;
             }
         },
+        dispatchChange() {
+            const ev = { target: this, preventDefault() {} };
+            (listenersFor(this).get('change') || []).forEach((fn) => fn(ev));
+        },
         matches(sel) {
             if (sel === 'button.opp-star') return this.tagName === 'BUTTON' && classes.has('opp-star');
             if (sel === 'button.opp-call-btn') return this.tagName === 'BUTTON' && classes.has('opp-call-btn');
@@ -124,6 +128,10 @@ function makeNode(tag) {
             if (sel === '.opp-status') return classes.has('opp-status');
             if (sel === '.opp-call-video') return classes.has('opp-call-video');
             if (sel === '.opp-menu') return classes.has('opp-menu');
+            if (sel === '.opp-chip') return classes.has('opp-chip');
+            if (sel === '.opp-chip-offline') return classes.has('opp-chip-offline');
+            if (sel === '.opp-toolbar') return classes.has('opp-toolbar');
+            if (sel === 'button') return this.tagName === 'BUTTON';
             return false;
         },
         closest(sel) {
@@ -163,7 +171,7 @@ function makeNode(tag) {
 
 function listenersFor(n) { return n._listeners || new Map(); }
 
-function setup({ canTransfer = false, videoOn = true, fetchImpl = null } = {}) {
+function setup({ canTransfer = false, videoOn = true, fetchImpl = null, storage = {} } = {}) {
     const body = makeNode('body');
     const root = makeNode('div');
     root.dataset = {
@@ -176,12 +184,13 @@ function setup({ canTransfer = false, videoOn = true, fetchImpl = null } = {}) {
         myExt: '100',
         preview: '1',
         words: JSON.stringify({
-            all: 'All', available: 'Free', busy: 'In call', ringing: 'Ringing', dnd: 'DND', offline: 'Offline',
+            all: 'All', available: 'Free', standby: 'Push standby', busy: 'In call', ringing: 'Ringing', dnd: 'DND', offline: 'Offline',
             extensions: 'Extensions', other: 'Other', favorites: 'Favorites',
             favorite_add: 'Add to favorites', favorite_remove: 'Remove from favorites',
             call: 'Call', video_call: 'Video call', consult: 'Consult', call_transfer: 'Transfer current call',
             actions: 'Call actions', nothing: 'No extension matches.', preview_only: 'Preview:',
             in_from: 'from', out_to: 'to', drag_hint: 'Drag', hangup: 'Hang up', transfer: 'Transfer',
+            prev_page: 'Previous page', next_page: 'Next page',
         }),
     };
     const groupsEl = makeNode('div');
@@ -189,8 +198,14 @@ function setup({ canTransfer = false, videoOn = true, fetchImpl = null } = {}) {
     const alertEl = makeNode('div');
     const searchEl = makeNode('input');
     const filtersEl = makeNode('div');
-    const hideOfflineEl = makeNode('input');
-    const compactEl = makeNode('input');
+    const hideOfflineEl = makeNode('button');
+    const compactEl = makeNode('button');
+    const pageSizeEl = makeNode('select');
+    pageSizeEl.value = '50';
+    const prevPageEl = makeNode('button');
+    const nextPageEl = makeNode('button');
+    const pageInfoEl = makeNode('span');
+    const pagerBottomEl = makeNode('div');
     const quickDial = makeNode('input');
     body.appendChild(root);
 
@@ -203,12 +218,18 @@ function setup({ canTransfer = false, videoOn = true, fetchImpl = null } = {}) {
         oppFilters: filtersEl,
         oppHideOffline: hideOfflineEl,
         oppCompact: compactEl,
+        oppPageSize: pageSizeEl,
+        oppPrevPage: prevPageEl,
+        oppNextPage: nextPageEl,
+        oppPageInfo: pageInfoEl,
+        oppPagerBottom: pagerBottomEl,
         'header-quick-dial-input': quickDial,
     };
 
     const calls = { dialed: [], transferred: [], consulted: [] };
     const docListeners = new Map();
     let inCall = canTransfer;
+    const storeMap = { ...storage };
 
     const ctx = {
         console, JSON, Math, Date, Set, Map, Array, Object, String, Number, Promise, URLSearchParams,
@@ -216,7 +237,10 @@ function setup({ canTransfer = false, videoOn = true, fetchImpl = null } = {}) {
         performance: { now: () => 1000 },
         innerWidth: 1400,
         innerHeight: 900,
-        localStorage: { getItem: () => null, setItem() {} },
+        localStorage: {
+            getItem: (k) => (Object.prototype.hasOwnProperty.call(storeMap, k) ? storeMap[k] : null),
+            setItem: (k, v) => { storeMap[k] = String(v); },
+        },
         setInterval: () => 1,
         clearInterval() {},
         setTimeout: () => 1,
@@ -259,7 +283,10 @@ function setup({ canTransfer = false, videoOn = true, fetchImpl = null } = {}) {
         (docListeners.get('phone:callstate') || []).forEach((fn) => fn({}));
     };
 
-    return { ctx, root, groupsEl, body, quickDial, calls, fireCallState };
+    return {
+        ctx, root, groupsEl, filtersEl, body, quickDial, calls, fireCallState, storeMap,
+        hideOfflineEl, compactEl, pageSizeEl, prevPageEl, nextPageEl, pageInfoEl, pagerBottomEl,
+    };
 }
 
 function sampleState() {
@@ -388,4 +415,111 @@ test('extension number carries status as data-tip and idle tiles omit status tex
 
     assert.equal(bobTile.querySelector('.opp-ext').getAttribute('data-tip'), 'In call');
     assert.ok(bobTile.querySelector('.opp-line'), 'active call tile keeps live call line');
+});
+
+test('standby push-reachable extensions stay visible when Hide offline is enabled by default', () => {
+    const { ctx, root, groupsEl, hideOfflineEl, compactEl } = setup();
+    assert.equal(hideOfflineEl.getAttribute('aria-pressed'), 'true', 'hide offline defaults to ON');
+    assert.equal(compactEl.getAttribute('aria-pressed'), 'true', 'compact layout defaults to ON');
+    assert.ok(root.classList.contains('opp-compact'), 'compact class applied on first open');
+
+    const st = sampleState();
+    st.extensions.push({
+        user_id: 4, ext: '301', name: 'iPhone Standby', state: 'standby', dnd: false,
+        devices: { sip: false, webrtc: false, mobile: false }, push_reachable: true,
+        call: null, calls: 0, paused: false, pause_reason: '', queues: 0, favorite: false,
+    });
+    st.extensions.push({
+        user_id: 5, ext: '302', name: 'Truly Offline', state: 'offline', dnd: false,
+        devices: { sip: false, webrtc: false, mobile: false }, push_reachable: false,
+        call: null, calls: 0, paused: false, pause_reason: '', queues: 0, favorite: false,
+    });
+    st.groups.push({ name: 'Mobile', exts: ['301', '302'] });
+    ctx.OperatorPanelDraw(st);
+
+    const exts = groupsEl.querySelectorAll('.opp-ext').map((e) => e.textContent);
+    assert.ok(exts.includes('301'), 'push standby extension stays visible');
+    assert.ok(!exts.includes('302'), 'truly offline extension is hidden by default');
+    const tile301 = groupsEl.querySelectorAll('.opp-tile').find((t) => t.oppData.ext === '301');
+    assert.equal(tile301.querySelector('.opp-ext').getAttribute('data-tip'), 'Push standby');
+
+    // Toggling hideOffline off reveals offline extensions
+    hideOfflineEl.dispatchClick();
+    assert.equal(hideOfflineEl.getAttribute('aria-pressed'), 'false');
+    assert.ok(groupsEl.querySelectorAll('.opp-ext').map((e) => e.textContent).includes('302'));
+});
+
+test('icon-only status chips carry data-tip and clicking offline auto-unhides offline extensions', () => {
+    const { ctx, groupsEl, filtersEl, hideOfflineEl } = setup();
+    const st = sampleState();
+    st.extensions.push({
+        user_id: 5, ext: '302', name: 'Offline User', state: 'offline', dnd: false,
+        devices: { sip: false, webrtc: false, mobile: false }, call: null, calls: 0,
+        paused: false, pause_reason: '', queues: 0, favorite: false,
+    });
+    st.groups.push({ name: 'Remote', exts: ['302'] });
+    ctx.OperatorPanelDraw(st);
+
+    const offChip = filtersEl.querySelector('.opp-chip-offline');
+    assert.ok(offChip, 'offline chip rendered');
+    assert.equal(offChip.getAttribute('data-tip'), 'Offline (1)');
+    // Icon + count badge only (no raw label text node)
+    assert.equal(offChip.childNodes.filter((n) => n.isText).length, 0);
+
+    offChip.dispatchClick();
+    assert.equal(hideOfflineEl.getAttribute('aria-pressed'), 'false', 'clicking offline chip disables hideOffline');
+    assert.deepEqual(groupsEl.querySelectorAll('.opp-ext').map((e) => e.textContent), ['302']);
+});
+
+test('pagination defaults to 50 per page and supports 25/50/100/200 page sizes cleanly', () => {
+    const { ctx, groupsEl, pageSizeEl, prevPageEl, nextPageEl, pageInfoEl, pagerBottomEl } = setup();
+    const extensions = [];
+    const exts = [];
+    for (let i = 1; i <= 120; i++) {
+        const ext = String(1000 + i);
+        exts.push(ext);
+        extensions.push({
+            user_id: i, ext, name: 'User ' + i, state: 'available', dnd: false,
+            devices: { sip: true, webrtc: false, mobile: false }, call: null, calls: 0,
+            paused: false, pause_reason: '', queues: 0, favorite: i <= 3,
+        });
+    }
+    ctx.OperatorPanelDraw({
+        ok: true, asterisk: true, generated_at: 100, now: 100,
+        extensions,
+        groups: [{ name: '', exts }],
+        queues: [], parking: [], conferences: [], trunks: [],
+    });
+
+    assert.equal(pageSizeEl.value, '50');
+    assert.equal(pageInfoEl.textContent, '1/3');
+    assert.equal(prevPageEl.getAttribute('aria-disabled'), 'true');
+    assert.equal(nextPageEl.getAttribute('aria-disabled'), 'false');
+    assert.equal(pagerBottomEl.hidden, false);
+    assert.equal(groupsEl.querySelectorAll('.opp-tile').length, 50);
+
+    // Next page -> 50 more (page 2/3)
+    nextPageEl.dispatchClick();
+    assert.equal(pageInfoEl.textContent, '2/3');
+    assert.equal(groupsEl.querySelectorAll('.opp-tile').length, 50);
+    assert.equal(prevPageEl.getAttribute('aria-disabled'), 'false');
+
+    // Page 3/3 -> remaining 20
+    nextPageEl.dispatchClick();
+    assert.equal(pageInfoEl.textContent, '3/3');
+    assert.equal(groupsEl.querySelectorAll('.opp-tile').length, 20);
+    assert.equal(nextPageEl.getAttribute('aria-disabled'), 'true');
+
+    // Change page size to 25 -> resets to page 1/5
+    pageSizeEl.value = '25';
+    pageSizeEl.dispatchChange();
+    assert.equal(pageInfoEl.textContent, '1/5');
+    assert.equal(groupsEl.querySelectorAll('.opp-tile').length, 25);
+
+    // Change page size to 200 -> all 120 on 1/1, bottom pager hidden
+    pageSizeEl.value = '200';
+    pageSizeEl.dispatchChange();
+    assert.equal(pageInfoEl.textContent, '1/1');
+    assert.equal(groupsEl.querySelectorAll('.opp-tile').length, 120);
+    assert.equal(pagerBottomEl.hidden, true);
 });

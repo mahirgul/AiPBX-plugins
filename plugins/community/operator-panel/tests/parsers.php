@@ -95,8 +95,12 @@ $check('original cached state stays unmodified', array_values(array_filter($s['e
 // user_id forwarded when present in sys_users rows
 $rawWithId = $raw;
 $rawWithId['users'][0]['id'] = 42;
+$rawWithId['push_extensions'] = ['103', '400'];
 $sWithId = OperatorPanel::build($rawWithId, []);
+$xWithId = array_column($sWithId['extensions'], null, 'ext');
 $check('user_id preserved for favorite toggle', $sWithId['extensions'][0]['user_id'], 42);
+$check('offline extension with active push resolves to standby', $xWithId['103']['state'], 'standby');
+$check('DND takes priority over push standby', $xWithId['400']['state'], 'dnd');
 
 // Asterisk down: nothing claims to be free
 $down = OperatorPanel::build(['asterisk' => false, 'users' => $raw['users']], []);

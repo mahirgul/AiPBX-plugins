@@ -34,7 +34,7 @@ return static function (string $slug, array $settings, array $user): array {
             }
             $contact = class_exists('PhonebookService') ? PhonebookService::findByNumber('+' . $thread['customer_wa_id']) : null;
             return ['json' => ['success' => true, 'name' => (string) ($contact['display_name'] ?? ''),
-                'calls' => hasModulePermission('cdr_reports.php', 'access') ? '/cdr-reports?search=' . rawurlencode($thread['customer_wa_id']) : '']];
+                'calls' => hasModulePermission('cdr_reports', 'access') ? '/cdr-reports?search=' . rawurlencode($thread['customer_wa_id']) : '']];
         }
         if ($action === 'templates') {
             return ['json' => ['success' => true, 'templates' => $inbox->templates($userId, (int) ($_POST['number_id'] ?? 0))]];

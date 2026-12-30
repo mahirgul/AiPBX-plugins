@@ -1,6 +1,7 @@
 /* Operator Panel — uses the portal's theme variables, so it follows the dark and light themes. */
 .opp, .opp-floating {
     --opp-free: var(--success, #10b981);
+    --opp-standby: var(--info, #0ea5e9);
     --opp-busy: var(--danger, #ef4444);
     --opp-ring: var(--warning, #f59e0b);
     --opp-dnd: var(--purple, #a78bfa);
@@ -9,26 +10,89 @@
 }
 
 .opp-toolbar {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-    margin-bottom: 14px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin-bottom: 12px;
 }
-.opp-search { max-width: 260px; flex: 1 1 200px; }
-.opp-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.opp-search-wrap { position: relative; flex: 1 1 170px; max-width: 230px; min-width: 140px; }
+.opp-search-ico {
+    position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+    color: var(--text-muted); font-size: 12px; pointer-events: none;
+}
+.opp-search { width: 100%; padding-left: 30px; height: 32px; font-size: 12.5px; }
+.opp-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.opp-sep {
+    display: inline-block; width: 1px; height: 20px; align-self: center;
+    border-inline-start: 1px solid var(--border-color, rgba(255,255,255,.12));
+}
 .opp-chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 10px; border-radius: 999px; cursor: pointer;
-    border: 1px solid var(--border-color, rgba(255,255,255,.08));
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    min-inline-size: 32px; min-block-size: 30px; padding: 3px 8px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--border-color, rgba(255,255,255,.1));
     background: var(--bg-input, transparent); color: var(--text-main, inherit);
-    font-size: 12.5px; line-height: 1.2;
+    font-size: 12px; line-height: 1.1;
 }
-.opp-chip:hover { border-color: var(--primary, #00f2fe); }
-.opp-chip.active { border-color: var(--primary, #00f2fe); background: var(--nav-active-bg, rgba(0,242,254,.1)); }
-.opp-chip:focus-visible { outline: 2px solid var(--primary, #00f2fe); outline-offset: 2px; }
+.opp-chip i { font-size: 12px; }
+.opp-chip-all i { color: var(--text-muted); }
+.opp-chip-available i { color: var(--opp-free); }
+.opp-chip-standby i { color: var(--opp-standby); }
+.opp-chip-busy i { color: var(--opp-busy); }
+.opp-chip-ringing i { color: var(--opp-ring); }
+.opp-chip-dnd i { color: var(--opp-dnd); }
+.opp-chip-offline i { color: var(--opp-off); }
+@media (hover: hover) {
+    .opp-chip:hover, .opp-toggle-btn:hover, .opp-page-btn:not([aria-disabled="true"]):hover {
+        border-color: var(--primary, #00f2fe);
+    }
+}
+.opp-chip[aria-pressed="true"], .opp-chip.active {
+    border-color: var(--primary, #00f2fe);
+    background: var(--nav-active-bg, rgba(0,242,254,.12));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary, #00f2fe) 35%, transparent);
+}
+.opp-chip:focus-visible, .opp-toggle-btn:focus-visible, .opp-page-btn:focus-visible, .opp-page-size:focus-visible {
+    outline: 2px solid var(--primary, #00f2fe); outline-offset: 2px;
+}
 .opp-count {
-    min-width: 20px; padding: 1px 6px; border-radius: 999px; text-align: center;
-    background: var(--bg-card-hover, rgba(255,255,255,.06)); font-variant-numeric: tabular-nums; font-weight: 600;
+    min-width: 18px; padding: 1px 5px; border-radius: 999px; text-align: center;
+    background: var(--bg-card-hover, rgba(255,255,255,.07)); font-variant-numeric: tabular-nums; font-weight: 600; font-size: 11.5px;
 }
-.opp-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); cursor: pointer; user-select: none; }
+.opp-toggles { display: inline-flex; align-items: center; gap: 5px; }
+.opp-toggle-btn, .opp-page-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-inline-size: 30px; min-block-size: 30px; padding: 0 7px; border-radius: 8px;
+    border: 1px solid var(--border-color, rgba(255,255,255,.1));
+    background: var(--bg-input, transparent); color: var(--text-muted);
+    cursor: pointer; font-size: 12.5px; line-height: 1;
+}
+.opp-toggle-btn[aria-pressed="true"] {
+    border-color: var(--primary, #00f2fe);
+    background: var(--nav-active-bg, rgba(0,242,254,.14));
+    color: var(--primary, #00f2fe);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary, #00f2fe) 35%, transparent);
+}
+.opp-pager {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
+}
+.opp-pager-bottom {
+    margin-left: 0; justify-content: center; padding: 8px 0 2px;
+}
+.opp-page-size {
+    width: auto; min-width: 64px; height: 30px; padding: 2px 24px 2px 8px;
+    font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 600;
+}
+.opp-page-info {
+    font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+    padding: 0 4px; white-space: nowrap;
+}
+.opp-page-btn[aria-disabled="true"] { opacity: .38; cursor: default; }
+@media (pointer: coarse) {
+    .opp-chip, .opp-toggle-btn, .opp-page-btn { min-inline-size: 36px; min-block-size: 36px; }
+}
+@media (forced-colors: active) {
+    .opp-chip[aria-pressed="true"], .opp-toggle-btn[aria-pressed="true"] {
+        border-color: Highlight; color: Highlight;
+    }
+}
 
 .opp-alert {
     margin-bottom: 12px; padding: 10px 14px; border-radius: var(--radius-md, 10px);
@@ -39,8 +103,11 @@
 .opp.opp-no-side .opp-layout { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 1100px) { .opp-layout { grid-template-columns: minmax(0, 1fr); } }
 
+.opp-main-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .opp-main, .opp-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .opp-group, .opp-panel { padding: 12px 14px; margin: 0; }
+.opp-group { content-visibility: auto; contain-intrinsic-size: auto 240px; }
+@supports not (content-visibility: auto) { .opp-group { contain: layout style paint; } }
 .opp-group-head, .opp-panel-head {
     display: flex; align-items: center; gap: 8px; margin-bottom: 10px;
     font-weight: 600; font-size: 13px; letter-spacing: .02em;
@@ -48,7 +115,8 @@
 .opp-fav-section-ico { color: var(--warning, #f59e0b); font-size: 13px; }
 .opp-group-favorites { border-color: color-mix(in srgb, var(--warning, #f59e0b) 32%, var(--border-color, rgba(255,255,255,.08))); }
 .opp-group-name { text-transform: uppercase; color: var(--text-muted); }
-.opp-group-meta { margin-left: auto; color: var(--text-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.opp-group-meta { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.opp-meta-busy { display: inline-flex; align-items: center; gap: 4px; color: var(--opp-busy); font-size: 11.5px; font-weight: 600; }
 .opp-panel-head i { color: var(--text-muted); }
 .opp-panel-title { flex: 1; }
 .opp-empty { padding: 24px; text-align: center; color: var(--text-muted); }
@@ -69,6 +137,7 @@
     content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--opp-off);
 }
 .opp-tile.opp-available::before { background: var(--opp-free); }
+.opp-tile.opp-standby::before { background: var(--opp-standby); }
 .opp-tile.opp-busy::before, .opp-tile.opp-dialing::before { background: var(--opp-busy); }
 .opp-tile.opp-ringing::before { background: var(--opp-ring); }
 .opp-tile.opp-dnd::before { background: var(--opp-dnd); }
@@ -98,7 +167,9 @@
 
 .opp-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--opp-off); flex: none; }
 .opp-dot.opp-available, .opp-dot.opp-trunk-up { background: var(--opp-free); }
+.opp-dot.opp-standby { background: var(--opp-standby); }
 .opp-dot.opp-busy, .opp-dot.opp-dialing, .opp-dot.opp-trunk-down { background: var(--opp-busy); }
+.opp-dev-standby { color: var(--opp-standby); opacity: .9; }
 .opp-dot.opp-ringing { background: var(--opp-ring); }
 .opp-dot.opp-dnd { background: var(--opp-dnd); }
 
@@ -114,15 +185,15 @@
 .opp-star:focus-visible { outline: 2px solid var(--primary, #00f2fe); outline-offset: 1px; }
 
 .opp-tile-actions {
-    display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 6px;
+    display: flex; align-items: center; gap: 5px; margin-top: auto; padding-top: 4px;
 }
 .opp-call-btn {
-    width: 28px; height: 28px; padding: 0; border-radius: 50%; flex: none;
+    width: 22px; height: 22px; padding: 0; border-radius: 50%; flex: none;
     border: 1px solid rgba(59, 130, 246, .28);
     background: rgba(59, 130, 246, .1);
     color: var(--primary, #3b82f6);
     display: inline-flex; align-items: center; justify-content: center;
-    font-size: 11.5px; cursor: pointer;
+    font-size: 10px; line-height: 1; cursor: pointer;
     transition: background-color .15s ease, color .15s ease, border-color .15s ease;
 }
 .opp-call-btn:hover {
@@ -147,8 +218,12 @@
 .opp.opp-compact .opp-tile { min-height: 0; padding: 5px 6px 5px 10px; }
 .opp.opp-compact .opp-name, .opp.opp-compact .opp-tags, .opp.opp-compact .opp-devices, .opp.opp-compact .opp-status, .opp.opp-compact .opp-other, .opp.opp-compact .opp-line i, .opp.opp-compact .opp-call-video { display: none; }
 .opp.opp-compact .opp-line:empty { display: none; }
-.opp.opp-compact .opp-tile-actions { margin-top: 4px; }
-.opp.opp-compact .opp-call-btn { width: 24px; height: 24px; font-size: 10.5px; }
+.opp.opp-compact .opp-tile-actions { gap: 4px; margin-top: 3px; padding-top: 0; }
+.opp.opp-compact .opp-call-btn { width: 19px; height: 19px; font-size: 9px; }
+@media (pointer: coarse) {
+    .opp-call-btn { width: 26px; height: 26px; font-size: 11px; }
+    .opp.opp-compact .opp-call-btn { width: 22px; height: 22px; font-size: 10px; }
+}
 
 /* ---------- side column ---------- */
 .opp-badge {
@@ -161,6 +236,8 @@
 .opp-queue:first-of-type { border-top: 0; padding-top: 0; }
 .opp-queue-top { display: flex; align-items: baseline; gap: 8px; }
 .opp-queue-stats { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0 6px; font-size: 12px; color: var(--text-muted); }
+.opp-stat { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.opp-stat i { font-size: 11px; opacity: .82; }
 .opp-stat-hot { color: var(--opp-busy); font-weight: 700; }
 .opp-stat-warn { color: var(--opp-ring); }
 .opp-callers { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 3px; }

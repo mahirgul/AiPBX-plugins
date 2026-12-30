@@ -39,7 +39,13 @@
     },
     "hooks": {
         "admin_page": {
-            "group": "call_center"
+            "group": "call_center",
+            "label": "Auto Dialer",
+            "label_i18n": {
+                "en": "Auto Dialer",
+                "tr": "Oto Arama",
+                "de": "Dialer"
+            }
         },
         "user_page": {
             "label": "Campaigns",

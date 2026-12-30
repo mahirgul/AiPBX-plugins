@@ -36,7 +36,12 @@
         "settings_validate": true,
         "admin_page": {
             "group": "integrations",
-            "label": "Call Mail Notification"
+            "label": "Call Mail",
+            "label_i18n": {
+                "en": "Call Mail",
+                "tr": "Çağrı Mail",
+                "de": "Anruf-Mail"
+            }
         }
     },
     "settings_schema": [

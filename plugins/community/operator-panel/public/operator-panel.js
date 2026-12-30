@@ -36,6 +36,11 @@
     const filtersEl = document.getElementById('oppFilters');
     const hideOfflineEl = document.getElementById('oppHideOffline');
     const compactEl = document.getElementById('oppCompact');
+    const pageSizeEl = document.getElementById('oppPageSize');
+    const prevPageEl = document.getElementById('oppPrevPage');
+    const nextPageEl = document.getElementById('oppNextPage');
+    const pageInfoEl = document.getElementById('oppPageInfo');
+    const pagerBottomEl = document.getElementById('oppPagerBottom');
     const preview = root.dataset.preview === '1';
     const canControl = root.dataset.canControl === '1';
     const canListen = root.dataset.canListen === '1';
@@ -49,12 +54,42 @@
         .replace('%1', () => String(a))
         .replace('%2', () => (b === undefined ? '' : String(b)));
 
-    const STATES = ['available', 'busy', 'ringing', 'dnd', 'offline'];
+    const STATES = ['available', 'standby', 'busy', 'ringing', 'dnd', 'offline'];
+    const FILTER_ICONS = {
+        all: 'fa-users',
+        available: 'fa-circle-check',
+        standby: 'fa-mobile-screen',
+        busy: 'fa-phone-volume',
+        ringing: 'fa-bell',
+        dnd: 'fa-ban',
+        offline: 'fa-power-off',
+    };
+    const PAGE_SIZES = [25, 50, 100, 200];
     const STORE = 'aipbx.operator-panel.';
     let filter = localStorage.getItem(STORE + 'filter') || 'all';
-    hideOfflineEl.checked = localStorage.getItem(STORE + 'hideOffline') === '1';
-    compactEl.checked = localStorage.getItem(STORE + 'compact') === '1';
-    root.classList.toggle('opp-compact', compactEl.checked);
+    const storedHide = localStorage.getItem(STORE + 'hideOffline');
+    const storedCompact = localStorage.getItem(STORE + 'compact');
+    let hideOffline = storedHide === null ? true : storedHide === '1';
+    let compact = storedCompact === null ? true : storedCompact === '1';
+    if (hideOffline && filter === 'offline') filter = 'all';
+    const storedPageSize = Number(localStorage.getItem(STORE + 'pageSize'));
+    let pageSize = PAGE_SIZES.includes(storedPageSize) ? storedPageSize : 50;
+    let currentPage = 1;
+    let totalPages = 1;
+
+    function syncToggleUi() {
+        if (hideOfflineEl) {
+            if (hideOfflineEl.tagName === 'INPUT') hideOfflineEl.checked = hideOffline;
+            else hideOfflineEl.setAttribute('aria-pressed', hideOffline ? 'true' : 'false');
+        }
+        if (compactEl) {
+            if (compactEl.tagName === 'INPUT') compactEl.checked = compact;
+            else compactEl.setAttribute('aria-pressed', compact ? 'true' : 'false');
+        }
+        if (pageSizeEl) pageSizeEl.value = String(pageSize);
+        root.classList.toggle('opp-compact', compact);
+    }
+    syncToggleUi();
 
     let state = null;          // last answer
     let receivedAt = 0;        // performance.now() when it arrived
@@ -100,14 +135,24 @@
     function drawFilters(counts) {
         filtersEl.textContent = '';
         ['all'].concat(STATES).forEach((key) => {
+            if (key === 'standby' && !counts.standby && filter !== 'standby') return;
+            const label = W[key] || key;
+            const cnt = counts[key] || 0;
             const b = el('button', 'opp-chip opp-chip-' + key + (filter === key ? ' active' : ''));
             b.type = 'button';
             b.setAttribute('aria-pressed', filter === key ? 'true' : 'false');
-            if (key !== 'all') b.appendChild(el('span', 'opp-dot opp-' + key));
-            b.appendChild(document.createTextNode(W[key] || key));
-            b.appendChild(el('span', 'opp-count', counts[key] || 0));
+            b.setAttribute('data-tip', label + ' (' + cnt + ')');
+            b.setAttribute('aria-label', label + ' (' + cnt + ')');
+            b.appendChild(icon(FILTER_ICONS[key] || 'fa-circle'));
+            b.appendChild(el('span', 'opp-count', cnt));
             b.addEventListener('click', () => {
                 filter = key;
+                currentPage = 1;
+                if (key === 'offline' && hideOffline) {
+                    hideOffline = false;
+                    localStorage.setItem(STORE + 'hideOffline', '0');
+                    syncToggleUi();
+                }
                 localStorage.setItem(STORE + 'filter', key);
                 render();
             });
@@ -121,7 +166,8 @@
         const q = searchEl.value.trim().toLowerCase();
         if (q && !(x.ext.includes(q) || (x.name || '').toLowerCase().includes(q)
             || (x.call && (x.call.other || '').includes(q)))) return false;
-        if (hideOfflineEl.checked && bucket(x.state) === 'offline') return false;
+        const offlineHidden = hideOfflineEl && hideOfflineEl.tagName === 'INPUT' ? hideOfflineEl.checked : hideOffline;
+        if (offlineHidden && bucket(x.state) === 'offline') return false;
         return filter === 'all' || bucket(x.state) === filter;
     }
 
@@ -201,7 +247,7 @@
         const consultReady = inOwnCall && canConsult();
         const favReady = (canFavorite || preview) && Number(x.user_id) > 0 && x.ext !== myExt;
         const sig = JSON.stringify([
-            x.state, x.name, x.dnd, x.devices, !!x.favorite, favReady, dialReady, inOwnCall, vidReady, consultReady,
+            x.state, x.name, x.dnd, x.devices, !!x.push_reachable, !!x.favorite, favReady, dialReady, inOwnCall, vidReady, consultReady,
             x.call && [x.call.id, x.call.dir, x.call.other, x.call.other_name, x.call.state, x.call.where],
             x.calls, x.paused, x.pause_reason,
         ]);
@@ -229,7 +275,13 @@
         dev.title = W.devices || '';
         if (x.devices.sip) dev.appendChild(icon('fa-phone', 'SIP'));
         if (x.devices.webrtc) dev.appendChild(icon('fa-globe', 'WebRTC'));
-        if (x.devices.mobile) dev.appendChild(icon('fa-mobile-screen', 'Mobile'));
+        if (x.devices.mobile) {
+            dev.appendChild(icon('fa-mobile-screen', 'Mobile'));
+        } else if (x.state === 'standby' || x.push_reachable) {
+            const pushIco = icon('fa-mobile-screen opp-dev-standby');
+            pushIco.setAttribute('data-tip', W.standby || 'Push standby');
+            dev.appendChild(pushIco);
+        }
         head.appendChild(dev);
         if (favReady) {
             const isFav = !!x.favorite;
@@ -263,18 +315,22 @@
             const line = el('div', 'opp-line');
             const c = x.call;
             if (c.where === 'voicemail') {
-                line.appendChild(icon('fa-voicemail'));
-                line.appendChild(el('span', 'opp-other', W.voicemail));
+                const vmIco = icon('fa-voicemail');
+                vmIco.setAttribute('data-tip', W.voicemail);
+                line.appendChild(vmIco);
             } else if (c.where.startsWith('conference:')) {
-                line.appendChild(icon('fa-users'));
-                line.appendChild(el('span', 'opp-other', W.conference + ' ' + c.where.slice(11)));
+                const cfIco = icon('fa-users');
+                cfIco.setAttribute('data-tip', W.conference);
+                line.appendChild(cfIco);
+                line.appendChild(el('span', 'opp-other', c.where.slice(11)));
             } else if (c.where === 'spy') {
-                line.appendChild(icon('fa-headphones'));
-                line.appendChild(el('span', 'opp-other', W.spying));
+                const spIco = icon('fa-headphones');
+                spIco.setAttribute('data-tip', W.spying);
+                line.appendChild(spIco);
             } else {
                 line.appendChild(icon(c.dir === 'in' ? 'fa-arrow-down opp-dir-in' : 'fa-arrow-up opp-dir-out', c.dir === 'in' ? W.in_from : W.out_to));
                 const o = el('span', 'opp-other', c.other_name || c.other || '—');
-                o.title = (c.dir === 'in' ? W.in_from : W.out_to) + ' ' + (c.other_name ? c.other_name + ' (' + c.other + ')' : (c.other || ''));
+                o.setAttribute('data-tip', (c.dir === 'in' ? W.in_from : W.out_to) + ' ' + (c.other_name ? c.other_name + ' (' + c.other + ')' : (c.other || '')));
                 line.appendChild(o);
             }
             line.appendChild(timer(c.duration));
@@ -284,8 +340,19 @@
 
         if (x.paused || x.dnd) {
             const tags = el('div', 'opp-tags');
-            if (x.dnd && x.state !== 'dnd') tags.appendChild(el('span', 'opp-tag opp-tag-dnd', W.dnd));
-            if (x.paused) tags.appendChild(el('span', 'opp-tag opp-tag-pause', W.paused + (x.pause_reason ? ': ' + x.pause_reason : '')));
+            if (x.dnd && x.state !== 'dnd') {
+                const dndTag = el('span', 'opp-tag opp-tag-dnd');
+                dndTag.setAttribute('data-tip', W.dnd);
+                dndTag.appendChild(icon('fa-ban'));
+                tags.appendChild(dndTag);
+            }
+            if (x.paused) {
+                const pTag = el('span', 'opp-tag opp-tag-pause');
+                pTag.setAttribute('data-tip', W.paused + (x.pause_reason ? ': ' + x.pause_reason : ''));
+                pTag.appendChild(icon('fa-pause'));
+                if (x.pause_reason) pTag.appendChild(document.createTextNode(' ' + x.pause_reason));
+                tags.appendChild(pTag);
+            }
             t.appendChild(tags);
         }
 
@@ -306,6 +373,8 @@
         }
 
         t.setAttribute('aria-label', x.ext + ' ' + (x.name || '') + ', ' + (W[x.state] || x.state));
+        if (x.name) t.setAttribute('data-tip', x.name + ' · ' + statusLabel);
+        else t.removeAttribute('data-tip');
         const canDrag = canControl && transferable(x);
         t.draggable = canDrag;
         t.classList.toggle('opp-draggable', canDrag);
@@ -314,7 +383,7 @@
         return t;
     }
 
-    function appendGroupSection(frag, title, list, isFavSection) {
+    function appendGroupSection(frag, title, list, isFavSection, totalInSection) {
         if (!list.length) return 0;
         const box = el('section', 'card opp-group' + (isFavSection ? ' opp-group-favorites' : ''));
         const head = el('div', 'opp-group-head');
@@ -322,10 +391,23 @@
             const starIco = el('i', 'fas fa-star opp-fav-section-ico');
             starIco.setAttribute('aria-hidden', 'true');
             head.appendChild(starIco);
+            head.setAttribute('data-tip', title);
+            head.setAttribute('aria-label', title);
+        } else if (title) {
+            head.appendChild(el('span', 'opp-group-name', title));
         }
-        head.appendChild(el('span', 'opp-group-name', title));
+        const meta = el('span', 'opp-group-meta');
         const busyCount = list.filter((x) => bucket(x.state) === 'busy').length;
-        head.appendChild(el('span', 'opp-group-meta', list.length + (busyCount ? ' · ' + busyCount + ' ' + (W.busy || '').toLowerCase() : '')));
+        if (busyCount) {
+            const bp = el('span', 'opp-meta-busy');
+            bp.setAttribute('data-tip', (W.busy || 'In call') + ': ' + busyCount);
+            bp.appendChild(icon('fa-phone-volume'));
+            bp.appendChild(document.createTextNode(' ' + busyCount));
+            meta.appendChild(bp);
+        }
+        const countLabel = totalInSection && totalInSection > list.length ? (list.length + '/' + totalInSection) : String(list.length);
+        meta.appendChild(el('span', 'opp-count', countLabel));
+        head.appendChild(meta);
         box.appendChild(head);
         const grid = el('div', 'opp-grid');
         grid.setAttribute('role', 'list');
@@ -335,19 +417,93 @@
         return list.length;
     }
 
+    function updatePager(total, startIdx, endIdx) {
+        totalPages = Math.max(1, Math.ceil(total / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        const atFirst = currentPage <= 1;
+        const atLast = currentPage >= totalPages;
+        const rangeText = total > 0 ? (startIdx + 1) + '–' + endIdx + ' / ' + total : '0';
+        const pageText = currentPage + '/' + totalPages;
+        if (pageInfoEl) {
+            pageInfoEl.textContent = pageText;
+            pageInfoEl.setAttribute('data-tip', rangeText);
+        }
+        if (prevPageEl) prevPageEl.setAttribute('aria-disabled', atFirst ? 'true' : 'false');
+        if (nextPageEl) nextPageEl.setAttribute('aria-disabled', atLast ? 'true' : 'false');
+
+        if (pagerBottomEl) {
+            pagerBottomEl.textContent = '';
+            pagerBottomEl.hidden = totalPages <= 1;
+            if (totalPages > 1) {
+                const prev = el('button', 'opp-page-btn');
+                prev.type = 'button';
+                prev.setAttribute('aria-disabled', atFirst ? 'true' : 'false');
+                prev.setAttribute('data-tip', W.prev_page || 'Previous');
+                prev.setAttribute('aria-label', W.prev_page || 'Previous');
+                prev.appendChild(icon('fa-chevron-left'));
+                prev.addEventListener('click', () => goPage(currentPage - 1));
+
+                const info = el('span', 'opp-page-info', rangeText + '  (' + pageText + ')');
+
+                const next = el('button', 'opp-page-btn');
+                next.type = 'button';
+                next.setAttribute('aria-disabled', atLast ? 'true' : 'false');
+                next.setAttribute('data-tip', W.next_page || 'Next');
+                next.setAttribute('aria-label', W.next_page || 'Next');
+                next.appendChild(icon('fa-chevron-right'));
+                next.addEventListener('click', () => goPage(currentPage + 1));
+
+                pagerBottomEl.append(prev, info, next);
+            }
+        }
+    }
+
+    function goPage(next) {
+        const target = Math.min(Math.max(1, next), totalPages);
+        if (target === currentPage) return;
+        currentPage = target;
+        render();
+    }
+
     function drawGroups() {
         const byExt = new Map(state.extensions.map((x) => [x.ext, x]));
         const frag = document.createDocumentFragment();
-        let shown = 0;
+        const flat = [];
+        const sectionTotals = new Map();
+
         const favList = state.extensions.filter((x) => x.favorite && matches(x));
         const favSet = new Set(favList.map((x) => x.ext));
         if (favList.length) {
-            shown += appendGroupSection(frag, W.favorites || 'Favorites', favList, true);
+            sectionTotals.set('__fav__', favList.length);
+            favList.forEach((x) => flat.push({ key: '__fav__', title: W.favorites || 'Favorites', isFav: true, ext: x }));
         }
         const many = state.groups.length > 1;
-        state.groups.forEach((g) => {
+        state.groups.forEach((g, idx) => {
             const list = g.exts.map((e) => byExt.get(e)).filter((x) => x && !favSet.has(x.ext) && matches(x));
-            shown += appendGroupSection(frag, g.name || (many ? W.other : W.extensions), list, false);
+            if (!list.length) return;
+            const key = 'g:' + idx;
+            const title = g.name || (many ? W.other : '');
+            sectionTotals.set(key, list.length);
+            list.forEach((x) => flat.push({ key, title, isFav: false, ext: x }));
+        });
+
+        const total = flat.length;
+        totalPages = Math.max(1, Math.ceil(total / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        const start = (currentPage - 1) * pageSize;
+        const slice = flat.slice(start, start + pageSize);
+        updatePager(total, start, start + slice.length);
+
+        const sections = [];
+        slice.forEach((entry) => {
+            const last = sections[sections.length - 1];
+            if (last && last.key === entry.key) last.items.push(entry.ext);
+            else sections.push({ key: entry.key, title: entry.title, isFav: entry.isFav, items: [entry.ext] });
+        });
+
+        let shown = 0;
+        sections.forEach((sec) => {
+            shown += appendGroupSection(frag, sec.title, sec.items, sec.isFav, sectionTotals.get(sec.key));
         });
         if (!shown) frag.appendChild(el('div', 'card opp-empty', W.nothing));
         groupsEl.replaceChildren(frag);
@@ -378,10 +534,22 @@
 
             const ready = q.members.filter((m) => m.status === 'idle' && !m.paused).length;
             const stats = el('div', 'opp-queue-stats');
-            stats.appendChild(el('span', 'opp-stat' + (q.waiting ? ' opp-stat-hot' : ''), q.waiting + ' ' + W.waiting));
-            stats.appendChild(el('span', 'opp-stat', ready + '/' + q.members.length + ' ' + W.agents));
-            stats.appendChild(el('span', 'opp-stat', q.completed + ' ' + W.answered));
-            if (q.abandoned) stats.appendChild(el('span', 'opp-stat opp-stat-warn', q.abandoned + ' ' + W.abandoned));
+            const stWait = el('span', 'opp-stat' + (q.waiting ? ' opp-stat-hot' : ''));
+            stWait.setAttribute('data-tip', W.waiting);
+            stWait.append(icon('fa-hourglass-half'), document.createTextNode(' ' + q.waiting));
+            const stAg = el('span', 'opp-stat');
+            stAg.setAttribute('data-tip', W.agents);
+            stAg.append(icon('fa-headset'), document.createTextNode(' ' + ready + '/' + q.members.length));
+            const stAns = el('span', 'opp-stat');
+            stAns.setAttribute('data-tip', W.answered);
+            stAns.append(icon('fa-check'), document.createTextNode(' ' + q.completed));
+            stats.append(stWait, stAg, stAns);
+            if (q.abandoned) {
+                const stAb = el('span', 'opp-stat opp-stat-warn');
+                stAb.setAttribute('data-tip', W.abandoned);
+                stAb.append(icon('fa-phone-slash'), document.createTextNode(' ' + q.abandoned));
+                stats.appendChild(stAb);
+            }
             qe.appendChild(stats);
 
             if (q.callers.length) {
@@ -414,12 +582,12 @@
     function drawParking(frag) {
         if (!state.parking) return;
         const box = panel('fa-square-parking', W.parking, state.parking.length, true);
-        if (!state.parking.length) box.appendChild(el('div', 'opp-muted', W.no_parked));
+        if (!state.parking.length) box.appendChild(el('div', 'opp-muted', '—'));
         state.parking.forEach((p) => {
             const r = el('div', 'opp-row');
             r.appendChild(el('span', 'opp-slot', p.space));
             const who = el('span', 'opp-cid', p.cid || '—');
-            if (p.from) who.title = W.by + ' ' + p.from;
+            if (p.from) who.setAttribute('data-tip', W.by + ' ' + p.from);
             r.appendChild(who);
             r.appendChild(timer(p.duration, p.duration >= 120 ? 'opp-late' : ''));
             box.appendChild(r);
@@ -431,13 +599,13 @@
         if (!state.conferences) return;
         const people = state.conferences.reduce((n, c) => n + c.members.length, 0);
         const box = panel('fa-users', W.conferences, people);
-        if (!state.conferences.length) box.appendChild(el('div', 'opp-muted', W.no_conf));
+        if (!state.conferences.length) box.appendChild(el('div', 'opp-muted', '—'));
         state.conferences.forEach((c) => {
             const r = el('div', 'opp-conf');
             const top = el('div', 'opp-row');
             top.appendChild(el('span', 'opp-slot', c.room));
             top.appendChild(el('span', 'opp-cid', c.title || ''));
-            top.appendChild(el('span', 'opp-muted', c.members.length ? String(c.members.length) : W.empty_room));
+            top.appendChild(el('span', 'opp-muted', String(c.members.length)));
             r.appendChild(top);
             if (c.members.length) {
                 const ms = el('div', 'opp-agents');
@@ -461,11 +629,16 @@
         state.trunks.forEach((t) => {
             const st = !t.enabled ? 'disabled' : (t.status === 'down' ? 'down' : (t.status === 'unknown' ? 'unknown' : 'up'));
             const r = el('div', 'opp-row');
-            r.appendChild(el('span', 'opp-dot opp-trunk-' + st));
+            const dot = el('span', 'opp-dot opp-trunk-' + st);
+            dot.setAttribute('data-tip', W[st] || st);
+            r.appendChild(dot);
             const n = el('span', 'opp-cid', t.title || t.name);
-            n.title = t.name + ' — ' + (W[st] || st);
+            n.setAttribute('data-tip', t.name + ' — ' + (W[st] || st));
             r.appendChild(n);
-            r.appendChild(el('span', 'opp-muted', t.calls + ' ' + W.calls));
+            const callsSpan = el('span', 'opp-muted opp-stat');
+            callsSpan.setAttribute('data-tip', W.calls);
+            callsSpan.append(icon('fa-phone'), document.createTextNode(' ' + t.calls));
+            r.appendChild(callsSpan);
             box.appendChild(r);
         });
         frag.appendChild(box);
@@ -831,12 +1004,66 @@
             .finally(() => { inFlight = false; showAlert(); });
     }
 
-    searchEl.addEventListener('input', render);
-    hideOfflineEl.addEventListener('change', () => { localStorage.setItem(STORE + 'hideOffline', hideOfflineEl.checked ? '1' : '0'); render(); });
-    compactEl.addEventListener('change', () => {
-        localStorage.setItem(STORE + 'compact', compactEl.checked ? '1' : '0');
-        root.classList.toggle('opp-compact', compactEl.checked);
-    });
+    searchEl.addEventListener('input', () => { currentPage = 1; render(); });
+    if (hideOfflineEl) {
+        const onHideOfflineToggle = () => {
+            hideOffline = hideOfflineEl.tagName === 'INPUT' ? !!hideOfflineEl.checked : !hideOffline;
+            if (hideOffline && filter === 'offline') {
+                filter = 'all';
+                localStorage.setItem(STORE + 'filter', 'all');
+            }
+            currentPage = 1;
+            localStorage.setItem(STORE + 'hideOffline', hideOffline ? '1' : '0');
+            syncToggleUi();
+            render();
+        };
+        hideOfflineEl.addEventListener(hideOfflineEl.tagName === 'INPUT' ? 'change' : 'click', onHideOfflineToggle);
+    }
+    if (compactEl) {
+        const onCompactToggle = () => {
+            compact = compactEl.tagName === 'INPUT' ? !!compactEl.checked : !compact;
+            localStorage.setItem(STORE + 'compact', compact ? '1' : '0');
+            syncToggleUi();
+        };
+        compactEl.addEventListener(compactEl.tagName === 'INPUT' ? 'change' : 'click', onCompactToggle);
+    }
+    if (pageSizeEl) {
+        pageSizeEl.addEventListener('change', () => {
+            const next = Number(pageSizeEl.value);
+            if (!PAGE_SIZES.includes(next)) return;
+            pageSize = next;
+            currentPage = 1;
+            localStorage.setItem(STORE + 'pageSize', String(pageSize));
+            render();
+        });
+    }
+    if (prevPageEl) {
+        prevPageEl.addEventListener('click', () => {
+            if (prevPageEl.getAttribute('aria-disabled') === 'true') return;
+            goPage(currentPage - 1);
+        });
+    }
+    if (nextPageEl) {
+        nextPageEl.addEventListener('click', () => {
+            if (nextPageEl.getAttribute('aria-disabled') === 'true') return;
+            goPage(currentPage + 1);
+        });
+    }
+    const toolbarEl = root.querySelector('.opp-toolbar');
+    if (toolbarEl && !('focusGroup' in (window.HTMLElement ? HTMLElement.prototype : {}))) {
+        toolbarEl.addEventListener('keydown', (ev) => {
+            const active = document.activeElement;
+            if (!active || active.tagName !== 'BUTTON' || !toolbarEl.contains(active)) return;
+            if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft' && ev.key !== 'Home' && ev.key !== 'End') return;
+            const btns = Array.from(toolbarEl.querySelectorAll('button'));
+            const i = btns.indexOf(active);
+            if (i < 0 || !btns.length) return;
+            ev.preventDefault();
+            if (ev.key === 'Home') btns[0].focus();
+            else if (ev.key === 'End') btns[btns.length - 1].focus();
+            else btns[(i + (ev.key === 'ArrowRight' ? 1 : btns.length - 1)) % btns.length].focus();
+        });
+    }
     onDoc('visibilitychange', () => { if (!document.hidden) poll(); });
     onDoc('phone:callstate', () => { if (state) render(); });
     onDoc('tabchange', (e) => { if (e.detail === 'opp-live') setTimeout(poll, 0); });   // back to the Panel tab of the admin page

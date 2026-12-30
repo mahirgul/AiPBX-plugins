@@ -332,13 +332,32 @@ $pluginTabs = [
                 </div>
                 <div class="form-group u-mb-0">
                     <label class="form-label" for="smsNumberUsers">
-                        Users who read and answer <?php echo uiHint('Administrators always see all numbers. Hold Ctrl/Cmd to select multiple users.'); ?>
+                        Users who read and answer <?php echo uiHint('Administrators always see all numbers.'); ?>
                     </label>
-                    <select name="user_ids[]" id="smsNumberUsers" class="form-control" multiple size="5">
-                        <?php foreach ($userName as $id => $name): ?>
-                            <option value="<?php echo $id; ?>"><?php echo $h($name); ?></option>
-                        <?php endforeach; ?>
-                    </select>
+                    <?php if (function_exists('uiCheckPicker')): ?>
+                        <?php
+                        $smsUserItems = [];
+                        foreach ($userName as $id => $name) {
+                            $smsUserItems[] = [
+                                'value' => (string) $id,
+                                'label' => (string) $name,
+                            ];
+                        }
+                        echo uiCheckPicker([
+                            'name' => 'user_ids[]',
+                            'id' => 'smsNumberUsers',
+                            'items' => $smsUserItems,
+                            'columns' => 'compact',
+                            'max_height' => 180,
+                        ]);
+                        ?>
+                    <?php else: ?>
+                        <select name="user_ids[]" id="smsNumberUsers" class="form-control" multiple size="5">
+                            <?php foreach ($userName as $id => $name): ?>
+                                <option value="<?php echo $id; ?>"><?php echo $h($name); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    <?php endif; ?>
                 </div>
             </div>
             <?php echo uiModalFooter("UIHelper.closeOverlayModal('smsNumberModal')", t('common.save', 'Save')); ?>
@@ -534,10 +553,15 @@ $pluginTabs = [
             if (firstConfigured) numProvider.value = firstConfigured;
         }
         numLabel.value = isEdit ? (record.label || '') : '';
-        const selected = new Set((isEdit && Array.isArray(record.user_ids) ? record.user_ids : []).map(Number));
-        Array.from(numUsers.options).forEach(opt => {
-            opt.selected = selected.has(Number(opt.value));
-        });
+        const selectedIds = (isEdit && Array.isArray(record.user_ids) ? record.user_ids : []).map(String);
+        if (window.UIHelper && typeof UIHelper.setCheckPickerValues === 'function') {
+            UIHelper.setCheckPickerValues('smsNumberUsers', selectedIds);
+        } else if (numUsers && numUsers.options) {
+            const selected = new Set(selectedIds.map(Number));
+            Array.from(numUsers.options).forEach(opt => {
+                opt.selected = selected.has(Number(opt.value));
+            });
+        }
         openModal(numberModal);
         numInput.focus();
     }

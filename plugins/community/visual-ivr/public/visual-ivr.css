@@ -1,0 +1,743 @@
+/* Visual IVR Designer — Theme-token aware styles (Light & Dark mode compatible) */
+
+.vivr-workspace {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-card);
+    overflow: hidden;
+    height: calc(100vh - 210px);
+    min-height: 580px;
+}
+
+.vivr-workspace.is-hidden,
+.vivr-empty-banner.is-hidden,
+.vivr-validation-bar.is-hidden,
+.vivr-sim-drawer.is-hidden,
+.vivr-sim-results.is-hidden,
+.vivr-toast.is-hidden,
+#vivrDirtyBadge.is-hidden {
+    display: none;
+}
+
+.vivr-empty-icon {
+    font-size: 32px;
+    opacity: 0.7;
+}
+
+.vivr-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.vivr-toolbar-left,
+.vivr-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.vivr-name-input {
+    width: 210px;
+    height: 32px;
+    padding: 4px 10px;
+    font-weight: 600;
+}
+
+.vivr-num-input {
+    width: 115px;
+    height: 32px;
+    padding: 4px 8px;
+}
+
+.vivr-ver-select {
+    width: 145px;
+    height: 32px;
+    padding: 2px 8px;
+    font-size: 12px;
+}
+
+.vivr-validation-bar {
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border-color);
+    background: rgba(220, 38, 38, 0.08);
+    font-size: 12px;
+    max-height: 120px;
+    overflow-y: auto;
+}
+
+.vivr-validation-bar.is-ok {
+    background: rgba(22, 163, 74, 0.1);
+}
+
+.vivr-validation-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+}
+
+.vivr-validation-item.is-err { color: var(--danger, #dc2626); }
+.vivr-validation-item.is-warn { color: var(--warning, #d97706); }
+.vivr-validation-item.is-ok { color: var(--success, #16a34a); }
+
+.vivr-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    position: relative;
+}
+
+/* Left Palette */
+.vivr-palette {
+    width: 182px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border-color);
+    background: var(--bg-card);
+    overflow-y: auto;
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.vivr-pal-group-title {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    padding: 0 4px 4px;
+}
+
+.vivr-pal-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.vivr-pal-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--vivr-accent, #64748b);
+    border-radius: 6px;
+    background: var(--bg-body);
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: grab;
+    text-align: left;
+    transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.vivr-pal-chip:hover {
+    border-color: var(--vivr-accent, var(--primary));
+    transform: translateX(2px);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.vivr-pal-chip i {
+    width: 15px;
+    text-align: center;
+    color: var(--vivr-accent, #64748b);
+}
+
+/* Interactive Canvas */
+.vivr-canvas-wrap {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background-color: var(--bg-body);
+    background-image: radial-gradient(var(--border-color) 1.2px, transparent 1.2px);
+    background-size: 20px 20px;
+    cursor: grab;
+    user-select: none;
+}
+
+.vivr-canvas-wrap.is-panning {
+    cursor: grabbing;
+}
+
+.vivr-canvas-viewport {
+    position: absolute;
+    inset: 0;
+    transform-origin: 0 0;
+}
+
+.vivr-edges-svg {
+    position: absolute;
+    top: -4000px;
+    left: -4000px;
+    width: 12000px;
+    height: 12000px;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.vivr-edge-path {
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 2;
+    pointer-events: stroke;
+    cursor: pointer;
+    transition: stroke 0.15s ease, stroke-width 0.15s ease;
+}
+
+.vivr-edge-path:hover {
+    stroke: var(--primary);
+    stroke-width: 3;
+}
+
+.vivr-edge-path.is-selected {
+    stroke: var(--danger, #dc2626);
+    stroke-width: 3;
+}
+
+.vivr-edge-path.is-sim-active {
+    stroke: #16a34a;
+    stroke-width: 3.5;
+    stroke-dasharray: 8 4;
+    animation: vivrEdgeFlow 0.7s linear infinite;
+}
+
+.vivr-edge-path.is-sim-done {
+    stroke: #0ea5e9;
+    stroke-width: 2.8;
+}
+
+.vivr-edge-preview {
+    fill: none;
+    stroke: var(--primary);
+    stroke-width: 2.2;
+    stroke-dasharray: 6 4;
+    pointer-events: none;
+}
+
+@keyframes vivrEdgeFlow {
+    to { stroke-dashoffset: -24; }
+}
+
+.vivr-edge-label-group {
+    pointer-events: all;
+    cursor: pointer;
+}
+
+.vivr-edge-label-bg {
+    fill: var(--bg-card);
+    stroke: var(--border-color);
+    stroke-width: 1;
+}
+
+.vivr-edge-label-group.is-selected .vivr-edge-label-bg {
+    stroke: var(--danger, #dc2626);
+    fill: rgba(220, 38, 38, 0.12);
+}
+
+.vivr-edge-label-text {
+    fill: var(--text-main);
+    font-size: 10px;
+    font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.vivr-edge-del-bg {
+    fill: #dc2626;
+}
+
+.vivr-edge-del-text {
+    fill: #fff;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+/* Canvas Nodes */
+.vivr-nodes-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+}
+
+.vivr-node {
+    position: absolute;
+    width: 218px;
+    background: var(--bg-card);
+    border: 1.5px solid var(--border-color);
+    border-top: 4px solid var(--vivr-accent, #64748b);
+    border-radius: 10px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+    cursor: move;
+    transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.vivr-node.shape-pill {
+    border-radius: 22px;
+}
+
+.vivr-node.shape-diamond {
+    border-top-width: 4px;
+    border-left: 3px solid var(--vivr-accent, #7c3aed);
+}
+
+.vivr-node.shape-slanted {
+    border-top-left-radius: 16px;
+    border-bottom-right-radius: 16px;
+    border-top-right-radius: 4px;
+    border-bottom-left-radius: 4px;
+}
+
+.vivr-node:hover {
+    border-color: var(--vivr-accent, var(--primary));
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+
+.vivr-node.is-selected {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.28);
+}
+
+.vivr-node.is-sim-current {
+    border-color: #16a34a;
+    box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.35);
+}
+
+.vivr-node.is-sim-done {
+    border-color: #0ea5e9;
+    box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.28);
+}
+
+.vivr-node.is-connect-target {
+    border-color: #16a34a;
+    box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.25);
+}
+
+.vivr-node-in-port {
+    position: absolute;
+    left: -7px;
+    top: 26px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--bg-card);
+    border: 2px solid var(--vivr-accent, #64748b);
+    z-index: 2;
+}
+
+.vivr-node-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 9px 5px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.vivr-node-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.vivr-node-icon {
+    color: var(--vivr-accent, #64748b);
+    font-size: 13px;
+    flex-shrink: 0;
+}
+
+.vivr-node-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vivr-node-actions {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+}
+
+.vivr-node-btn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+}
+
+.vivr-node-btn:hover {
+    background: var(--bg-body);
+    color: var(--text-main);
+}
+
+.vivr-node-btn.is-danger:hover {
+    background: rgba(220, 38, 38, 0.14);
+    color: #dc2626;
+}
+
+.vivr-node-summary {
+    padding: 6px 9px;
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.35;
+    word-break: break-word;
+    max-height: 44px;
+    overflow: hidden;
+}
+
+.vivr-node-ports {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 5px 8px 8px;
+}
+
+.vivr-port-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    position: relative;
+}
+
+.vivr-port-label {
+    font-size: 10px;
+    font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg-body);
+    color: var(--text-muted);
+    border: 1px solid var(--border-color);
+}
+
+.vivr-port-label.is-ok { color: #16a34a; border-color: rgba(22, 163, 74, 0.35); }
+.vivr-port-label.is-err { color: #dc2626; border-color: rgba(220, 38, 38, 0.35); }
+.vivr-port-label.is-warn { color: #d97706; border-color: rgba(217, 119, 6, 0.35); }
+
+.vivr-port-dot {
+    width: 13px;
+    height: 13px;
+    margin-right: -15px;
+    border-radius: 50%;
+    background: var(--vivr-accent, #64748b);
+    border: 2px solid var(--bg-card);
+    cursor: crosshair;
+    flex-shrink: 0;
+    transition: transform 0.12s ease;
+}
+
+.vivr-port-dot:hover {
+    transform: scale(1.3);
+}
+
+.vivr-zoom-hud {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.vivr-zoom-label {
+    font-size: 11px;
+    min-width: 38px;
+    text-align: center;
+    color: var(--text-main);
+}
+
+/* Right Simulator Drawer */
+.vivr-sim-drawer {
+    width: 310px;
+    flex-shrink: 0;
+    border-left: 1px solid var(--border-color);
+    background: var(--bg-card);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.vivr-sim-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.vivr-sim-form {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-color);
+    overflow-y: auto;
+    max-height: 54%;
+}
+
+.vivr-sim-form .form-group {
+    margin-bottom: 8px;
+}
+
+.vivr-full-btn {
+    width: 100%;
+}
+
+.vivr-sim-results {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    padding: 8px 12px;
+    gap: 8px;
+}
+
+.vivr-sim-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.vivr-sim-btns {
+    display: flex;
+    gap: 4px;
+}
+
+.vivr-sim-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.vivr-sim-step-btn {
+    width: 100%;
+    text-align: left;
+    padding: 5px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-body);
+    color: var(--text-main);
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.vivr-sim-step-btn.is-current {
+    border-color: #16a34a;
+    background: rgba(22, 163, 74, 0.14);
+    font-weight: 600;
+}
+
+.vivr-sim-step-btn.is-done {
+    border-color: rgba(14, 165, 233, 0.45);
+}
+
+.vivr-sim-vars-box {
+    border-top: 1px solid var(--border-color);
+    padding-top: 6px;
+}
+
+.vivr-sim-vars {
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: var(--bg-body);
+    border: 1px solid var(--border-color);
+    font-size: 11px;
+    max-height: 110px;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+
+/* Native <dialog> Modals (modern-web-guidance compliant) */
+dialog.vivr-dialog {
+    padding: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-card);
+    color: var(--text-main);
+    width: min(560px, 94vw);
+    max-height: 88vh;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+}
+
+dialog.vivr-dialog.vivr-dialog-lg {
+    width: min(740px, 95vw);
+}
+
+dialog.vivr-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+dialog.vivr-dialog:modal {
+    overscroll-behavior: contain;
+}
+
+dialog.vivr-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(2px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
+.vivr-dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.vivr-dialog-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.vivr-dialog-body {
+    padding: 16px 18px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.vivr-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+    margin-top: 6px;
+}
+
+/* Modal Sub-Widgets: Filter Chips, API Mappings, Test Output */
+.vivr-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 5px;
+}
+
+.vivr-filter-chip {
+    border: 1px solid var(--border-color);
+    background: var(--bg-body);
+    color: var(--text-main);
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    cursor: pointer;
+}
+
+.vivr-filter-chip:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
+.vivr-kv-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.vivr-kv-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.vivr-kv-row input {
+    flex: 1;
+}
+
+.vivr-api-test-box {
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: var(--bg-body);
+    margin-top: 6px;
+}
+
+.vivr-api-test-out {
+    margin: 8px 0 0;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    font-size: 11px;
+    max-height: 180px;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+
+.vivr-days-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.vivr-day-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+/* Toast Notification */
+.vivr-toast {
+    position: fixed;
+    bottom: 22px;
+    right: 24px;
+    z-index: 9999;
+    padding: 10px 16px;
+    border-radius: 8px;
+    background: #0f172a;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    max-width: 420px;
+}
+
+.vivr-toast.is-err { background: #dc2626; }
+.vivr-toast.is-ok { background: #16a34a; }
+.vivr-toast.is-warn { background: #d97706; }
+
+@media (max-width: 960px) {
+    .vivr-palette { width: 138px; }
+    .vivr-sim-drawer { width: 255px; }
+}

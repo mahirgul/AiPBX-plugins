@@ -1,0 +1,17 @@
+{
+    "admin_page.label": "Visual IVR",
+    "tab_flows": "Flows",
+    "tab_secrets": "Secrets",
+    "new_flow": "New Flow",
+    "open_designer": "Open Designer",
+    "publish": "Publish",
+    "save_draft": "Save",
+    "validate": "Validate",
+    "simulate": "Simulate",
+    "rollback": "Rollback",
+    "import_json": "Import JSON",
+    "export_json": "Export JSON",
+    "draft_only": "Draft",
+    "published": "Published",
+    "internal_number": "Internal No"
+}

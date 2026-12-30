@@ -1,0 +1,118 @@
+{
+    "slug": "visual-ivr",
+    "name": "Visual IVR Designer",
+    "name_i18n": {
+        "en": "Visual IVR Designer",
+        "tr": "Görsel IVR Tasarımcısı",
+        "de": "Visueller IVR-Designer",
+        "es": "Diseñador IVR Visual"
+    },
+    "version": "1.0.0",
+    "requires_aipbx": "1.87.0",
+    "author": "AiPBX Official Team",
+    "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/visual-ivr",
+    "type": "community",
+    "category": "integration",
+    "icon": "fas fa-diagram-project u-purple",
+    "description": "Drag-and-drop Visual IVR call-flow designer with 20 node types, HTTP API & external DB lookups with encrypted secrets, Turkish/English speech filters, live step-by-step call simulation, draft/published versioning with rollback, optional internal dial numbers, and native Asterisk dialplan compilation.",
+    "description_i18n": {
+        "en": "Drag-and-drop Visual IVR call-flow designer with 20 node types, HTTP API & external DB lookups with encrypted secrets, Turkish/English speech filters, live step-by-step call simulation, draft/published versioning with rollback, optional internal dial numbers, and native Asterisk dialplan compilation.",
+        "tr": "20 düğüm tipi, şifreli secret destekli HTTP API ve harici veritabanı sorguları, Türkçe/İngilizce konuşma filtreleri, adım adım canlı çağrı simülasyonu, taslak/yayın versiyonlama ve geri alma, opsiyonel dahili numara atama ve yerel Asterisk dialplan derleyici içeren sürükle-bırak Görsel IVR tasarımcısı.",
+        "de": "Visueller Drag-and-Drop-IVR-Designer mit 20 Knotentypen, HTTP-API- & Datenbankabfragen mit verschlüsselten Secrets, Sprachfiltern, Live-Anrufsimulation, Entwurfs-/Veröffentlichungsversionierung mit Rollback, optionalen internen Rufnummern und nativer Asterisk-Dialplan-Kompilierung.",
+        "es": "Diseñador IVR visual arrastrar y soltar con 20 tipos de nodos, consultas HTTP API y base de datos con secretos cifrados, filtros de voz, simulación de llamadas paso a paso, versionado borrador/publicado con reversión, números internos opcionales y compilación nativa de dialplan Asterisk."
+    },
+    "tables": [
+        "plg_visual_ivr_flows",
+        "plg_visual_ivr_versions",
+        "plg_visual_ivr_secrets"
+    ],
+    "scopes": [
+        "external_db.read"
+    ],
+    "hooks": {
+        "admin_page": {
+            "group": "pbx",
+            "after": "ivrs",
+            "label": "Visual IVR",
+            "label_i18n": {
+                "en": "Visual IVR",
+                "tr": "Görsel IVR",
+                "de": "Visuelles IVR",
+                "es": "IVR Visual"
+            }
+        },
+        "destination": true,
+        "sync_domain": "general_dialplan",
+        "public_endpoints": true
+    },
+    "settings_schema": [
+        {
+            "key": "default_language",
+            "type": "select",
+            "default": "tr",
+            "options": [
+                {"value": "tr", "label": "Türkçe (tr)"},
+                {"value": "en", "label": "English (en)"},
+                {"value": "de", "label": "Deutsch (de)"},
+                {"value": "es", "label": "Español (es)"},
+                {"value": "fr", "label": "Français (fr)"},
+                {"value": "it", "label": "Italiano (it)"},
+                {"value": "ru", "label": "Русский (ru)"}
+            ],
+            "label": "Default Flow Language",
+            "label_i18n": {
+                "tr": "Varsayılan Akış Dili",
+                "en": "Default Flow Language"
+            },
+            "help": "Initial prompt and TTS language used when creating new visual IVR flows.",
+            "help_i18n": {
+                "tr": "Yeni görsel IVR akışları oluşturulurken varsayılan olarak kullanılan ses/TTS dili."
+            }
+        },
+        {
+            "key": "default_tts_voice",
+            "type": "text",
+            "default": "",
+            "placeholder": "e.g. local:tr_TR-dfki-medium or openai:alloy",
+            "label": "Default TTS Voice",
+            "label_i18n": {
+                "tr": "Varsayılan TTS Sesi",
+                "en": "Default TTS Voice"
+            },
+            "help": "Optional default voice binding (provider:voice) for Announce/TTS nodes. Leave blank to use system AI TTS defaults.",
+            "help_i18n": {
+                "tr": "Anons/TTS düğümleri için isteğe bağlı varsayılan ses (sağlayıcı:ses). Boş bırakılırsa sistem AI TTS varsayılanı kullanılır."
+            }
+        },
+        {
+            "key": "api_default_timeout_ms",
+            "type": "number",
+            "default": "3000",
+            "placeholder": "3000",
+            "label": "API Default Timeout (ms)",
+            "label_i18n": {
+                "tr": "API Varsayılan Zaman Aşımı (ms)",
+                "en": "API Default Timeout (ms)"
+            },
+            "help": "Default HTTP timeout in milliseconds for API Lookup nodes (500–10000 ms).",
+            "help_i18n": {
+                "tr": "API Sorgu düğümleri için milisaniye cinsinden varsayılan HTTP zaman aşımı (500–10000 ms)."
+            }
+        },
+        {
+            "key": "max_flow_steps",
+            "type": "number",
+            "default": "300",
+            "placeholder": "300",
+            "label": "Max Steps Per Call",
+            "label_i18n": {
+                "tr": "Çağrı Başına Maksimum Adım",
+                "en": "Max Steps Per Call"
+            },
+            "help": "Loop protection cap on total node transitions executed in a single call (20–1000).",
+            "help_i18n": {
+                "tr": "Tek bir çağrıda yürütülebilecek maksimum düğüm geçişi sayısı (sonsuz döngü koruması, 20–1000)."
+            }
+        }
+    ]
+}

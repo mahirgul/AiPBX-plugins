@@ -120,6 +120,8 @@ function makeNode(tag) {
             if (sel === '.opp-group') return classes.has('opp-group');
             if (sel === '.opp-group-favorites') return classes.has('opp-group-favorites');
             if (sel === '.opp-ext') return classes.has('opp-ext');
+            if (sel === '.opp-line') return classes.has('opp-line');
+            if (sel === '.opp-status') return classes.has('opp-status');
             if (sel === '.opp-call-video') return classes.has('opp-call-video');
             if (sel === '.opp-menu') return classes.has('opp-menu');
             return false;
@@ -370,4 +372,20 @@ test('starring a tile moves it into the top Favorites section immediately', asyn
     const favSection = groupsEl.querySelector('.opp-group-favorites');
     const favExts = favSection.querySelectorAll('.opp-ext').map((e) => e.textContent);
     assert.deepEqual(favExts, ['101', '205']);
+});
+
+test('extension number carries status as data-tip and idle tiles omit status text row', () => {
+    const { ctx, groupsEl } = setup();
+    ctx.OperatorPanelDraw(sampleState());
+
+    const tiles = groupsEl.querySelectorAll('.opp-tile');
+    const aliceTile = tiles.find((t) => t.oppData.ext === '101');
+    const bobTile = tiles.find((t) => t.oppData.ext === '205');
+
+    assert.equal(aliceTile.querySelector('.opp-ext').getAttribute('data-tip'), 'Free');
+    assert.equal(aliceTile.querySelector('.opp-status'), null, 'idle status text row removed');
+    assert.equal(aliceTile.querySelector('.opp-line'), null, 'idle tile has no call line');
+
+    assert.equal(bobTile.querySelector('.opp-ext').getAttribute('data-tip'), 'In call');
+    assert.ok(bobTile.querySelector('.opp-line'), 'active call tile keeps live call line');
 });

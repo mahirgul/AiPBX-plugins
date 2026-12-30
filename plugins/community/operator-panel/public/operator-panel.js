@@ -217,9 +217,14 @@
             + (x.favorite ? ' opp-is-fav' : '');
         t.textContent = '';
 
+        const statusLabel = W[x.state] || x.state;
         const head = el('div', 'opp-tile-head');
-        head.appendChild(el('span', 'opp-dot opp-' + x.state));
-        head.appendChild(el('span', 'opp-ext', x.ext));
+        const dot = el('span', 'opp-dot opp-' + x.state);
+        dot.setAttribute('data-tip', statusLabel);
+        head.appendChild(dot);
+        const extEl = el('span', 'opp-ext', x.ext);
+        extEl.setAttribute('data-tip', statusLabel);
+        head.appendChild(extEl);
         const dev = el('span', 'opp-devices');
         dev.title = W.devices || '';
         if (x.devices.sip) dev.appendChild(icon('fa-phone', 'SIP'));
@@ -254,8 +259,8 @@
 
         t.appendChild(el('div', 'opp-name', x.name || '\u00a0'));
 
-        const line = el('div', 'opp-line');
         if (x.call) {
+            const line = el('div', 'opp-line');
             const c = x.call;
             if (c.where === 'voicemail') {
                 line.appendChild(icon('fa-voicemail'));
@@ -274,10 +279,8 @@
             }
             line.appendChild(timer(c.duration));
             if (x.calls > 1) line.appendChild(el('span', 'opp-more', '+' + (x.calls - 1)));
-        } else {
-            line.appendChild(el('span', 'opp-status', W[x.state] || x.state));
+            t.appendChild(line);
         }
-        t.appendChild(line);
 
         if (x.paused || x.dnd) {
             const tags = el('div', 'opp-tags');

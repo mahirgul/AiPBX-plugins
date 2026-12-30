@@ -58,10 +58,11 @@
 .opp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--opp-tile-min), 1fr)); gap: 8px; }
 .opp-tile {
     position: relative; overflow: hidden;
+    display: flex; flex-direction: column;
     padding: 8px 10px 8px 13px; border-radius: var(--radius-sm, 6px);
     border: 1px solid var(--border-color, rgba(255,255,255,.08));
     background: var(--bg-input, rgba(255,255,255,.03));
-    font-size: 12.5px; line-height: 1.35; min-height: 74px;
+    font-size: 12.5px; line-height: 1.35; min-height: 64px;
     transition: border-color .2s, background-color .2s;
 }
 .opp-tile::before { /* state stripe */
@@ -113,7 +114,7 @@
 .opp-star:focus-visible { outline: 2px solid var(--primary, #00f2fe); outline-offset: 1px; }
 
 .opp-tile-actions {
-    display: flex; align-items: center; gap: 6px; margin-top: 7px;
+    display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 6px;
 }
 .opp-call-btn {
     width: 28px; height: 28px; padding: 0; border-radius: 50%; flex: none;

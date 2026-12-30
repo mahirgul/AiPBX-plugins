@@ -98,6 +98,11 @@ assertEq('lunch', VisualIvrFlowLogic::evaluateInlineSchedule($schedData, strtoti
 assertEq('closed', VisualIvrFlowLogic::evaluateInlineSchedule($schedData, strtotime('2026-12-30 20:00:00')), 'schedule after hours');
 assertEq('holiday', VisualIvrFlowLogic::evaluateInlineSchedule($schedData, strtotime('2026-10-29 10:30:00')), 'schedule holiday');
 
+$overnightSched = ['days' => ['1', '2', '3', '4', '5'], 'openStart' => '22:00', 'openEnd' => '06:00'];
+assertEq('open', VisualIvrFlowLogic::evaluateInlineSchedule($overnightSched, strtotime('2026-12-30 23:30:00')), 'overnight schedule late night open');
+assertEq('open', VisualIvrFlowLogic::evaluateInlineSchedule($overnightSched, strtotime('2026-12-30 02:15:00')), 'overnight schedule early morning open');
+assertEq('closed', VisualIvrFlowLogic::evaluateInlineSchedule($overnightSched, strtotime('2026-12-30 14:00:00')), 'overnight schedule midday closed');
+
 $chunks = VisualIvrFlowLogic::splitSpeech('İlk cümle oldukça hızlı başlar. İkinci cümlede 6.568,24 TL tutar bölünmez! Üçüncü cümle de ayrı parçadır.');
 assertTrue(count($chunks) >= 2, 'splitSpeech chunks sentences without breaking decimals');
 assertContains('6.568,24', implode(' ', $chunks), 'splitSpeech preserves decimals');
@@ -164,6 +169,11 @@ assertEq('{"phone":"05551234567"}', $builtReq['body'], 'JSON body expanded');
 
 $ssrfRes = VisualIvrHttpClient::execute(['url' => 'http://169.254.169.254/latest/meta-data/', 'method' => 'GET'], []);
 assertEq(false, $ssrfRes['ok'], 'SSRF metadata IP blocked');
+assertEq(false, VisualIvrHttpClient::execute(['url' => 'http://[::1]/secret', 'method' => 'GET'], [])['ok'], 'SSRF IPv6 loopback blocked');
+assertEq(false, VisualIvrHttpClient::execute(['url' => 'http://[::ffff:127.0.0.1]/secret', 'method' => 'GET'], [])['ok'], 'SSRF IPv4-mapped IPv6 loopback blocked');
+assertEq(false, VisualIvrHttpClient::execute(['url' => 'http://10.0.0.1/internal', 'method' => 'GET'], [])['ok'], 'SSRF RFC1918 blocked');
+assertEq(false, VisualIvrHttpClient::execute(['url' => 'https://{{host}}/path', 'method' => 'GET'], ['host' => 'example.com'])['ok'], 'Dynamic URL host blocked');
+assertEq('prefix [REDACTED] suffix', VisualIvrHttpClient::redactSecrets('prefix my-super-secret suffix', ['my-super-secret']), 'Secret redaction masks secret');
 
 // ---------------------------------------------------------------------------
 // 5. Full Flow Simulation (Menu -> Get Key -> Mock API -> CallerID -> Condition -> TTS -> Queue)
@@ -243,17 +253,35 @@ assertContains('[aipbx-plg-visual-ivr-7-v2]', $conf, 'v2 context generated');
 assertContains('[aipbx-plg-visual-ivr-7-v1]', $conf, 'v1 previous version retained for in-flight calls');
 assertContains('[aipbx-plg-visual-ivr-7-v2-m-n1]', $conf, 'menu sub-context generated');
 assertContains('WaitExten(', $conf, 'menu uses native WaitExten');
-assertContains('Read(VF_pin,', $conf, 'get_key compiles to Read');
+assertContains('Read(VFU_pin,', $conf, 'get_key compiles to Read into isolated VFU_ namespace');
 assertContains('CURLOPT(userpwd)=visualivr:' . str_repeat('a', 64), $conf, 'loopback auth token wired');
-assertContains('DEVICE_STATE(PJSIP/${VF_DIAL_EXT})', $conf, 'transfer busy pre-check generated');
-assertContains('Custom:DND${VF_DIAL_EXT}', $conf, 'transfer DND pre-check generated');
+assertContains('DEVICE_STATE(PJSIP/${VFC_DIAL_EXT})', $conf, 'transfer busy pre-check generated');
+assertContains('Custom:DND${VFC_DIAL_EXT}', $conf, 'transfer DND pre-check generated');
 assertContains('Queue(vip_q,tT,,,', $conf, 'queue node compiles cleanly');
 assertContains('QUEUESTATUS', $conf, 'queue overflow branching compiled');
-assertContains('FIELDQTY(VF_RAW,|)', $conf, 'quote-safe FIELDQTY unpacker used instead of string comparison');
-assertContains('ExecIf($[${VF_DEPTH} <= 1]?Set(VF_STEPS=0))', $conf, 'subflow preserves global VF_STEPS budget');
+assertContains('FIELDQTY(VFC_RAW,|)', $conf, 'quote-safe FIELDQTY unpacker used on VFC_RAW');
+assertContains('Set(VFU_${CUT(VFC_KV,=,1)}=${CUT(VFC_KV,=,2-)})', $conf, 'loopback unpacker writes strictly to VFU_ user namespace');
+assertContains('ExecIf($[${VFC_DEPTH} <= 1]?Set(VFC_STEPS=0))', $conf, 'subflow preserves global VFC_STEPS budget');
 assertContains('Goto(vf_end)', $conf, 'normal hangup routes through vf_end for subflow Return() compatibility');
+assertTrue(!str_contains($conf, 'ExecIf($[${LEN(${VF__cid_name})}') && !str_contains($conf, 'ExecIf($[${LEN(${VFC_CID_NAME})}'), 'no ExecIf around CALLERID(name)');
+assertTrue(!str_contains($conf, 'ExecIf($[${LEN(${VF__tts_files})}') && !str_contains($conf, 'ExecIf($[${LEN(${VFC_TTS_FILES})}'), 'no ExecIf around TTS Playback');
+assertContains('GotoIf($[${LEN(${VFC_CID_NAME})} = 0]?vf_cid_skip_', $conf, 'caller_id uses safe GotoIf skip label');
+assertContains('GotoIf($[${LEN(${VFC_TTS_FILES})} = 0]?vf_tts_skip_', $conf, 'tts uses safe GotoIf skip label');
 assertTrue(!str_contains($conf, '[injected]'), 'dialplan section injection sanitized');
 assertTrue(!str_contains($conf, 'System(id)'), 'dialplan command injection sanitized');
+
+// Fallback destination builder must sanitize newlines/sections in destId
+$evilDestFlow = [
+    'nodes' => [
+        ['id' => 'start', 'type' => 'start', 'position' => ['x' => 0, 'y' => 0], 'data' => []],
+        ['id' => 'tr', 'type' => 'transfer', 'position' => ['x' => 200, 'y' => 0], 'data' => ['destType' => 'ring_group', 'destId' => "1\n[evil]\nexten => s,1,System(id)"]],
+    ],
+    'edges' => [
+        ['id' => 'e1', 'source' => 'start', 'target' => 'tr', 'sourceHandle' => 'next'],
+    ],
+];
+$evilDestConf = VisualIvrFlowCompiler::compileFlowVersion(9, 1, 'SafeDest', $evilDestFlow, ['exec_token' => str_repeat('b', 64)]);
+assertTrue(!str_contains($evilDestConf, '[evil]') && !str_contains($evilDestConf, 'System(id)'), 'fallback destBuilder sanitizes destId');
 
 // Recursive Subflow simulation propagates variables back to parent flow
 $childSubflow = [
@@ -285,9 +313,9 @@ $subSim = VisualIvrFlowSimulator::simulate($parentWithSubflow, [
 ]);
 assertEq('Ankara', $subSim['finalVariables']['city'] ?? '', 'recursive subflow simulation returned computed variable');
 
-// Loopback response encoder safety (strips pipes, newlines, control chars, and double quotes)
-$enc = VisualIvrFlowRuntime::encodeResult('success', ['name' => "Ali \"VIP\"|Veli\nHack", 'tier' => 'VIP']);
-assertEq("success|name=Ali 'VIP' Veli Hack|tier=VIP", $enc, 'encodeResult sanitizes pipes, newlines, and quotes');
+// Loopback response encoder safety (strips pipes, semicolons, newlines, control chars, and double quotes)
+$enc = VisualIvrFlowRuntime::encodeResult('success', ['name' => "Ali \"VIP\";|Veli\nHack", 'tier' => 'VIP']);
+assertEq("success|name=Ali 'VIP' Veli Hack|tier=VIP", $enc, 'encodeResult sanitizes pipes, semicolons, newlines, and quotes');
 
 echo "VisualIvrTest: {$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

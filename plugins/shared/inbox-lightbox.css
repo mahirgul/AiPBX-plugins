@@ -293,7 +293,7 @@
     bottom: calc(100% + 8px);
     z-index: 60;
     width: 292px;
-    max-width: calc(100vw - 32px);
+    max-width: min(292px, 100%);
     background: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: 12px;
@@ -365,4 +365,10 @@
 .inbox-emoji-item:focus-visible {
     outline: 2px solid var(--primary);
     outline-offset: -1px;
+}
+
+@media (max-width: 900px) {
+    .inbox-composer-input {
+        font-size: max(16px, 1rem);
+    }
 }

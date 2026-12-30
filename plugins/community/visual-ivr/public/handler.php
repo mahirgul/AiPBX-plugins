@@ -7,6 +7,7 @@ declare(strict_types=1);
  *   - GET visual-ivr.css / visual-ivr.js : static designer assets (public, cached)
  *   - POST exec                          : strict loopback-only Asterisk runtime helper
  */
+require_once dirname(__DIR__) . '/lib/CoreBridge.php';
 require_once dirname(__DIR__) . '/lib/FlowRuntime.php';
 
 return static function (string $subPath, array $settings): void {
@@ -39,8 +40,16 @@ return static function (string $subPath, array $settings): void {
         header('X-Content-Type-Options: nosniff');
         header('Cache-Control: no-store');
 
-        $remoteAddr = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
-        if (!in_array($remoteAddr, ['127.0.0.1', '::1'], true)) {
+        VisualIvrCoreBridge::load('core/LoopbackAuth.php');
+        if (class_exists('LoopbackAuth') && method_exists('LoopbackAuth', 'isStrictLoopback')) {
+            $isLoopback = LoopbackAuth::isStrictLoopback($_SERVER);
+        } else {
+            $remoteAddr = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+            $hasProxyHeader = !empty($_SERVER['HTTP_X_FORWARDED_FOR']) || !empty($_SERVER['HTTP_X_REAL_IP'])
+                || !empty($_SERVER['HTTP_FORWARDED']) || !empty($_SERVER['HTTP_VIA']);
+            $isLoopback = in_array($remoteAddr, ['127.0.0.1', '::1'], true) && !$hasProxyHeader;
+        }
+        if (!$isLoopback) {
             http_response_code(403);
             echo 'error';
             return;
@@ -62,7 +71,7 @@ return static function (string $subPath, array $settings): void {
             return;
         }
 
-        echo VisualIvrFlowRuntime::handleExec(array_merge($_GET, $_POST), $settings);
+        echo VisualIvrFlowRuntime::handleExec($_POST, $settings);
         return;
     }
 

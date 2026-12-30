@@ -79,6 +79,10 @@
         onReport: feedback,
         onChange: file => {
             textInput.placeholder = file ? 'Add a caption (optional)…' : 'Write a message…';
+            textInput.focus();
+        },
+        onRecordCancelled: () => {
+            textInput.focus();
         },
         onStateChange: () => { element('tg-send').disabled = sending || attachments.isRecording(); },
     });
@@ -262,13 +266,21 @@
         if (historyEl) historyEl.hidden = !thread;
         if (emptyEl) emptyEl.hidden = !!thread;
         composer.hidden = !owns;
+        if (composer.hidden) {
+            if (attachments.isRecording()) attachments.stopVoiceRecorder(true);
+            picker.close();
+        }
         if (recordBtn) recordBtn.hidden = !attachments.hasVoiceSupport();
         transfer.hidden = !owns || !eligible.length;
         if (!transfer.hidden) {
             const target = element('tg-agent');
             const previous = target.value;
-            target.replaceChildren(...eligible.map(agent => new Option(agent.name, agent.id)));
-            if (eligible.some(agent => String(agent.id) === previous)) target.value = previous;
+            const nextKey = eligible.map(agent => agent.id + ':' + agent.name).join('|');
+            const curKey = Array.from(target.options, option => option.value + ':' + option.text).join('|');
+            if (nextKey !== curKey) {
+                target.replaceChildren(...eligible.map(agent => new Option(agent.name, agent.id)));
+                if (eligible.some(agent => String(agent.id) === previous)) target.value = previous;
+            }
         }
     }
 

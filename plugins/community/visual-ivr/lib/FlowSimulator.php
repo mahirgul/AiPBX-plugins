@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/CoreBridge.php';
 require_once __DIR__ . '/FlowSchema.php';
 require_once __DIR__ . '/FlowLogic.php';
 require_once __DIR__ . '/FlowHttpClient.php';
@@ -440,53 +441,6 @@ final class VisualIvrFlowSimulator
      */
     public static function runSavedQuery(int $savedQueryId, array $vars): array
     {
-        if ($savedQueryId <= 0) {
-            return ['status' => 'error', 'vars' => [], 'error' => 'Missing saved query ID'];
-        }
-        try {
-            $candidates = [
-                dirname(__DIR__, 4) . '/web/src/services',
-                defined('APP_ROOT') ? APP_ROOT . '/src/services' : '',
-            ];
-            foreach ($candidates as $dir) {
-                if ($dir !== '' && is_file($dir . '/ExternalDbQueryService.php') && is_file($dir . '/DataSourceService.php')) {
-                    require_once $dir . '/ExternalDbQueryService.php';
-                    require_once $dir . '/DataSourceService.php';
-                    break;
-                }
-            }
-            if (!class_exists('ExternalDbQueryService', false) || !class_exists('DataSourceService', false)) {
-                return ['status' => 'error', 'vars' => [], 'error' => 'External DB service unavailable'];
-            }
-            $src = ExternalDbQueryService::ivrSource($savedQueryId);
-            if (($src['sql'] ?? '') === '') {
-                return ['status' => 'error', 'vars' => [], 'error' => 'Saved query not found'];
-            }
-            $known = [
-                'caller_id' => (string) ($vars['caller'] ?? ''),
-                'did' => (string) ($vars['did'] ?? ''),
-                'input' => (string) ($vars['dtmf'] ?? $vars['pin'] ?? $vars['caller'] ?? ''),
-                'lang' => (string) ($vars['lang'] ?? 'tr'),
-            ];
-            foreach ($vars as $k => $v) {
-                if (is_scalar($v) && preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,31}$/D', (string) $k) === 1) {
-                    $known['var_' . $k] = (string) $v;
-                }
-            }
-            $res = DataSourceService::run($src, $known);
-            $outVars = ['db_value' => (string) ($res['value'] ?? '')];
-            foreach (is_array($res['vars'] ?? null) ? $res['vars'] : [] as $rk => $rv) {
-                $outVars[strtolower((string) $rk)] = (string) $rv;
-                $outVars[(string) $rk] = (string) $rv;
-            }
-            $status = match ((string) ($res['status'] ?? 'timeout')) {
-                'found' => 'found',
-                'not_found' => 'not_found',
-                default => 'error',
-            };
-            return ['status' => $status, 'vars' => $outVars, 'error' => (string) ($res['error'] ?? '')];
-        } catch (\Throwable $e) {
-            return ['status' => 'error', 'vars' => [], 'error' => $e->getMessage()];
-        }
+        return VisualIvrCoreBridge::runSavedQuery($savedQueryId, $vars);
     }
 }

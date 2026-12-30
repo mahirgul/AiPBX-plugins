@@ -101,10 +101,19 @@
                 }
             }
             controls();
+            if (file) {
+                if (textInput.disabled) sendBtn.focus();
+                else textInput.focus();
+            } else if (!textInput.disabled) {
+                textInput.focus();
+            }
         },
         onVoiceRecorded: () => {
             textInput.value = '';
             autoGrow.reset();
+        },
+        onRecordCancelled: () => {
+            if (!textInput.disabled) textInput.focus();
         },
     });
 
@@ -344,13 +353,20 @@
                 : (windowOpen ? '' : 'The 24-hour reply window is closed. Use an approved template.'));
         note.classList.toggle('wa-window-soon', !opening && windowOpen && Number.isFinite(minutesLeft) && minutesLeft <= 60);
         canFreeForm = !opening && windowOpen;
-        if (!canFreeForm) templateMode = true;
+        if (composer.hidden) {
+            if (attachments.isRecording()) attachments.stopVoiceRecorder(true);
+            picker.close();
+        }
         controls();
     }
 
     function controls() {
         const usingTemplate = templateMode || !canFreeForm;
-        const file = attachments.getFile();
+        if (usingTemplate) {
+            if (attachments.isRecording()) attachments.stopVoiceRecorder(true);
+            if (attachments.getFile()) attachments.clearChip();
+        }
+        const file = usingTemplate ? null : attachments.getFile();
         const audioSelected = isAudioAttachment(file);
         mode.value = usingTemplate ? 'template' : (file ? 'media' : 'text');
         pill.hidden = usingTemplate;
@@ -428,6 +444,7 @@
         attachments.clearChip();
         timeline();
         composer.reset();
+        variables();
         autoGrow.reset();
         pendingNonce = null;
         report('');
@@ -515,6 +532,7 @@
         selected = 0;
         thread = null;
         composer.reset();
+        variables();
         autoGrow.reset();
         attachments.clearChip();
         pendingNonce = null;

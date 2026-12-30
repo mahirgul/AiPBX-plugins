@@ -82,7 +82,17 @@ window.AiPBXInboxCore = {
             }
         }
 
+        const teardown = () => {
+            if (life.signal.aborted) return;
+            life.abort();
+            clearTimeout(timer);
+            dispose();
+        };
+        document.addEventListener('spa:beforeNavigate', teardown, {signal: life.signal});
         document.addEventListener('spa:pageLoaded', stopIfDetached, {signal: life.signal});
+        if (typeof window.registerSpaCleanup === 'function') {
+            window.registerSpaCleanup(teardown);
+        }
         document.addEventListener('visibilitychange', () => {
             if (!stopIfDetached() && !document.hidden) poll(true);
         }, {signal: life.signal});
@@ -168,6 +178,7 @@ window.AiPBXInboxCore = {
             onChange = null,
             onEnsureMediaMode = null,
             onVoiceRecorded = null,
+            onRecordCancelled = null,
             clearOnInvalidInput = true,
         } = options;
 
@@ -184,6 +195,8 @@ window.AiPBXInboxCore = {
         let recordTimer = null;
         let recordStartedAt = 0;
         let recording = false;
+        let acquiringMic = false;
+        let recordSeq = 0;
 
         function clearChip() {
             const hadFile = currentFile !== null;
@@ -258,6 +271,8 @@ window.AiPBXInboxCore = {
         }
 
         function stopVoiceRecorder(discard = true) {
+            recordSeq++;
+            acquiringMic = false;
             if (recordTimer) {
                 clearInterval(recordTimer);
                 recordTimer = null;
@@ -290,7 +305,7 @@ window.AiPBXInboxCore = {
 
         if (attachBtn && fileInput) {
             attachBtn.addEventListener('click', () => {
-                if (isBusy() || recording) return;
+                if (isBusy() || recording || acquiringMic) return;
                 if (onEnsureMediaMode) onEnsureMediaMode(false);
                 fileInput.click();
             });
@@ -298,8 +313,9 @@ window.AiPBXInboxCore = {
 
         if (cancelRecordBtn) {
             cancelRecordBtn.addEventListener('click', () => {
-                if (!recording) return;
+                if (!recording && !acquiringMic) return;
                 stopVoiceRecorder(true);
+                if (onRecordCancelled) onRecordCancelled();
             });
         }
 
@@ -338,7 +354,7 @@ window.AiPBXInboxCore = {
 
         if (recordBtn && recordMime) {
             recordBtn.addEventListener('click', async () => {
-                if (isBusy()) return;
+                if (isBusy() || acquiringMic) return;
                 if (recording) {
                     stopVoiceRecorder(false);
                     return;
@@ -347,8 +363,16 @@ window.AiPBXInboxCore = {
                     onReport('Microphone access is not available in this browser.');
                     return;
                 }
+                const seq = ++recordSeq;
+                acquiringMic = true;
                 try {
-                    recordStream = await navigator.mediaDevices.getUserMedia({audio: true});
+                    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+                    acquiringMic = false;
+                    if (seq !== recordSeq || !recordBtn.isConnected || recordBtn.hidden || isBusy()) {
+                        for (const track of stream.getTracks()) track.stop();
+                        return;
+                    }
+                    recordStream = stream;
                     recordChunks = [];
                     const active = new MediaRecorder(recordStream, {mimeType: recordMime});
                     recorder = active;
@@ -387,8 +411,11 @@ window.AiPBXInboxCore = {
                     active.start();
                     onStateChange();
                 } catch (_) {
-                    stopVoiceRecorder(true);
-                    onReport('Microphone permission was denied.');
+                    acquiringMic = false;
+                    if (seq === recordSeq) {
+                        stopVoiceRecorder(true);
+                        onReport('Microphone permission was denied.');
+                    }
                 }
             });
         }
@@ -401,6 +428,7 @@ window.AiPBXInboxCore = {
                 dropTarget.classList.add(dropClass, 'inbox-drop-active');
             }));
             ['dragleave', 'drop'].forEach(name => dropTarget.addEventListener(name, event => {
+                if (name === 'dragleave' && event.relatedTarget && dropTarget.contains(event.relatedTarget)) return;
                 if (name === 'drop') event.preventDefault();
                 dropTarget.classList.remove(dropClass, 'inbox-drop-active');
             }));
@@ -453,9 +481,11 @@ window.AiPBXInboxCore = {
         const resize = () => {
             if (nativeSizing) return;
             textarea.style.height = 'auto';
-            const next = Math.min(textarea.scrollHeight || 0, maxHeight);
+            const cssMax = typeof getComputedStyle === 'function' ? parseFloat(getComputedStyle(textarea).maxBlockSize) : NaN;
+            const limit = Number.isFinite(cssMax) && cssMax > 0 ? Math.min(maxHeight, cssMax) : maxHeight;
+            const next = Math.min(textarea.scrollHeight || 0, limit);
             if (next > 0) textarea.style.height = next + 'px';
-            textarea.style.overflowY = (textarea.scrollHeight || 0) > maxHeight ? 'auto' : 'hidden';
+            textarea.style.overflowY = (textarea.scrollHeight || 0) > limit ? 'auto' : 'hidden';
         };
         const reset = () => {
             if (!nativeSizing) {

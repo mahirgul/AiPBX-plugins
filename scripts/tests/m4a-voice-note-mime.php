@@ -17,6 +17,7 @@ $root = dirname(__DIR__, 2);
 require_once $root . '/plugins/community/whatsapp/lib/WhatsAppClient.php';
 require_once $root . '/plugins/community/messenger/lib/MessengerClient.php';
 require_once $root . '/plugins/community/telegram/lib/TelegramClient.php';
+require_once $root . '/plugins/community/telegram/lib/Inbox.php';
 require_once $root . '/plugins/community/sms/lib/Sms.php';
 
 function audioAssert(bool $cond, string $msg): void
@@ -26,13 +27,21 @@ function audioAssert(bool $cond, string $msg): void
     }
 }
 
+audioAssert(TelegramInbox::validNote('Hand off to Tier 2') === 'Hand off to Tier 2', 'TelegramInbox::validNote accepts string');
+try {
+    TelegramInbox::validNote(['bad']);
+    throw new RuntimeException('TelegramInbox::validNote accepted array');
+} catch (TelegramError) {
+}
+
 $iosM4a = "\x00\x00\x00\x1cftypM4A \x00\x00\x00\x00M4A mp42isom\x00\x00\x00\x08free";
 $androidAudioMp4 = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\x00\x00\x00\x20hdlr\x00\x00\x00\x00\x00\x00\x00\x00sounSoundHandler";
+$androidAudioWithVideoWordInMeta = $androidAudioMp4 . "\x00\x00\x00\x14udtaRecorded video note";
 $genuineVideoMp4 = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\x00\x00\x00\x20hdlr\x00\x00\x00\x00\x00\x00\x00\x00videVideoHandler";
 $appOggOpus = "OggS\x00\x02" . str_repeat("\x00", 22) . "OpusHead\x01\x01\x00\x00\x80\xbb\x00\x00";
 $webmVideoStub = "\x1A\x45\xDF\xA3webmA_OPUSV_VP9";
 
-foreach (['iosM4a' => $iosM4a, 'androidAudioMp4' => $androidAudioMp4] as $label => $buf) {
+foreach (['iosM4a' => $iosM4a, 'androidAudioMp4' => $androidAudioMp4, 'androidAudioWithVideoWordInMeta' => $androidAudioWithVideoWordInMeta] as $label => $buf) {
     $wa = WhatsAppClient::inspect($buf);
     audioAssert($wa === ['mime' => 'audio/mp4', 'type' => 'audio', 'extension' => 'm4a'], "WhatsApp failed for {$label}");
 

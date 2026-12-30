@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/CoreBridge.php';
 require_once __DIR__ . '/FlowSchema.php';
 
 /**
@@ -320,21 +321,37 @@ final class VisualIvrFlowRepository
     {
         $n = 0;
         try {
-            if (class_exists('\PBX\Destinations\DestinationRegistry', false)) {
+            if (class_exists('\PBX\Destinations\DestinationRegistry')) {
                 $n += \PBX\Destinations\DestinationRegistry::usageCount('visual_ivr', (string) $flowId);
             }
         } catch (\Throwable $e) {
         }
+        $referencesFlow = static function (string $json) use ($flowId): bool {
+            $decoded = json_decode($json, true);
+            foreach (is_array($decoded['nodes'] ?? null) ? $decoded['nodes'] : [] as $node) {
+                $type = (string) ($node['type'] ?? '');
+                $data = is_array($node['data'] ?? null) ? $node['data'] : [];
+                if ($type === 'subflow' && (int) ($data['flowId'] ?? 0) === $flowId) {
+                    return true;
+                }
+                if ($type === 'transfer' && (string) ($data['destType'] ?? '') === 'visual_ivr' && (int) ($data['destId'] ?? 0) === $flowId) {
+                    return true;
+                }
+            }
+            return false;
+        };
         try {
-            $st = getDB()->prepare('SELECT id, draft_json, published_version_id FROM plg_visual_ivr_flows WHERE id <> ?');
+            $st = getDB()->prepare(
+                'SELECT f.id, f.draft_json, v.flow_json AS published_json
+                   FROM plg_visual_ivr_flows f
+                   LEFT JOIN plg_visual_ivr_versions v ON v.id = f.published_version_id
+                  WHERE f.id <> ?'
+            );
             $st->execute([$flowId]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $other) {
-                $decoded = json_decode((string) ($other['draft_json'] ?? ''), true);
-                foreach (is_array($decoded['nodes'] ?? null) ? $decoded['nodes'] : [] as $node) {
-                    if (($node['type'] ?? '') === 'subflow' && (int) ($node['data']['flowId'] ?? 0) === $flowId) {
-                        $n++;
-                        break;
-                    }
+                if ($referencesFlow((string) ($other['draft_json'] ?? ''))
+                    || $referencesFlow((string) ($other['published_json'] ?? ''))) {
+                    $n++;
                 }
             }
         } catch (\Throwable $e) {
@@ -357,12 +374,7 @@ final class VisualIvrFlowRepository
             throw new \InvalidArgumentException("Internal number '{$clean}' must be 2–6 digits.");
         }
         if (!function_exists('assertInternalNumberAvailable')) {
-            $coreInt = dirname(__DIR__, 4) . '/web/src/internal_numbers.php';
-            if (is_file($coreInt)) {
-                require_once $coreInt;
-            } elseif (defined('APP_ROOT') && is_file(APP_ROOT . '/src/internal_numbers.php')) {
-                require_once APP_ROOT . '/src/internal_numbers.php';
-            }
+            VisualIvrCoreBridge::load('internal_numbers.php');
         }
         if (function_exists('assertInternalNumberAvailable')) {
             assertInternalNumberAvailable($clean, self::INTERNAL_NUMBER_SOURCE, $ownerId);

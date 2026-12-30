@@ -221,6 +221,7 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
     {
         private const FFMPEG_PATHS = ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/bin/ffmpeg'];
         private const TRANSCODE_TIMEOUT_SEC = 15;
+        private const FFMPEG_FORMAT_WHITELIST = 'ogg,mp3,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,wav,aac';
 
         /**
          * Canonicalizes libmagic MIME aliases for audio containers and browser/mobile recordings:
@@ -234,10 +235,12 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
         public static function normalizeMediaMime(string $rawMime, string $bytes): string
         {
             $mime = strtolower(trim(explode(';', $rawMime)[0]));
-            if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true)) {
+            $hasAudioHdlr = preg_match('/hdlr\x00.{7}soun/s', $bytes) === 1;
+            $hasVideoHdlr = preg_match('/hdlr\x00.{7}vide/s', $bytes) === 1;
+            if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true) && !$hasVideoHdlr) {
                 return 'audio/mp4';
             }
-            if ($mime === 'video/mp4' && str_contains($bytes, 'hdlr') && str_contains($bytes, 'soun') && !str_contains($bytes, 'vide')) {
+            if ($mime === 'video/mp4' && $hasAudioHdlr && !$hasVideoHdlr) {
                 return 'audio/mp4';
             }
             if (in_array($mime, ['application/ogg', 'audio/opus', 'audio/x-opus+ogg'], true)
@@ -270,15 +273,25 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
 
         public static function isOggOpus(string $bytes): bool
         {
-            return str_starts_with($bytes, 'OggS') && str_contains($bytes, 'OpusHead');
+            return str_starts_with($bytes, 'OggS')
+                && str_contains($bytes, 'OpusHead')
+                && !str_contains($bytes, "\x80theora")
+                && !str_contains($bytes, 'VP80')
+                && !str_contains($bytes, 'VP90');
         }
 
         public static function isCleanMp4Aac(string $bytes): bool
         {
-            return str_contains($bytes, 'mp4a')
-                && !str_contains($bytes, 'moof')
-                && !str_contains($bytes, 'Opus')
-                && !str_contains($bytes, 'dOps');
+            if (!str_contains($bytes, 'mp4a')
+                || str_contains($bytes, 'moof')
+                || str_contains($bytes, 'Opus')
+                || str_contains($bytes, 'dOps')
+                || preg_match('/hdlr\x00.{7}vide/s', $bytes) === 1) {
+                return false;
+            }
+            $moov = strpos($bytes, 'moov');
+            $mdat = strpos($bytes, 'mdat');
+            return $moov !== false && ($mdat === false || $moov < $mdat);
         }
 
         public static function findFfmpeg(): ?string
@@ -317,12 +330,20 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
                 }
             }
             $deadline = microtime(true) + self::TRANSCODE_TIMEOUT_SEC;
-            $timedOut = false;
+            $aborted = false;
+            $exitCode = -1;
             while (true) {
                 foreach ([1, 2] as $idx) {
                     if (isset($pipes[$idx]) && is_resource($pipes[$idx])) {
                         @fread($pipes[$idx], 8192);
                     }
+                }
+                clearstatcache(true, $outPath);
+                $curSize = @filesize($outPath);
+                if (is_int($curSize) && $curSize > $maxBytes) {
+                    $aborted = true;
+                    @proc_terminate($proc, 9);
+                    break;
                 }
                 $status = proc_get_status($proc);
                 if (empty($status['running'])) {
@@ -330,9 +351,8 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
                     break;
                 }
                 if (microtime(true) >= $deadline) {
-                    $timedOut = true;
+                    $aborted = true;
                     @proc_terminate($proc, 9);
-                    $exitCode = -1;
                     break;
                 }
                 usleep(20000);
@@ -343,13 +363,14 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
                 }
             }
             $closed = proc_close($proc);
-            if ($timedOut) {
+            if ($aborted) {
                 return null;
             }
             $rc = $exitCode >= 0 ? $exitCode : $closed;
             if ($rc !== 0 || !is_file($outPath)) {
                 return null;
             }
+            clearstatcache(true, $outPath);
             $size = @filesize($outPath);
             if ($size === false || $size <= 0 || $size > $maxBytes) {
                 return null;
@@ -361,6 +382,12 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
             return $bytes;
         }
 
+        private static function resolveSafeSourcePath(string $srcPath): ?string
+        {
+            $real = realpath($srcPath);
+            return is_string($real) && str_starts_with($real, '/') && is_file($real) ? $real : null;
+        }
+
         /**
          * Transcodes any ffmpeg-readable audio file into WhatsApp/Telegram-native OGG Opus (mono, 48kHz, 32kbps).
          * Caller owns unlinking the returned `path`.
@@ -370,25 +397,36 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
         public static function transcodeToOggOpus(string $srcPath, int $maxBytes): ?array
         {
             $ffmpeg = self::findFfmpeg();
-            if ($ffmpeg === null || !is_file($srcPath)) {
+            $realSrc = self::resolveSafeSourcePath($srcPath);
+            if ($ffmpeg === null || $realSrc === null) {
                 return null;
             }
             $outPath = tempnam(sys_get_temp_dir(), 'aipbx-aud-');
             if ($outPath === false) {
                 return null;
             }
-            $bytes = self::runFfmpeg([
-                $ffmpeg, '-y', '-nostdin', '-v', 'error',
-                '-i', $srcPath,
-                '-vn', '-sn', '-dn',
-                '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1',
-                '-f', 'ogg', $outPath,
-            ], $outPath, $maxBytes);
-            if ($bytes === null || !self::isOggOpus($bytes)) {
-                @unlink($outPath);
-                return null;
+            $ok = false;
+            try {
+                $bytes = self::runFfmpeg([
+                    $ffmpeg, '-y', '-nostdin', '-v', 'error', '-threads', '1',
+                    '-protocol_whitelist', 'file',
+                    '-format_whitelist', self::FFMPEG_FORMAT_WHITELIST,
+                    '-i', 'file:' . $realSrc,
+                    '-vn', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
+                    '-t', '1800', '-fs', (string) ($maxBytes + 4096),
+                    '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1',
+                    '-f', 'ogg', $outPath,
+                ], $outPath, $maxBytes);
+                if ($bytes === null || !self::isOggOpus($bytes)) {
+                    return null;
+                }
+                $ok = true;
+                return ['path' => $outPath, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'extension' => 'ogg'];
+            } finally {
+                if (!$ok) {
+                    @unlink($outPath);
+                }
             }
-            return ['path' => $outPath, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'extension' => 'ogg'];
         }
 
         /**
@@ -400,26 +438,37 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
         public static function transcodeToMp4Aac(string $srcPath, int $maxBytes): ?array
         {
             $ffmpeg = self::findFfmpeg();
-            if ($ffmpeg === null || !is_file($srcPath)) {
+            $realSrc = self::resolveSafeSourcePath($srcPath);
+            if ($ffmpeg === null || $realSrc === null) {
                 return null;
             }
             $outPath = tempnam(sys_get_temp_dir(), 'aipbx-aud-');
             if ($outPath === false) {
                 return null;
             }
-            $bytes = self::runFfmpeg([
-                $ffmpeg, '-y', '-nostdin', '-v', 'error',
-                '-i', $srcPath,
-                '-vn', '-sn', '-dn',
-                '-c:a', 'aac', '-b:a', '64k', '-ar', '44100', '-ac', '1',
-                '-movflags', '+faststart',
-                '-f', 'ipod', $outPath,
-            ], $outPath, $maxBytes);
-            if ($bytes === null || !self::isCleanMp4Aac($bytes)) {
-                @unlink($outPath);
-                return null;
+            $ok = false;
+            try {
+                $bytes = self::runFfmpeg([
+                    $ffmpeg, '-y', '-nostdin', '-v', 'error', '-threads', '1',
+                    '-protocol_whitelist', 'file',
+                    '-format_whitelist', self::FFMPEG_FORMAT_WHITELIST,
+                    '-i', 'file:' . $realSrc,
+                    '-vn', '-sn', '-dn', '-map_metadata', '-1', '-map_chapters', '-1',
+                    '-t', '1800', '-fs', (string) ($maxBytes + 4096),
+                    '-c:a', 'aac', '-b:a', '64k', '-ar', '44100', '-ac', '1',
+                    '-movflags', '+faststart',
+                    '-f', 'ipod', $outPath,
+                ], $outPath, $maxBytes);
+                if ($bytes === null || !self::isCleanMp4Aac($bytes)) {
+                    return null;
+                }
+                $ok = true;
+                return ['path' => $outPath, 'bytes' => $bytes, 'mime' => 'audio/mp4', 'extension' => 'm4a'];
+            } finally {
+                if (!$ok) {
+                    @unlink($outPath);
+                }
             }
-            return ['path' => $outPath, 'bytes' => $bytes, 'mime' => 'audio/mp4', 'extension' => 'm4a'];
         }
 
         /**
@@ -438,6 +487,7 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
             string $targetFormat,
             int $maxBytes
         ): array {
+            $hasFfmpeg = self::findFfmpeg() !== null;
             if ($targetFormat === 'ogg_opus') {
                 if ($mime === 'audio/ogg' && self::isOggOpus($bytes)) {
                     return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'extension' => 'ogg', 'temp' => false];
@@ -445,18 +495,18 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
                 if ($mime === 'audio/mpeg') {
                     return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/mpeg', 'extension' => 'mp3', 'temp' => false];
                 }
-                $converted = self::transcodeToOggOpus($srcPath, $maxBytes);
-                if ($converted !== null) {
-                    return $converted + ['temp' => true];
+                if ($hasFfmpeg) {
+                    $converted = self::transcodeToOggOpus($srcPath, $maxBytes);
+                    if ($converted !== null) {
+                        return $converted + ['temp' => true];
+                    }
+                    return ['error' => 'The audio file could not be converted or exceeds the 10 MB limit.'];
                 }
                 if ($mime === 'audio/mp4' && self::isCleanMp4Aac($bytes)) {
                     return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/mp4', 'extension' => 'm4a', 'temp' => false];
                 }
                 if ($mime === 'audio/aac') {
                     return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/aac', 'extension' => 'aac', 'temp' => false];
-                }
-                if ($mime === 'audio/ogg') {
-                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'extension' => 'ogg', 'temp' => false];
                 }
                 return ['error' => 'Audio conversion is unavailable on this server. Upload an OGG (Opus), MP3, or M4A (AAC) audio file.'];
             }
@@ -468,19 +518,20 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
                 if ($mime === 'audio/mpeg') {
                     return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/mpeg', 'extension' => 'mp3', 'temp' => false];
                 }
-                $converted = self::transcodeToMp4Aac($srcPath, $maxBytes);
-                if ($converted !== null) {
-                    return $converted + ['temp' => true];
+                if ($hasFfmpeg) {
+                    $converted = self::transcodeToMp4Aac($srcPath, $maxBytes);
+                    if ($converted !== null) {
+                        return $converted + ['temp' => true];
+                    }
+                    return ['error' => 'The audio file could not be converted or exceeds the 10 MB limit.'];
                 }
-                if (in_array($mime, ['audio/mp4', 'audio/ogg', 'audio/wav'], true)) {
-                    $ext = match ($mime) {
-                        'audio/ogg' => 'ogg',
-                        'audio/wav' => 'wav',
-                        default => 'm4a',
-                    };
-                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => $mime, 'extension' => $ext, 'temp' => false];
+                if ($mime === 'audio/ogg' && self::isOggOpus($bytes)) {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'extension' => 'ogg', 'temp' => false];
                 }
-                return ['error' => 'Audio conversion is unavailable on this server. Upload an M4A (AAC), MP3, or OGG audio file.'];
+                if ($mime === 'audio/wav') {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/wav', 'extension' => 'wav', 'temp' => false];
+                }
+                return ['error' => 'Audio conversion is unavailable on this server. Upload an M4A (AAC), MP3, or OGG (Opus) audio file.'];
             }
 
             return ['error' => 'Unsupported audio target format.'];

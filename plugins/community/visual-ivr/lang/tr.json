@@ -1,17 +1,3 @@
 {
-    "admin_page.label": "Görsel IVR",
-    "tab_flows": "Akışlar",
-    "tab_secrets": "Secret Kasası",
-    "new_flow": "Yeni Akış",
-    "open_designer": "Tasarımcıyı Aç",
-    "publish": "Yayınla",
-    "save_draft": "Kaydet",
-    "validate": "Doğrula",
-    "simulate": "Simüle Et",
-    "rollback": "Geri Al",
-    "import_json": "JSON İçe Aktar",
-    "export_json": "JSON Dışa Aktar",
-    "draft_only": "Taslak",
-    "published": "Yayında",
-    "internal_number": "Dahili No"
+    "admin_page.label": "Görsel IVR"
 }

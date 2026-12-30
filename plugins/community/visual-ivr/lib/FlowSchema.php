@@ -520,6 +520,8 @@ final class VisualIvrFlowSchema
                     $errors[] = "Transfer node '{$label}' is missing a destination type.";
                 } elseif ($destType !== 'hangup' && $destId === '') {
                     $errors[] = "Transfer node '{$label}' is missing a destination target.";
+                } elseif ($destType === 'external' && (str_contains($destId, '{{') || str_contains($destId, '$'))) {
+                    $warnings[] = "Transfer node '{$label}' dials a dynamic external number — ensure upstream input is strictly validated to prevent toll fraud.";
                 }
                 continue;
             }
@@ -586,6 +588,8 @@ final class VisualIvrFlowSchema
                 $url = trim((string) ($data['url'] ?? ''));
                 if ($url === '' || !preg_match('#^https?://#i', $url)) {
                     $errors[] = "API node '{$label}' requires an http:// or https:// URL.";
+                } elseif (preg_match('~^(?:[^:/?#]*(?:\{\{|\$)|https?://[^/?#]*(?:\{\{|\$))~i', $url) === 1) {
+                    $errors[] = "API node '{$label}' cannot use variables in the URL scheme or host.";
                 }
                 $method = strtoupper((string) ($data['method'] ?? 'GET'));
                 if (!in_array($method, self::HTTP_METHODS, true)) {

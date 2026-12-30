@@ -65,7 +65,9 @@ return new class implements \PBX\Destinations\PBXPluginDestinationInterface {
         if ($id <= 0) {
             return '';
         }
-        return ' same => n,Goto(' . VisualIvrFlowCompiler::CONTEXT_PREFIX . $id . ',s,1)';
+        $ctx = VisualIvrFlowCompiler::CONTEXT_PREFIX . $id;
+        return " same => n,GotoIf(\$[\${DIALPLAN_EXISTS({$ctx},s,1)} = 1]?{$ctx},s,1)\n"
+             . " same => n,Hangup()";
     }
 
     public function getInternalNumberSourceKey(): string

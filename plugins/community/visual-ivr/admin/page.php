@@ -99,9 +99,13 @@ try {
 try {
     if (class_exists('PluginData') || is_file(dirname((string) (new ReflectionClass('PluginManager'))->getFileName()) . '/PluginData.php')) {
         require_once dirname((string) (new ReflectionClass('PluginManager'))->getFileName()) . '/PluginData.php';
-        foreach (PluginData::savedQueries('visual-ivr', 'read') as $sq) {
+        foreach (PluginData::savedQueries('visual-ivr', 'public') as $sq) {
+            $qId = (int) ($sq['id'] ?? 0);
+            if ($qId <= 0) {
+                continue;
+            }
             $pbxCtx['saved_queries'][] = [
-                'id' => (int) ($sq['id'] ?? 0),
+                'id' => $qId,
                 'name' => (string) ($sq['query_key'] ?? '') . ' (' . (string) ($sq['connection_name'] ?? '') . ')',
             ];
         }
@@ -355,12 +359,12 @@ $bootConfig = [
                 </div>
                 <div class="vivr-zoom-hud">
                     <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrZoomOutBtn"
-                        data-tip="<?php echo $h($isTr ? 'Uzaklaştır' : 'Zoom Out'); ?>" aria-label="Zoom Out">
+                        data-tip="<?php echo $h($isTr ? 'Uzaklaştır' : 'Zoom Out'); ?>" aria-label="<?php echo $h($isTr ? 'Uzaklaştır' : 'Zoom Out'); ?>">
                         <i class="fas fa-minus" aria-hidden="true"></i>
                     </button>
                     <span class="vivr-zoom-label u-mono" id="vivrZoomLabel">100%</span>
                     <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrZoomInBtn"
-                        data-tip="<?php echo $h($isTr ? 'Yakınlaştır' : 'Zoom In'); ?>" aria-label="Zoom In">
+                        data-tip="<?php echo $h($isTr ? 'Yakınlaştır' : 'Zoom In'); ?>" aria-label="<?php echo $h($isTr ? 'Yakınlaştır' : 'Zoom In'); ?>">
                         <i class="fas fa-plus" aria-hidden="true"></i>
                     </button>
                 </div>
@@ -423,10 +427,10 @@ $bootConfig = [
                     <div class="vivr-sim-controls">
                         <span class="u-mono u-fs-12" id="vivrSimCounter">0 / 0</span>
                         <div class="vivr-sim-btns">
-                            <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrSimPrevBtn" data-tip="<?php echo $h($isTr ? 'Önceki' : 'Previous'); ?>" aria-label="Prev"><i class="fas fa-step-backward" aria-hidden="true"></i></button>
-                            <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrSimNextBtn" data-tip="<?php echo $h($isTr ? 'Sonraki' : 'Next'); ?>" aria-label="Next"><i class="fas fa-step-forward" aria-hidden="true"></i></button>
-                            <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrSimReplayBtn" data-tip="<?php echo $h($isTr ? 'Tekrar Oynat' : 'Replay'); ?>" aria-label="Replay"><i class="fas fa-rotate-right" aria-hidden="true"></i></button>
-                            <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrSimClearBtn" data-tip="<?php echo $h($isTr ? 'Temizle' : 'Clear'); ?>" aria-label="Clear"><i class="fas fa-eraser" aria-hidden="true"></i></button>
+                            <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrSimPrevBtn" data-tip="<?php echo $h($isTr ? 'Önceki' : 'Previous'); ?>" aria-label="<?php echo $h($isTr ? 'Önceki' : 'Previous'); ?>"><i class="fas fa-step-backward" aria-hidden="true"></i></button>
+                            <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrSimNextBtn" data-tip="<?php echo $h($isTr ? 'Sonraki' : 'Next'); ?>" aria-label="<?php echo $h($isTr ? 'Sonraki' : 'Next'); ?>"><i class="fas fa-step-forward" aria-hidden="true"></i></button>
+                            <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrSimReplayBtn" data-tip="<?php echo $h($isTr ? 'Tekrar Oynat' : 'Replay'); ?>" aria-label="<?php echo $h($isTr ? 'Tekrar Oynat' : 'Replay'); ?>"><i class="fas fa-rotate-right" aria-hidden="true"></i></button>
+                            <button type="button" class="btn btn-icon btn-secondary btn-sm" id="vivrSimClearBtn" data-tip="<?php echo $h($isTr ? 'Temizle' : 'Clear'); ?>" aria-label="<?php echo $h($isTr ? 'Temizle' : 'Clear'); ?>"><i class="fas fa-eraser" aria-hidden="true"></i></button>
                         </div>
                     </div>
                     <ol class="vivr-sim-steps" id="vivrSimSteps"></ol>
@@ -505,7 +509,7 @@ $bootConfig = [
 <dialog id="vivrNewFlowDialog" class="vivr-dialog" closedby="any" aria-labelledby="vivrNewFlowTitle">
     <div class="vivr-dialog-head">
         <h1 id="vivrNewFlowTitle" class="vivr-dialog-title"><?php echo $h($isTr ? 'Yeni Görsel IVR Akışı' : 'New Visual IVR Flow'); ?></h1>
-        <button type="button" class="btn btn-icon btn-secondary btn-sm vivr-dialog-close" aria-label="<?php echo $h(t('common.close', 'Close')); ?>">
+        <button type="button" class="btn btn-icon btn-secondary btn-sm vivr-dialog-close" data-tip="<?php echo $h(t('common.close', 'Close')); ?>" aria-label="<?php echo $h(t('common.close', 'Close')); ?>">
             <i class="fas fa-times" aria-hidden="true"></i>
         </button>
     </div>
@@ -548,7 +552,7 @@ $bootConfig = [
             <h1 id="vivrNodeDialogTitle" class="vivr-dialog-title">Node</h1>
             <div id="vivrNodeDialogSub" class="u-fs-12 u-muted"></div>
         </div>
-        <button type="button" class="btn btn-icon btn-secondary btn-sm vivr-dialog-close" aria-label="<?php echo $h(t('common.close', 'Close')); ?>">
+        <button type="button" class="btn btn-icon btn-secondary btn-sm vivr-dialog-close" data-tip="<?php echo $h(t('common.close', 'Close')); ?>" aria-label="<?php echo $h(t('common.close', 'Close')); ?>">
             <i class="fas fa-times" aria-hidden="true"></i>
         </button>
     </div>
@@ -564,7 +568,7 @@ $bootConfig = [
 <dialog id="vivrSecretDialog" class="vivr-dialog" closedby="any" aria-labelledby="vivrSecretDialogTitle">
     <div class="vivr-dialog-head">
         <h1 id="vivrSecretDialogTitle" class="vivr-dialog-title"><?php echo $h($isTr ? 'Secret Kaydet' : 'Save Secret'); ?></h1>
-        <button type="button" class="btn btn-icon btn-secondary btn-sm vivr-dialog-close" aria-label="<?php echo $h(t('common.close', 'Close')); ?>">
+        <button type="button" class="btn btn-icon btn-secondary btn-sm vivr-dialog-close" data-tip="<?php echo $h(t('common.close', 'Close')); ?>" aria-label="<?php echo $h(t('common.close', 'Close')); ?>">
             <i class="fas fa-times" aria-hidden="true"></i>
         </button>
     </div>
@@ -597,7 +601,7 @@ $bootConfig = [
 <dialog id="vivrImportDialog" class="vivr-dialog" closedby="any" aria-labelledby="vivrImportDialogTitle">
     <div class="vivr-dialog-head">
         <h1 id="vivrImportDialogTitle" class="vivr-dialog-title"><?php echo $h($isTr ? 'JSON Akış İçe Aktar' : 'Import Flow JSON'); ?></h1>
-        <button type="button" class="btn btn-icon btn-secondary btn-sm vivr-dialog-close" aria-label="<?php echo $h(t('common.close', 'Close')); ?>">
+        <button type="button" class="btn btn-icon btn-secondary btn-sm vivr-dialog-close" data-tip="<?php echo $h(t('common.close', 'Close')); ?>" aria-label="<?php echo $h(t('common.close', 'Close')); ?>">
             <i class="fas fa-times" aria-hidden="true"></i>
         </button>
     </div>

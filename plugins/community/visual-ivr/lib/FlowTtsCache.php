@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/CoreBridge.php';
 require_once __DIR__ . '/FlowLogic.php';
 
 /**
@@ -63,11 +64,10 @@ final class VisualIvrTtsCache
 
         // Resolve provider + voice via AiPBX core AiTtsService.
         try {
-            $ttsFile = defined('APP_ROOT') ? APP_ROOT . '/src/services/AiTtsService.php' : dirname(__DIR__, 4) . '/web/src/services/AiTtsService.php';
-            if (!class_exists('AiTtsService', false) && is_file($ttsFile)) {
-                require_once $ttsFile;
+            if (!class_exists('AiTtsService')) {
+                VisualIvrCoreBridge::load('services/AiTtsService.php');
             }
-            if (!class_exists('AiTtsService', false)) {
+            if (!class_exists('AiTtsService')) {
                 return '';
             }
 
@@ -124,11 +124,10 @@ final class VisualIvrTtsCache
         }
         // Try core AiBindingService binding for ai_tts first.
         try {
-            $bindFile = defined('APP_ROOT') ? APP_ROOT . '/src/services/ai/AiBindingService.php' : dirname(__DIR__, 4) . '/web/src/services/ai/AiBindingService.php';
-            if (!class_exists('AiBindingService', false) && is_file($bindFile)) {
-                require_once $bindFile;
+            if (!class_exists('AiBindingService')) {
+                VisualIvrCoreBridge::load('services/ai/AiBindingService.php');
             }
-            if (class_exists('AiBindingService', false)) {
+            if (class_exists('AiBindingService')) {
                 $bound = AiBindingService::resolve('ai_tts', 'tts');
                 if (is_string($bound) && $bound !== '') {
                     if (str_starts_with($bound, 'cloud:')) {

@@ -409,9 +409,28 @@ final class MessengerInbox
             if (!$media || $media['type'] === 'sticker') {
                 throw new MessengerError('Unsupported attachment.');
             }
+            if ($text !== '') {
+                throw new MessengerError('Messenger attachments cannot include a caption. Send the text separately.');
+            }
             $mediaData = $data;
             $uploadPath = (string) $upload['tmp_name'];
             if ($media['type'] === 'audio') {
+                // Fast unlocked pre-check so invalid/unauthorized/duplicate requests never spawn ffmpeg.
+                $priorCheck = $this->row('SELECT conversation_id,sender_user_id FROM plg_msg_messages WHERE request_id=?', [$request]);
+                if ($priorCheck) {
+                    if ((int) $priorCheck['sender_user_id'] !== $user || ($conversation && (int) $priorCheck['conversation_id'] !== $conversation)
+                        || !$this->thread($user, (int) $priorCheck['conversation_id'])) {
+                        throw new MessengerConflict('This send reference was already used.');
+                    }
+                    return (int) $priorCheck['conversation_id'];
+                }
+                $preThread = $this->thread($user, $conversation);
+                if (!$preThread || $preThread['status'] !== 'assigned' || (int) $preThread['assigned_user_id'] !== $user) {
+                    throw new MessengerConflict('Claim the conversation before sending.');
+                }
+                if (empty($preThread['window_open'])) {
+                    throw new MessengerConflict('The 24-hour reply window is closed. Select a Meta message tag.');
+                }
                 $prepared = PluginInboxAudioHelper::prepareOutboundAudio(
                     $uploadPath,
                     $data,

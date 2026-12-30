@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/CoreBridge.php';
+
 /**
  * Encrypted Secret Vault for Visual IVR API nodes (`plg_visual_ivr_secrets`).
  *
@@ -90,20 +92,15 @@ final class VisualIvrSecretVault
 
     private static function ensureSecretBox(): void
     {
-        if (!class_exists('SecretBox', false)) {
-            $coreFile = dirname(__DIR__, 4) . '/web/src/secret_box.php';
-            if (is_file($coreFile)) {
-                require_once $coreFile;
-            } elseif (defined('APP_ROOT') && is_file(APP_ROOT . '/src/secret_box.php')) {
-                require_once APP_ROOT . '/src/secret_box.php';
-            }
+        if (!class_exists('SecretBox')) {
+            VisualIvrCoreBridge::load('secret_box.php');
         }
     }
 
     private static function encrypt(string $plain): string
     {
         self::ensureSecretBox();
-        if (!class_exists('SecretBox', false)) {
+        if (!class_exists('SecretBox')) {
             throw new \RuntimeException('Core SecretBox encryption helper is unavailable.');
         }
         return SecretBox::encrypt($plain);
@@ -112,7 +109,7 @@ final class VisualIvrSecretVault
     private static function decrypt(string $cipher): ?string
     {
         self::ensureSecretBox();
-        if (!class_exists('SecretBox', false)) {
+        if (!class_exists('SecretBox')) {
             return null;
         }
         try {

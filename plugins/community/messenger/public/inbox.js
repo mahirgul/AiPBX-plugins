@@ -104,10 +104,15 @@
                 autoGrow.reset();
             }
             controls();
+            if (file) sendBtn.focus();
+            else if (!textInput.disabled) textInput.focus();
         },
         onVoiceRecorded: () => {
             textInput.value = '';
             autoGrow.reset();
+        },
+        onRecordCancelled: () => {
+            if (!textInput.disabled) textInput.focus();
         },
     });
 
@@ -334,24 +339,31 @@
                 : (windowOpen ? '' : 'The 24-hour reply window is closed. Select a Meta message tag.'));
         note.classList.toggle('msg-window-soon', windowOpen && Number.isFinite(minutesLeft) && minutesLeft <= 60);
         canFreeForm = windowOpen;
-        if (!canFreeForm) tagMode = true;
+        if (composer.hidden) {
+            if (attachments.isRecording()) attachments.stopVoiceRecorder(true);
+            picker.close();
+        }
         controls();
     }
 
     function controls() {
         const usingTag = tagMode || !canFreeForm;
+        if (usingTag) {
+            if (attachments.isRecording()) attachments.stopVoiceRecorder(true);
+            if (attachments.getFile()) attachments.clearChip();
+        }
         const file = usingTag ? null : attachments.getFile();
         const usingMedia = Boolean(file);
         mode.value = usingTag ? 'tag' : (usingMedia ? 'media' : 'text');
         tagWrap.hidden = !usingTag;
         tagSelect.disabled = !usingTag;
         tagClose.hidden = !canFreeForm;
+        tagBtn.disabled = !canFreeForm;
         tagBtn.classList.toggle('is-active', usingTag);
         fileInput.disabled = usingTag;
         attachBtn.hidden = usingTag;
         recordBtn.hidden = usingTag || !attachments.hasVoiceSupport();
         textInput.disabled = usingMedia;
-        textInput.required = !usingMedia;
         textInput.placeholder = usingMedia
             ? 'Attachment ready — press Send'
             : (usingTag ? 'Write a tagged message…' : 'Write a message…');

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/CoreBridge.php';
 require_once __DIR__ . '/FlowLogic.php';
 require_once __DIR__ . '/SecretVault.php';
 
@@ -10,7 +11,8 @@ require_once __DIR__ . '/SecretVault.php';
  *
  * Layer 3: Used identically by live calls (`public/handler.php`), the node "Test"
  * button, and the live Simulator (when mock JSON is omitted), guaranteeing parity
- * between tested and live requests. Enforces SSRF protection via core WebhookService.
+ * between tested and live requests. Enforces SSRF protection and DNS-rebinding
+ * pinning via core `WebhookService::validatedResolve()`.
  */
 final class VisualIvrHttpClient
 {
@@ -18,17 +20,27 @@ final class VisualIvrHttpClient
     public const MIN_TIMEOUT_MS = 500;
     public const MAX_TIMEOUT_MS = 10000;
 
+    /** Returns true when template variables appear inside the URL scheme or authority (host/port). */
+    public static function hasDynamicAuthority(string $rawUrl): bool
+    {
+        return preg_match('~^(?:[^:/?#]*(?:\{\{|\$)|https?://[^/?#]*(?:\{\{|\$))~i', trim($rawUrl)) === 1;
+    }
+
     /**
      * Build expanded request specification with injected secret auth headers.
      *
      * @param array<string, mixed> $nodeData
      * @param array<string, mixed> $vars
      * @param callable(int): ?string|null $secretLoader
-     * @return array{url: string, method: string, headers: array<string, string>, body: ?string, timeoutMs: int, retries: int}
+     * @return array{url: string, method: string, headers: array<string, string>, body: ?string, timeoutMs: int, retries: int, secrets?: list<string>}
      */
     public static function buildRequest(array $nodeData, array $vars, ?callable $secretLoader = null, int $defaultTimeoutMs = 3000): array
     {
-        $url = trim(VisualIvrFlowLogic::expandTemplate((string) ($nodeData['url'] ?? ''), $vars, true));
+        $rawUrl = trim((string) ($nodeData['url'] ?? ''));
+        if ($rawUrl !== '' && self::hasDynamicAuthority($rawUrl)) {
+            throw new \InvalidArgumentException('Template variables are not allowed in the URL scheme or host.');
+        }
+        $url = trim(VisualIvrFlowLogic::expandTemplate($rawUrl, $vars, true));
         $method = strtoupper(trim((string) ($nodeData['method'] ?? 'GET')));
         if (!in_array($method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], true)) {
             $method = 'GET';
@@ -64,14 +76,17 @@ final class VisualIvrHttpClient
         // Auth secret injected strictly from encrypted vault — never stored in flow JSON.
         $authType = (string) ($nodeData['authType'] ?? 'none');
         $secretId = (int) ($nodeData['secretId'] ?? 0);
+        $usedSecrets = [];
         if ($authType !== 'none' && $secretId > 0) {
             $loader = $secretLoader ?? [VisualIvrSecretVault::class, 'decryptById'];
             $secret = $loader($secretId);
             if (is_string($secret) && $secret !== '') {
+                $usedSecrets[] = $secret;
                 if ($authType === 'bearer') {
                     $headers['Authorization'] = 'Bearer ' . $secret;
                 } elseif ($authType === 'basic') {
                     $encoded = str_contains($secret, ':') ? base64_encode($secret) : $secret;
+                    $usedSecrets[] = $encoded;
                     $headers['Authorization'] = 'Basic ' . $encoded;
                 } elseif ($authType === 'header') {
                     $hdrName = trim((string) ($nodeData['authHeader'] ?? 'X-Api-Key'));
@@ -108,11 +123,13 @@ final class VisualIvrHttpClient
             'body' => $body,
             'timeoutMs' => $timeoutMs,
             'retries' => $retries,
+            'secrets' => $usedSecrets,
         ];
     }
 
     /**
-     * Execute an API node request with SSRF validation, bounded timeout, retry, and JSONPath mapping.
+     * Execute an API node request with SSRF validation, DNS pinning, bounded timeout,
+     * secret redaction, retry, and JSONPath mapping.
      *
      * @param array<string, mixed> $nodeData
      * @param array<string, mixed> $vars
@@ -121,16 +138,21 @@ final class VisualIvrHttpClient
     public static function execute(array $nodeData, array $vars, int $defaultTimeoutMs = 3000): array
     {
         $t0 = hrtime(true);
-        $req = self::buildRequest($nodeData, $vars, null, $defaultTimeoutMs);
+        try {
+            $req = self::buildRequest($nodeData, $vars, null, $defaultTimeoutMs);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'status' => 0, 'mapped' => [], 'raw' => '', 'ms' => 0, 'error' => $e->getMessage()];
+        }
+        $secrets = is_array($req['secrets'] ?? null) ? $req['secrets'] : [];
         if ($req['url'] === '' || !preg_match('#^https?://#i', $req['url'])) {
             return ['ok' => false, 'status' => 0, 'mapped' => [], 'raw' => '', 'ms' => 0, 'error' => 'Invalid request URL'];
         }
 
-        // SSRF protection via core WebhookService (blocks loopback, RFC1918, metadata IPs, DNS rebinding).
+        // SSRF protection & DNS-rebinding pinning via core WebhookService::validatedResolve().
         try {
-            self::validateUrl($req['url']);
+            $resolve = self::validateAndResolveUrl($req['url']);
         } catch (\Throwable $e) {
-            return ['ok' => false, 'status' => 0, 'mapped' => [], 'raw' => '', 'ms' => 0, 'error' => $e->getMessage()];
+            return ['ok' => false, 'status' => 0, 'mapped' => [], 'raw' => '', 'ms' => 0, 'error' => self::redactSecrets($e->getMessage(), $secrets)];
         }
 
         $attempts = 1 + $req['retries'];
@@ -150,16 +172,17 @@ final class VisualIvrHttpClient
             }
             $rawBuf = '';
             $opts = [
-                CURLOPT_CUSTOMREQUEST  => $req['method'],
-                CURLOPT_HTTPHEADER     => $hdrLines,
+                CURLOPT_CUSTOMREQUEST     => $req['method'],
+                CURLOPT_HTTPHEADER        => $hdrLines,
                 CURLOPT_CONNECTTIMEOUT_MS => min(2500, $req['timeoutMs']),
-                CURLOPT_TIMEOUT_MS     => $req['timeoutMs'],
-                CURLOPT_FOLLOWLOCATION => false,
-                CURLOPT_PROTOCOLS      => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_SSL_VERIFYHOST => 2,
-                CURLOPT_USERAGENT      => 'AiPBX-VisualIVR/1.0',
-                CURLOPT_WRITEFUNCTION  => static function ($ch, string $chunk) use (&$rawBuf): int {
+                CURLOPT_TIMEOUT_MS        => $req['timeoutMs'],
+                CURLOPT_FOLLOWLOCATION    => false,
+                CURLOPT_PROXY             => '',
+                CURLOPT_PROTOCOLS         => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                CURLOPT_SSL_VERIFYPEER    => true,
+                CURLOPT_SSL_VERIFYHOST    => 2,
+                CURLOPT_USERAGENT         => 'AiPBX-VisualIVR/1.0',
+                CURLOPT_WRITEFUNCTION     => static function ($ch, string $chunk) use (&$rawBuf): int {
                     $remain = self::MAX_RESPONSE_BYTES - strlen($rawBuf);
                     if ($remain <= 0) {
                         return 0;
@@ -168,6 +191,9 @@ final class VisualIvrHttpClient
                     return strlen($chunk);
                 },
             ];
+            if ($resolve !== []) {
+                $opts[CURLOPT_RESOLVE] = $resolve;
+            }
             if ($req['body'] !== null) {
                 $opts[CURLOPT_POSTFIELDS] = $req['body'];
             }
@@ -184,10 +210,11 @@ final class VisualIvrHttpClient
             }
 
             $ms = (int) round((hrtime(true) - $t0) / 1_000_000);
+            $safeRaw = self::redactSecrets(mb_substr($lastRaw, 0, 4096), $secrets);
             if ($lastStatus >= 200 && $lastStatus < 300) {
                 $decoded = json_decode($lastRaw, true);
                 if (json_last_error() !== JSON_ERROR_NONE && trim($lastRaw) !== '') {
-                    return ['ok' => false, 'status' => $lastStatus, 'mapped' => [], 'raw' => mb_substr($lastRaw, 0, 4096), 'ms' => $ms, 'error' => 'Response is not valid JSON'];
+                    return ['ok' => false, 'status' => $lastStatus, 'mapped' => [], 'raw' => $safeRaw, 'ms' => $ms, 'error' => 'Response is not valid JSON'];
                 }
                 $mapped = [];
                 $mappings = is_array($nodeData['mappings'] ?? null) ? $nodeData['mappings'] : [];
@@ -198,10 +225,11 @@ final class VisualIvrHttpClient
                     $varName = trim((string) ($m['var'] ?? ''));
                     $path = trim((string) ($m['path'] ?? ''));
                     if ($varName !== '' && preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,31}$/D', $varName) === 1) {
-                        $mapped[$varName] = mb_substr(VisualIvrFlowLogic::jsonPath($decoded, $path), 0, 256, 'UTF-8');
+                        $val = mb_substr(VisualIvrFlowLogic::jsonPath($decoded, $path), 0, 256, 'UTF-8');
+                        $mapped[$varName] = self::redactSecrets($val, $secrets);
                     }
                 }
-                return ['ok' => true, 'status' => $lastStatus, 'mapped' => $mapped, 'raw' => mb_substr($lastRaw, 0, 4096), 'ms' => $ms, 'error' => ''];
+                return ['ok' => true, 'status' => $lastStatus, 'mapped' => $mapped, 'raw' => $safeRaw, 'ms' => $ms, 'error' => ''];
             }
             $lastErr = "HTTP {$lastStatus}";
             if ($lastStatus < 500) {
@@ -210,36 +238,81 @@ final class VisualIvrHttpClient
         }
 
         $ms = (int) round((hrtime(true) - $t0) / 1_000_000);
-        return ['ok' => false, 'status' => $lastStatus, 'mapped' => [], 'raw' => mb_substr($lastRaw, 0, 4096), 'ms' => $ms, 'error' => $lastErr];
+        return [
+            'ok' => false,
+            'status' => $lastStatus,
+            'mapped' => [],
+            'raw' => self::redactSecrets(mb_substr($lastRaw, 0, 4096), $secrets),
+            'ms' => $ms,
+            'error' => self::redactSecrets($lastErr, $secrets),
+        ];
     }
 
-    private static function validateUrl(string $url): void
+    /**
+     * @param list<string> $secrets
+     */
+    public static function redactSecrets(string $text, array $secrets): string
     {
-        if (!class_exists('WebhookService', false)) {
-            $candidates = [
-                dirname(__DIR__, 4) . '/web/src/services/WebhookService.php',
-                defined('APP_ROOT') ? APP_ROOT . '/src/services/WebhookService.php' : '',
-            ];
-            foreach ($candidates as $f) {
-                if ($f !== '' && is_file($f)) {
-                    require_once $f;
-                    break;
-                }
+        if ($text === '' || $secrets === []) {
+            return $text;
+        }
+        foreach ($secrets as $s) {
+            if ($s !== '' && strlen($s) >= 4) {
+                $text = str_replace($s, '[REDACTED]', $text);
             }
         }
-        if (class_exists('WebhookService', false)) {
+        return $text;
+    }
+
+    /**
+     * Validate target URL against SSRF rules and return `CURLOPT_RESOLVE` pins.
+     *
+     * @return list<string>
+     */
+    private static function validateAndResolveUrl(string $url): array
+    {
+        VisualIvrCoreBridge::load('services/WebhookService.php');
+        if (class_exists('WebhookService')) {
+            if (method_exists('WebhookService', 'validatedResolve')) {
+                return WebhookService::validatedResolve($url);
+            }
             WebhookService::validateTargetUrl($url);
-            return;
+            return [];
         }
-        // Fallback SSRF guard in standalone test environments.
+        if (class_exists('PluginManager', false)) {
+            throw new \RuntimeException('Core SSRF validation service is unavailable.');
+        }
+
+        // Hardened standalone fallback for CLI unit tests without core loaded.
         $parts = parse_url($url);
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-        $host = strtolower((string) ($parts['host'] ?? ''));
+        $rawHost = strtolower((string) ($parts['host'] ?? ''));
+        $host = trim($rawHost, '[]');
         if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
             throw new \InvalidArgumentException('Invalid URL scheme or host.');
         }
-        if (in_array($host, ['localhost', '127.0.0.1', '::1', '169.254.169.254', 'metadata.google.internal'], true)) {
+        if (in_array($host, ['localhost', 'localhost.localdomain', 'metadata.google.internal', 'metadata.goog'], true)
+            || str_ends_with($host, '.localhost') || str_ends_with($host, '.internal')) {
             throw new \InvalidArgumentException('Blocked private/metadata URL host.');
         }
+        $checkIp = static function (string $ip): void {
+            if (str_starts_with(strtolower($ip), '::ffff:')) {
+                $ip = substr($ip, 7);
+            }
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                throw new \InvalidArgumentException('Blocked private/reserved IP address.');
+            }
+        };
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            $checkIp($host);
+            return [];
+        }
+        $ips = @gethostbynamel($host);
+        if (is_array($ips)) {
+            foreach ($ips as $ip) {
+                $checkIp($ip);
+            }
+        }
+        return [];
     }
 }

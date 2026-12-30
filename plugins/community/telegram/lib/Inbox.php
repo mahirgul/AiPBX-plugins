@@ -241,6 +241,14 @@ final class TelegramInbox
         }
     }
 
+    public static function validNote(mixed $value): string
+    {
+        if (!is_string($value)) {
+            throw new TelegramError('Enter a valid team note.');
+        }
+        return mb_substr($value, 0, 500);
+    }
+
     public function send(string $bot, int $user, int $id, string $nonce, string $text, ?array $upload, TelegramClient $client): void
     {
         if (!preg_match('/^[0-9a-f]{32}$/D', $nonce)
@@ -249,6 +257,19 @@ final class TelegramInbox
         }
         $tempUploadPath = null;
         if ($upload && str_starts_with((string) ($upload['mime'] ?? ''), 'audio/') && is_string($upload['path'] ?? null)) {
+            // Fast unlocked ownership/duplicate pre-check before spawning ffmpeg.
+            $this->requireAgent($user);
+            $priorCheck = $this->row('SELECT thread_id,sender_user_id FROM plg_tg_messages WHERE request_id=?', [$nonce]);
+            if ($priorCheck) {
+                if ((int) $priorCheck['thread_id'] !== $id || (int) $priorCheck['sender_user_id'] !== $user) {
+                    throw new TelegramConflict('This send reference was already used.');
+                }
+                return;
+            }
+            $preThread = $this->thread($bot, $id);
+            if (!$preThread || (int) $preThread['owner_id'] !== $user) {
+                throw new TelegramConflict('Claim the conversation before sending.');
+            }
             $prepared = PluginInboxAudioHelper::prepareOutboundAudio(
                 (string) $upload['path'],
                 (string) ($upload['data'] ?? ''),

@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/CoreBridge.php';
 require_once __DIR__ . '/FlowSchema.php';
 require_once __DIR__ . '/FlowLogic.php';
 require_once __DIR__ . '/FlowHttpClient.php';
-require_once __DIR__ . '/FlowSimulator.php';
 require_once __DIR__ . '/FlowTtsCache.php';
 
 /**
@@ -92,7 +92,7 @@ final class VisualIvrFlowRuntime
 
             case 'db_query':
                 $qId = (int) ($data['savedQueryId'] ?? 0);
-                $res = VisualIvrFlowSimulator::runSavedQuery($qId, $vars);
+                $res = VisualIvrCoreBridge::runSavedQuery($qId, $vars);
                 return self::encodeResult($res['status'], $res['vars']);
 
             case 'condition':
@@ -160,7 +160,7 @@ final class VisualIvrFlowRuntime
             if ($ck === '') {
                 continue;
             }
-            $cv = preg_replace('/[\x00-\x1F\x7F|]+/', ' ', (string) $v) ?? '';
+            $cv = preg_replace('/[\x00-\x1F\x7F|;]+/', ' ', (string) $v) ?? '';
             $cv = str_replace('"', "'", $cv);
             $parts[] = $ck . '=' . trim(mb_substr($cv, 0, 256, 'UTF-8'));
         }
@@ -245,8 +245,13 @@ final class VisualIvrFlowRuntime
     {
         $ts = trim((string) ($r['time_start'] ?? '00:00'));
         $te = trim((string) ($r['time_end'] ?? '23:59'));
-        if ($ts !== '' && $te !== '' && ($hhmm < $ts || $hhmm > $te)) {
-            return false;
+        if ($ts !== '' && $te !== '') {
+            $inTime = $ts <= $te
+                ? ($hhmm >= $ts && $hhmm <= $te)
+                : ($hhmm >= $ts || $hhmm <= $te);
+            if (!$inTime) {
+                return false;
+            }
         }
         $dowSpec = strtolower(trim((string) ($r['dow'] ?? $r['days'] ?? '*')));
         if ($dowSpec !== '' && $dowSpec !== '*') {

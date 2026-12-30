@@ -170,7 +170,7 @@ return static function (
             if (!in_array($action, ['claim', 'transfer', 'release', 'resolve'], true)) {
                 throw new TelegramError('Unknown Telegram action.');
             }
-            $note = TelegramInbox::validNote((string) ($params['note'] ?? ''));
+            $note = TelegramInbox::validNote($params['note'] ?? '');
             $inbox->change(
                 (string) $bot['id'],
                 $userId,

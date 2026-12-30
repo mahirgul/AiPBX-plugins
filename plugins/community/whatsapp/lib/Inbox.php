@@ -389,6 +389,22 @@ final class WhatsAppInbox
             }
             $uploadPath = (string) $upload['tmp_name'];
             if ($media['type'] === 'audio') {
+                // Fast unlocked pre-check so invalid/unauthorized/duplicate requests never spawn ffmpeg.
+                $priorCheck = $this->row('SELECT conversation_id,sender_user_id FROM plg_wa_messages WHERE request_id=?', [$request]);
+                if ($priorCheck) {
+                    if ((int) $priorCheck['sender_user_id'] !== $user || ($conversation && (int) $priorCheck['conversation_id'] !== $conversation)
+                        || !$this->thread($user, (int) $priorCheck['conversation_id'])) {
+                        throw new WhatsAppConflict('This send reference was already used.');
+                    }
+                    return (int) $priorCheck['conversation_id'];
+                }
+                $preThread = $this->thread($user, $conversation);
+                if (!$preThread || $preThread['status'] !== 'assigned' || (int) $preThread['assigned_user_id'] !== $user) {
+                    throw new WhatsAppConflict('Claim the conversation before sending.');
+                }
+                if (empty($preThread['window_open'])) {
+                    throw new WhatsAppConflict('The 24-hour window is closed. Select an approved template.');
+                }
                 $prepared = PluginInboxAudioHelper::prepareOutboundAudio(
                     $uploadPath,
                     $data,

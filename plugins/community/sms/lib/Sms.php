@@ -107,9 +107,11 @@ final class Sms
         }
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
         $mime = is_string($mime) ? strtolower(trim(explode(';', $mime)[0])) : '';
-        if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true)) {
+        $hasAudioHdlr = preg_match('/hdlr\x00.{7}soun/s', $bytes) === 1;
+        $hasVideoHdlr = preg_match('/hdlr\x00.{7}vide/s', $bytes) === 1;
+        if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true) && !$hasVideoHdlr) {
             $mime = 'audio/mp4';
-        } elseif ($mime === 'video/mp4' && str_contains($bytes, 'hdlr') && str_contains($bytes, 'soun') && !str_contains($bytes, 'vide')) {
+        } elseif ($mime === 'video/mp4' && $hasAudioHdlr && !$hasVideoHdlr) {
             $mime = 'audio/mp4';
         }
         return isset(self::ALLOWED_MEDIA_MIMES[$mime]) ? $mime : null;

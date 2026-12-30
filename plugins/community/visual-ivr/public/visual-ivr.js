@@ -149,7 +149,11 @@
         const body = Object.assign({ csrf_token: CFG.csrf, vivr_action: action }, data || {});
         const resp = await fetch(CFG.endpoint, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-Token': CFG.csrf,
+            },
             body: JSON.stringify(body),
             credentials: 'same-origin',
         });
@@ -954,6 +958,15 @@
         };
         document.addEventListener('keydown', onKeyDown);
 
+        function spaReload(url) {
+            const link = document.createElement('a');
+            link.href = url;
+            link.hidden = true;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        }
+
         const tabBar = document.querySelector('[data-plugin-tab-bar] .ui-tabs');
         const onTabChange = function (ev) {
             if (ev.detail === 'vivr-designer' && state.flowId) {
@@ -965,7 +978,8 @@
                     }
                 });
             } else if (ev.detail === 'vivr-flows' && state.listStale) {
-                window.location.href = CFG.endpoint + '#vivr-flows';
+                state.listStale = false;
+                spaReload(CFG.endpoint + '#vivr-flows');
             }
         };
         if (tabBar) tabBar.addEventListener('tabchange', onTabChange);
@@ -973,6 +987,10 @@
         if (typeof window.registerSpaCleanup === 'function') {
             window.registerSpaCleanup(function () {
                 clearInterval(state.simTimer);
+                clearTimeout(toastTimer);
+                document.querySelectorAll('dialog.vivr-dialog[open]').forEach(function (dlg) {
+                    try { dlg.close(); } catch (_) {}
+                });
                 window.removeEventListener('pointermove', onPointerMove);
                 window.removeEventListener('pointerup', onPointerUp);
                 document.removeEventListener('keydown', onKeyDown);
@@ -1228,7 +1246,10 @@
                 mapTxt.textContent = IS_TR ? 'JSON Yanıt Eşleme (JSONPath → Değişken)' : 'Response Mapping (JSONPath → Variable)';
                 const addMapBtn = document.createElement('button');
                 addMapBtn.type = 'button';
-                addMapBtn.className = 'btn btn-secondary btn-sm';
+                addMapBtn.className = 'btn btn-icon btn-secondary btn-sm';
+                const addMapTip = IS_TR ? 'Eşleme Ekle' : 'Add mapping';
+                addMapBtn.setAttribute('data-tip', addMapTip);
+                addMapBtn.setAttribute('aria-label', addMapTip);
                 addMapBtn.innerHTML = '<i class="fas fa-plus" aria-hidden="true"></i>';
                 mapLbl.appendChild(mapTxt);
                 mapLbl.appendChild(addMapBtn);
@@ -1245,6 +1266,9 @@
                     const rm = document.createElement('button');
                     rm.type = 'button';
                     rm.className = 'btn btn-icon btn-danger btn-sm';
+                    const rmTip = IS_TR ? 'Satırı Sil' : 'Remove mapping';
+                    rm.setAttribute('data-tip', rmTip);
+                    rm.setAttribute('aria-label', rmTip);
                     rm.innerHTML = '<i class="fas fa-trash" aria-hidden="true"></i>';
                     rm.addEventListener('click', function () { r.remove(); });
                     r.appendChild(pIn);
@@ -1995,6 +2019,7 @@
                 return;
             }
             els.importDialog.close();
+            state.listStale = true;
             activateTab('vivr-designer');
             applyLoadedFlow(res.flow, { ok: true, errors: [], warnings: [] });
             showToast(IS_TR ? 'JSON akış içe aktarıldı.' : 'Flow JSON imported.', 'ok');
@@ -2002,7 +2027,7 @@
 
         // Toolbar actions
         document.getElementById('vivrBackBtn').addEventListener('click', function () {
-            window.location.href = CFG.endpoint;
+            activateTab('vivr-flows');
         });
         els.nameInput.addEventListener('input', function () { setDirty(true); });
         els.numInput.addEventListener('input', function () { setDirty(true); });

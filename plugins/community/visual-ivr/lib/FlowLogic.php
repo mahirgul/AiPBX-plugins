@@ -624,20 +624,26 @@ final class VisualIvrFlowLogic
             return 'closed';
         }
 
-        // 3. Lunch break (optional)
+        // 3. Lunch break (optional, supports overnight spans)
         $lunchStart = trim((string) ($data['lunchStart'] ?? ''));
         $lunchEnd = trim((string) ($data['lunchEnd'] ?? ''));
         if (preg_match('/^\d{2}:\d{2}$/', $lunchStart) === 1 && preg_match('/^\d{2}:\d{2}$/', $lunchEnd) === 1) {
-            if ($hhmm >= $lunchStart && $hhmm < $lunchEnd) {
+            $inLunch = $lunchStart <= $lunchEnd
+                ? ($hhmm >= $lunchStart && $hhmm < $lunchEnd)
+                : ($hhmm >= $lunchStart || $hhmm < $lunchEnd);
+            if ($inLunch) {
                 return 'lunch';
             }
         }
 
-        // 4. Open hours
+        // 4. Open hours (supports overnight spans e.g. 22:00-06:00)
         $openStart = trim((string) ($data['openStart'] ?? '09:00'));
         $openEnd = trim((string) ($data['openEnd'] ?? '18:00'));
         if (preg_match('/^\d{2}:\d{2}$/', $openStart) === 1 && preg_match('/^\d{2}:\d{2}$/', $openEnd) === 1) {
-            if ($hhmm >= $openStart && $hhmm < $openEnd) {
+            $inOpen = $openStart <= $openEnd
+                ? ($hhmm >= $openStart && $hhmm < $openEnd)
+                : ($hhmm >= $openStart || $hhmm < $openEnd);
+            if ($inOpen) {
                 return 'open';
             }
         }

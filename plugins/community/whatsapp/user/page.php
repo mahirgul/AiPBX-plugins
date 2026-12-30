@@ -87,10 +87,10 @@ echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
                 <span class="inbox-record-dot" aria-hidden="true"></span>
                 <span id="wa-record-status" class="inbox-record-time"></span>
                 <div class="inbox-record-actions">
-                    <button type="button" class="btn btn-secondary btn-sm" id="wa-record-cancel" data-tip="Cancel recording" aria-label="Cancel recording">
+                    <button type="button" class="btn btn-secondary btn-sm btn-icon" id="wa-record-cancel" data-tip="Cancel recording" aria-label="Cancel recording">
                         <i class="fas fa-times"></i>
                     </button>
-                    <button type="button" class="btn btn-danger btn-sm" id="wa-record-stop" data-tip="Stop and attach" aria-label="Stop and attach">
+                    <button type="button" class="btn btn-danger btn-sm btn-icon" id="wa-record-stop" data-tip="Stop and attach" aria-label="Stop and attach">
                         <i class="fas fa-stop"></i>
                     </button>
                 </div>

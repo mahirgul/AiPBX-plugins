@@ -12,6 +12,7 @@ require_once dirname(__DIR__) . '/lib/FlowLogic.php';
 require_once dirname(__DIR__) . '/lib/SecretVault.php';
 require_once dirname(__DIR__) . '/lib/FlowHttpClient.php';
 require_once dirname(__DIR__) . '/lib/FlowSimulator.php';
+require_once dirname(__DIR__) . '/lib/CoreBridge.php';
 require_once dirname(__DIR__) . '/lib/FlowRepository.php';
 require_once dirname(__DIR__) . '/lib/FlowRuntime.php';
 
@@ -40,9 +41,11 @@ return static function (string $slug, array $settings): array {
     $userId = isset($_SESSION['user_id']) ? (int) $_SESSION['user_id'] : null;
 
     // RBAC checks against valid core 'plugins' module actions.
+    // Note: `test_api_node` and `simulate_flow` can issue live outbound HTTP requests with
+    // decrypted vault secrets, so they require `edit` permission (not read-only).
     if (function_exists('hasModulePermission')) {
         $isDelete = in_array($action, ['delete_flow', 'delete_secret'], true);
-        $isReadOnly = in_array($action, ['load_flow', 'validate_flow', 'simulate_flow', 'test_api_node', 'export_flow', 'list_secrets'], true);
+        $isReadOnly = in_array($action, ['load_flow', 'validate_flow', 'export_flow', 'list_secrets'], true);
         if ($isDelete && !hasModulePermission('plugins', 'delete')) {
             return ['json' => ['success' => false, 'error' => t('auth.forbidden', 'Permission denied')]];
         }
@@ -52,6 +55,10 @@ return static function (string $slug, array $settings): array {
     }
 
     $syncFlowDialplan = static function (bool $syncInternalNumbers = false) use ($slug, $settings, $userId): ?string {
+        VisualIvrCoreBridge::load('pending_sync.php');
+        if ($syncInternalNumbers) {
+            VisualIvrCoreBridge::load('sync/SyncInternalNumbers.php');
+        }
         try {
             $syncFile = dirname(__DIR__) . '/sync/Sync.php';
             if (is_file($syncFile)) {

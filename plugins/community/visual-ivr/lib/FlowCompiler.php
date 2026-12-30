@@ -94,7 +94,8 @@ final class VisualIvrFlowCompiler
             if (function_exists('buildDestinationLines')) {
                 return (string) buildDestinationLines($t, $i);
             }
-            return " same => n,NoOp(Destination {$t}:{$i})\n same => n,Hangup()";
+            $safeI = self::safeComment($i);
+            return " same => n,NoOp(Destination {$t}:{$safeI})\n same => n,Hangup()";
         };
 
         // Map node IDs to clean alphanumeric Asterisk label suffixes (`n0`, `n1`, ...).
@@ -124,20 +125,27 @@ final class VisualIvrFlowCompiler
 
         // Sub-contexts for `menu` nodes (WaitExten needs its own clean exten namespace per menu!).
         $menuSubContexts = '';
+        $uid = 0;
 
         $c = "[{$ctx}]\n";
         $c .= "exten => s,1,NoOp(Visual IVR #{$flowId} v{$versionNum}: {$name})\n";
         $c .= " same => n,Answer()\n";
-        // Initialize built-in variables only on top-level entry (preserve caller vars when entered via Subflow Gosub).
-        $c .= " same => n,Set(VF_DEPTH=\$[0\${VF_DEPTH} + 1])\n";
-        $c .= " same => n,GotoIf(\$[\${VF_DEPTH} > " . VisualIvrFlowSchema::MAX_SUBFLOW_DEPTH . "]?vf_ret_or_end)\n";
-        $c .= " same => n,ExecIf(\$[\${VF_DEPTH} <= 1]?Set(VF_STEPS=0))\n";
-        $c .= " same => n,ExecIf(\$[\${LEN(\${VF_caller})} = 0]?Set(VF_caller=\${CALLERID(num)}))\n";
-        $c .= " same => n,ExecIf(\$[\${LEN(\${VF_did})} = 0]?Set(VF_did=\${IF(\$[\${LEN(\${NORMALIZED_DID})} > 0]?\${NORMALIZED_DID}:\${CDR(did)})}))\n";
-        $c .= " same => n,Set(VF_time=\${STRFTIME(\${EPOCH},,%H:%M)})\n";
-        $c .= " same => n,Set(VF_date=\${STRFTIME(\${EPOCH},,%Y-%m-%d)})\n";
-        $c .= " same => n,ExecIf(\$[\${LEN(\${VF_lang})} = 0]?Set(VF_lang={$defaultLang}))\n";
-        $c .= " same => n,Set(CHANNEL(language)=\${VF_lang})\n";
+        // Separate internal compiler registers (`VFC_*`) from flow/user variables (`VFU_*`) so
+        // external DB/API responses can never collide with loop counters, status, or playback vars.
+        $c .= " same => n,Set(VFC_DEPTH=\$[0\${VFC_DEPTH} + 1])\n";
+        $c .= " same => n,GotoIf(\$[\${VFC_DEPTH} > " . VisualIvrFlowSchema::MAX_SUBFLOW_DEPTH . "]?vf_ret_or_end)\n";
+        $c .= " same => n,ExecIf(\$[\${VFC_DEPTH} <= 1]?Set(VFC_STEPS=0))\n";
+        $c .= " same => n,GotoIf(\$[\${LEN(\${VFU_caller})} > 0]?vf_init_did)\n";
+        $c .= " same => n,Set(VFU_caller=\${CALLERID(num)})\n";
+        $c .= " same => n(vf_init_did),GotoIf(\$[\${LEN(\${VFU_did})} > 0]?vf_init_time)\n";
+        $c .= " same => n,GotoIf(\$[\${LEN(\${NORMALIZED_DID})} > 0]?vf_did_norm:vf_did_cdr)\n";
+        $c .= " same => n(vf_did_norm),Set(VFU_did=\${NORMALIZED_DID})\n";
+        $c .= " same => n,Goto(vf_init_time)\n";
+        $c .= " same => n(vf_did_cdr),Set(VFU_did=\${CDR(did)})\n";
+        $c .= " same => n(vf_init_time),Set(VFU_time=\${STRFTIME(\${EPOCH},,%H:%M)})\n";
+        $c .= " same => n,Set(VFU_date=\${STRFTIME(\${EPOCH},,%Y-%m-%d)})\n";
+        $c .= " same => n,ExecIf(\$[\${LEN(\${VFU_lang})} = 0]?Set(VFU_lang={$defaultLang}))\n";
+        $c .= " same => n,Set(CHANNEL(language)=\${VFU_lang})\n";
 
         if ($startId === '') {
             $c .= " same => n,Hangup()\n\n";
@@ -153,8 +161,8 @@ final class VisualIvrFlowCompiler
             $nTitle = self::safeComment(trim((string) ($data['label'] ?? '')) ?: $type);
 
             $c .= "; Node {$nid} ({$type}): {$nTitle}\n";
-            $c .= " same => n({$lbl}),Set(VF_STEPS=\$[\${VF_STEPS} + 1])\n";
-            $c .= " same => n,GotoIf(\$[\${VF_STEPS} > {$maxSteps}]?vf_end)\n";
+            $c .= " same => n({$lbl}),Set(VFC_STEPS=\$[\${VFC_STEPS} + 1])\n";
+            $c .= " same => n,GotoIf(\$[\${VFC_STEPS} > {$maxSteps}]?vf_end)\n";
 
             switch ($type) {
                 case 'start':
@@ -167,19 +175,19 @@ final class VisualIvrFlowCompiler
                     if ($mode === 'sound' && $sound !== '') {
                         $c .= " same => n,Playback({$sound})\n";
                     } else {
-                        $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, false);
+                        $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, false, $uid);
                     }
                     $c .= " same => n,Goto(" . $gotoFor($nid, 'next') . ")\n";
                     break;
 
                 case 'tts':
-                    $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, false);
+                    $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, false, $uid);
                     $c .= " same => n,Goto(" . $gotoFor($nid, 'next') . ")\n";
                     break;
 
                 case 'menu':
                     $menuCtx = "{$ctx}-m-{$lbl}";
-                    $c .= " same => n,Set(VF_MTRY_{$lbl}=0)\n";
+                    $c .= " same => n,Set(VFC_MTRY_{$lbl}=0)\n";
                     $c .= " same => n,Goto({$menuCtx},s,1)\n";
                     $menuSubContexts .= self::buildMenuSubContext(
                         $flowId,
@@ -192,7 +200,8 @@ final class VisualIvrFlowCompiler
                         $flow,
                         $labelMap,
                         $flowVars,
-                        $execToken
+                        $execToken,
+                        $uid
                     );
                     break;
 
@@ -207,21 +216,21 @@ final class VisualIvrFlowCompiler
                     $toLbl = $gotoFor($nid, 'timeout', true);
                     if ($promptMode === 'tts' || $sound === '') {
                         if (trim((string) ($data['text'] ?? '')) !== '') {
-                            $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, true);
+                            $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, true, $uid);
                         }
-                        $c .= " same => n,Read(VF_{$varName},beep,{$maxD},,,{$timeoutSec})\n";
+                        $c .= " same => n,Read(VFU_{$varName},beep,{$maxD},,,{$timeoutSec})\n";
                     } else {
-                        $c .= " same => n,Read(VF_{$varName},{$sound},{$maxD},,,{$timeoutSec})\n";
+                        $c .= " same => n,Read(VFU_{$varName},{$sound},{$maxD},,,{$timeoutSec})\n";
                     }
-                    $c .= " same => n,Set(VF_dtmf=\${VF_{$varName}})\n";
-                    $c .= " same => n,GotoIf(\$[\${LEN(\${VF_{$varName}})} < {$minD}]?{$toLbl}:{$nextLbl})\n";
+                    $c .= " same => n,Set(VFU_dtmf=\${VFU_{$varName}})\n";
+                    $c .= " same => n,GotoIf(\$[\${LEN(\${VFU_{$varName}})} < {$minD}]?{$toLbl}:{$nextLbl})\n";
                     break;
 
                 case 'api':
                     $okLbl = $gotoFor($nid, 'success', true);
                     $errLbl = $gotoFor($nid, 'error', true);
-                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'api', $flowVars, $execToken, max(3, (int) ceil(((int) ($data['timeoutMs'] ?? 3000)) / 1000) + 2));
-                    $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"success\"]?{$okLbl}:{$errLbl})\n";
+                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'api', $flowVars, $execToken, max(3, (int) ceil(((int) ($data['timeoutMs'] ?? 3000)) / 1000) + 2), $uid);
+                    $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"success\"]?{$okLbl}:{$errLbl})\n";
                     break;
 
                 case 'db_query':
@@ -231,16 +240,16 @@ final class VisualIvrFlowCompiler
                     if ($errLbl === 'vf_end') {
                         $errLbl = $nfLbl;
                     }
-                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'db_query', $flowVars, $execToken, 5);
-                    $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"found\"]?{$foundLbl})\n";
-                    $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"not_found\"]?{$nfLbl}:{$errLbl})\n";
+                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'db_query', $flowVars, $execToken, 5, $uid);
+                    $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"found\"]?{$foundLbl})\n";
+                    $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"not_found\"]?{$nfLbl}:{$errLbl})\n";
                     break;
 
                 case 'condition':
                     $trueLbl = $gotoFor($nid, 'true', true);
                     $falseLbl = $gotoFor($nid, 'false', true);
-                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'condition', $flowVars, $execToken, 3);
-                    $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"true\"]?{$trueLbl}:{$falseLbl})\n";
+                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'condition', $flowVars, $execToken, 3, $uid);
+                    $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"true\"]?{$trueLbl}:{$falseLbl})\n";
                     break;
 
                 case 'set_var':
@@ -248,9 +257,9 @@ final class VisualIvrFlowCompiler
                     $valRaw = (string) ($data['value'] ?? '');
                     if (!str_contains($valRaw, '{{') && !str_contains($valRaw, '$')) {
                         $safeVal = self::safeDialplanValue($valRaw);
-                        $c .= " same => n,Set(VF_{$varName}={$safeVal})\n";
+                        $c .= " same => n,Set(VFU_{$varName}={$safeVal})\n";
                     } else {
-                        $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'set_var', $flowVars, $execToken, 3);
+                        $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'set_var', $flowVars, $execToken, 3, $uid);
                     }
                     $c .= " same => n,Goto(" . $gotoFor($nid, 'next') . ")\n";
                     break;
@@ -260,17 +269,7 @@ final class VisualIvrFlowCompiler
                     $cdrTag = trim((string) ($data['cdrTag'] ?? ''));
                     $mode = (string) ($data['mode'] ?? 'replace');
                     if (str_contains($nameTpl . $cdrTag, '{{') || str_contains($nameTpl . $cdrTag, '$')) {
-                        $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'caller_id', $flowVars, $execToken, 3);
-                        if ($nameTpl !== '') {
-                            if ($mode === 'prefix') {
-                                $c .= " same => n,ExecIf(\$[\${LEN(\${VF__cid_name})} > 0]?Set(CALLERID(name)=\${VF__cid_name} \${CALLERID(name)}))\n";
-                            } else {
-                                $c .= " same => n,ExecIf(\$[\${LEN(\${VF__cid_name})} > 0]?Set(CALLERID(name)=\${VF__cid_name}))\n";
-                            }
-                        }
-                        if ($cdrTag !== '') {
-                            $c .= " same => n,ExecIf(\$[\${LEN(\${VF__cdr_tag})} > 0]?Set(CDR(userfield)=\${VF__cdr_tag}))\n";
-                        }
+                        $c .= self::buildCallerIdLines($flowId, $versionNum, $nid, $nameTpl, $cdrTag, $mode, $flowVars, $execToken, $uid);
                     } else {
                         if ($nameTpl !== '') {
                             $safeName = self::safeDialplanValue($nameTpl);
@@ -301,26 +300,26 @@ final class VisualIvrFlowCompiler
 
                 case 'language':
                     $newLang = preg_replace('/[^a-zA-Z_-]/', '', (string) ($data['language'] ?? $defaultLang)) ?: $defaultLang;
-                    $c .= " same => n,Set(VF_lang={$newLang})\n";
+                    $c .= " same => n,Set(VFU_lang={$newLang})\n";
                     $c .= " same => n,Set(CHANNEL(language)={$newLang})\n";
                     $c .= " same => n,Goto(" . $gotoFor($nid, 'next') . ")\n";
                     break;
 
                 case 'time_condition':
                     $mode = (string) ($data['mode'] ?? 'pbx');
-                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'schedule', $flowVars, $execToken, 3);
+                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'schedule', $flowVars, $execToken, 3, $uid);
                     if ($mode === 'inline') {
                         $openLbl = $gotoFor($nid, 'open', true);
                         $lunchLbl = $gotoFor($nid, 'lunch', true);
                         $holLbl = $gotoFor($nid, 'holiday', true);
                         $closedLbl = $gotoFor($nid, 'closed', true);
-                        $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"open\"]?{$openLbl})\n";
-                        $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"lunch\"]?{$lunchLbl})\n";
-                        $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"holiday\"]?{$holLbl}:{$closedLbl})\n";
+                        $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"open\"]?{$openLbl})\n";
+                        $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"lunch\"]?{$lunchLbl})\n";
+                        $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"holiday\"]?{$holLbl}:{$closedLbl})\n";
                     } else {
                         $matchLbl = $gotoFor($nid, 'match', true);
                         $noMatchLbl = $gotoFor($nid, 'nomatch', true);
-                        $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"match\"]?{$matchLbl}:{$noMatchLbl})\n";
+                        $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"match\"]?{$matchLbl}:{$noMatchLbl})\n";
                     }
                     break;
 
@@ -331,15 +330,15 @@ final class VisualIvrFlowCompiler
                     $foundLbl = $gotoFor($nid, 'found', true);
                     $nfLbl = $gotoFor($nid, 'not_found', true);
                     if ($sound !== '') {
-                        $c .= " same => n,Read(VF_dir_input,{$sound},{$maxD},,,{$timeoutSec})\n";
+                        $c .= " same => n,Read(VFU_dir_input,{$sound},{$maxD},,,{$timeoutSec})\n";
                     } else {
                         if (trim((string) ($data['text'] ?? '')) !== '') {
-                            $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, true);
+                            $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, true, $uid);
                         }
-                        $c .= " same => n,Read(VF_dir_input,beep,{$maxD},,,{$timeoutSec})\n";
+                        $c .= " same => n,Read(VFU_dir_input,beep,{$maxD},,,{$timeoutSec})\n";
                     }
-                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'directory', [...$flowVars, 'dir_input'], $execToken, 3);
-                    $c .= " same => n,GotoIf(\$[\"\${VF_STATUS}\" = \"found\"]?{$foundLbl}:{$nfLbl})\n";
+                    $c .= self::buildLoopbackCall($flowId, $versionNum, $nid, 'directory', [...$flowVars, 'dir_input'], $execToken, 3, $uid);
+                    $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" = \"found\"]?{$foundLbl}:{$nfLbl})\n";
                     break;
 
                 case 'subflow':
@@ -347,7 +346,10 @@ final class VisualIvrFlowCompiler
                     $retLbl = $gotoFor($nid, 'return');
                     if ($targetId > 0 && $targetId !== $flowId) {
                         $targetCtx = self::CONTEXT_PREFIX . $targetId;
+                        $skipSub = 'vf_sub_skip_' . (++$uid);
+                        $c .= " same => n,GotoIf(\$[\${DIALPLAN_EXISTS({$targetCtx},s,1)} = 0]?{$skipSub})\n";
                         $c .= " same => n,Gosub({$targetCtx},s,1)\n";
+                        $c .= " same => n({$skipSub}),NoOp()\n";
                     }
                     $c .= " same => n,Goto({$retLbl})\n";
                     break;
@@ -367,18 +369,21 @@ final class VisualIvrFlowCompiler
                             break;
                         }
                         // Pre-check extension busy/DND before dialing so busy operator phone doesn't ring!
-                        $c .= " same => n,Set(VF_DIAL_EXT={$extExpr})\n";
-                        $c .= " same => n,GotoIf(\$[\"\${DEVICE_STATE(PJSIP/\${VF_DIAL_EXT})}\" = \"INUSE\" | \"\${DEVICE_STATE(PJSIP/\${VF_DIAL_EXT})}\" = \"BUSY\" | \"\${DEVICE_STATE(Custom:DND\${VF_DIAL_EXT})}\" = \"INUSE\"]?{$busyLbl})\n";
-                        $c .= " same => n,GotoIf(\$[\${DIALPLAN_EXISTS(from-internal-pbx-ortak,\${VF_DIAL_EXT},1)} = 0]?{$unavailLbl})\n";
-                        $c .= " same => n,Dial(Local/\${VF_DIAL_EXT}@from-internal-pbx-ortak/n,{$timeout},tT)\n";
+                        $c .= " same => n,Set(VFC_DIAL_EXT={$extExpr})\n";
+                        $c .= " same => n,GotoIf(\$[\${LEN(\${VFC_DIAL_EXT})} = 0]?{$unavailLbl})\n";
+                        $c .= " same => n,GotoIf(\$[\"\${DEVICE_STATE(PJSIP/\${VFC_DIAL_EXT})}\" = \"INUSE\" | \"\${DEVICE_STATE(PJSIP/\${VFC_DIAL_EXT})}\" = \"BUSY\" | \"\${DEVICE_STATE(Custom:DND\${VFC_DIAL_EXT})}\" = \"INUSE\"]?{$busyLbl})\n";
+                        $c .= " same => n,GotoIf(\$[\${DIALPLAN_EXISTS(from-internal-pbx-ortak,\${VFC_DIAL_EXT},1)} = 0]?{$unavailLbl})\n";
+                        $c .= " same => n,Dial(Local/\${VFC_DIAL_EXT}@from-internal-pbx-ortak/n,{$timeout},tT)\n";
                         $c .= " same => n,GotoIf(\$[\"\${DIALSTATUS}\" = \"ANSWER\"]?vf_end)\n";
                         $c .= " same => n,GotoIf(\$[\"\${DIALSTATUS}\" = \"BUSY\"]?{$busyLbl})\n";
                         $c .= " same => n,GotoIf(\$[\"\${DIALSTATUS}\" = \"CHANUNAVAIL\" | \"\${DIALSTATUS}\" = \"CONGESTION\"]?{$unavailLbl}:{$noAnsLbl})\n";
                     } elseif ($destType === 'external') {
                         $extNum = self::compileSimpleVarOrDigits($destId);
                         if ($extNum !== '') {
+                            $c .= " same => n,Set(VFC_DIAL_EXT={$extNum})\n";
+                            $c .= " same => n,GotoIf(\$[\${LEN(\${VFC_DIAL_EXT})} = 0]?vf_end)\n";
                             $c .= " same => n,Set(CDR(direction)=outbound)\n";
-                            $c .= " same => n,Goto(from-internal-outbound-1,{$extNum},1)\n";
+                            $c .= " same => n,Goto(from-internal-outbound-1,\${VFC_DIAL_EXT},1)\n";
                         } else {
                             $c .= " same => n,Hangup()\n";
                         }
@@ -421,7 +426,9 @@ final class VisualIvrFlowCompiler
                 case 'voicemail':
                     $ext = self::compileSimpleVarOrDigits((string) ($data['extension'] ?? ''));
                     if ($ext !== '') {
-                        $c .= " same => n,VoiceMail({$ext}@default,u)\n";
+                        $c .= " same => n,Set(VFC_DIAL_EXT={$ext})\n";
+                        $c .= " same => n,GotoIf(\$[\${LEN(\${VFC_DIAL_EXT})} = 0]?vf_end)\n";
+                        $c .= " same => n,VoiceMail(\${VFC_DIAL_EXT}@default,u)\n";
                     }
                     $c .= " same => n,Hangup()\n";
                     break;
@@ -447,11 +454,11 @@ final class VisualIvrFlowCompiler
         }
 
         // End / Subflow Return sentinel
-        $c .= " same => n(vf_ret_or_end),Set(VF_DEPTH=\$[\${VF_DEPTH} - 1])\n";
-        $c .= " same => n,GotoIf(\$[\${VF_DEPTH} > 0]?vf_do_return:vf_end)\n";
+        $c .= " same => n(vf_ret_or_end),Set(VFC_DEPTH=\$[\${VFC_DEPTH} - 1])\n";
+        $c .= " same => n,GotoIf(\$[\${VFC_DEPTH} > 0]?vf_do_return:vf_end)\n";
         $c .= " same => n(vf_do_return),Return()\n";
-        $c .= " same => n(vf_end),Set(VF_DEPTH=\$[\${VF_DEPTH} - 1])\n";
-        $c .= " same => n,GotoIf(\$[\${VF_DEPTH} > 0]?vf_do_return)\n";
+        $c .= " same => n(vf_end),Set(VFC_DEPTH=\$[\${VFC_DEPTH} - 1])\n";
+        $c .= " same => n,GotoIf(\$[\${VFC_DEPTH} > 0]?vf_do_return)\n";
         $c .= " same => n,Hangup()\n";
         $c .= "exten => h,1,Hangup()\n\n";
 
@@ -478,7 +485,8 @@ final class VisualIvrFlowCompiler
         array $flow,
         array $labelMap,
         array $flowVars,
-        string $execToken
+        string $execToken,
+        int &$uid
     ): string {
         $timeout = max(2, min(30, (int) ($data['timeoutSec'] ?? 10)));
         $digitTimeout = max(1, min(10, (int) ($data['digitTimeoutSec'] ?? 3)));
@@ -493,7 +501,7 @@ final class VisualIvrFlowCompiler
         if ($promptMode === 'sound' && $sound !== '') {
             $c .= " same => n,Background({$sound})\n";
         } else {
-            $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, true);
+            $c .= self::buildTtsLines($flowId, $versionNum, $nid, $data, $flowVars, $execToken, true, $uid);
         }
         $c .= " same => n,WaitExten({$timeout})\n\n";
 
@@ -512,7 +520,7 @@ final class VisualIvrFlowCompiler
             }
             $usedDigits[$digit] = true;
             $targetLbl = $labelMap[(string) ($e['target'] ?? '')] ?? 'vf_end';
-            $c .= "exten => {$digit},1,Set(VF_dtmf={$digit})\n";
+            $c .= "exten => {$digit},1,Set(VFU_dtmf={$digit})\n";
             $c .= " same => n,Goto({$parentCtx},s,{$targetLbl})\n";
         }
 
@@ -521,19 +529,19 @@ final class VisualIvrFlowCompiler
         $invHop = VisualIvrFlowLogic::nextHop($flow, $nid, 'invalid', true);
         $invLbl = $invHop ? ($labelMap[(string) $invHop['node']['id']] ?? $toLbl) : $toLbl;
 
-        $c .= "exten => t,1,Set(VF_MTRY_{$lbl}=\$[0\${VF_MTRY_{$lbl}} + 1])\n";
+        $c .= "exten => t,1,Set(VFC_MTRY_{$lbl}=\$[0\${VFC_MTRY_{$lbl}} + 1])\n";
         if ($retries > 0) {
-            $c .= " same => n,GotoIf(\$[\${VF_MTRY_{$lbl}} <= {$retries}]?s,1)\n";
+            $c .= " same => n,GotoIf(\$[\${VFC_MTRY_{$lbl}} <= {$retries}]?s,1)\n";
         }
-        $c .= " same => n,Set(VF_dtmf=timeout)\n";
+        $c .= " same => n,Set(VFU_dtmf=timeout)\n";
         $c .= " same => n,Goto({$parentCtx},s,{$toLbl})\n";
 
         $c .= "exten => i,1,Playback(conf-errormenu)\n";
-        $c .= " same => n,Set(VF_MTRY_{$lbl}=\$[0\${VF_MTRY_{$lbl}} + 1])\n";
+        $c .= " same => n,Set(VFC_MTRY_{$lbl}=\$[0\${VFC_MTRY_{$lbl}} + 1])\n";
         if ($retries > 0) {
-            $c .= " same => n,GotoIf(\$[\${VF_MTRY_{$lbl}} <= {$retries}]?s,1)\n";
+            $c .= " same => n,GotoIf(\$[\${VFC_MTRY_{$lbl}} <= {$retries}]?s,1)\n";
         }
-        $c .= " same => n,Set(VF_dtmf=invalid)\n";
+        $c .= " same => n,Set(VFU_dtmf=invalid)\n";
         $c .= " same => n,Goto({$parentCtx},s,{$invLbl})\n";
         $c .= "exten => h,1,Hangup()\n\n";
 
@@ -541,7 +549,62 @@ final class VisualIvrFlowCompiler
     }
 
     /**
-     * Emit loopback TTS synthesis+cache call and play every chunk via Playback or Background.
+     * Emit loopback `caller_id` call and apply `CALLERID(name)` / `CDR(userfield)` using
+     * `GotoIf` skip labels (never `ExecIf` around runtime strings).
+     *
+     * @param list<string> $flowVars
+     */
+    private static function buildCallerIdLines(
+        int $flowId,
+        int $versionNum,
+        string $nid,
+        string $nameTpl,
+        string $cdrTag,
+        string $mode,
+        array $flowVars,
+        string $execToken,
+        int &$uid
+    ): string {
+        $c  = " same => n,Set(VFC_CID_NAME=)\n";
+        $c .= " same => n,Set(VFC_CDR_TAG=)\n";
+        $c .= self::buildLoopbackPost($flowId, $versionNum, $nid, 'caller_id', $flowVars, $execToken, 3);
+        $skipKv = 'vf_kv_' . (++$uid);
+        $setCid = 'vf_cid_k_' . (++$uid);
+        $setCdr = 'vf_cdr_k_' . (++$uid);
+        $c .= " same => n,Set(VFC_CNT=\${FIELDQTY(VFC_RAW,|)})\n";
+        $c .= " same => n,Set(VFC_I=2)\n";
+        $c .= " same => n,While(\$[\${VFC_I} <= \${VFC_CNT}])\n";
+        $c .= " same => n,Set(VFC_KV=\${CUT(VFC_RAW,|,\${VFC_I})})\n";
+        $c .= " same => n,GotoIf(\$[\${FIELDQTY(VFC_KV,=)} < 2]?{$skipKv})\n";
+        $c .= " same => n,GotoIf(\$[\"\${CUT(VFC_KV,=,1)}\" = \"_cid_name\"]?{$setCid})\n";
+        $c .= " same => n,GotoIf(\$[\"\${CUT(VFC_KV,=,1)}\" = \"_cdr_tag\"]?{$setCdr}:{$skipKv})\n";
+        $c .= " same => n({$setCid}),Set(VFC_CID_NAME=\${CUT(VFC_KV,=,2-)})\n";
+        $c .= " same => n,Goto({$skipKv})\n";
+        $c .= " same => n({$setCdr}),Set(VFC_CDR_TAG=\${CUT(VFC_KV,=,2-)})\n";
+        $c .= " same => n({$skipKv}),Set(VFC_I=\$[\${VFC_I} + 1])\n";
+        $c .= " same => n,EndWhile()\n";
+        if ($nameTpl !== '') {
+            $skipName = 'vf_cid_skip_' . (++$uid);
+            $c .= " same => n,GotoIf(\$[\${LEN(\${VFC_CID_NAME})} = 0]?{$skipName})\n";
+            if ($mode === 'prefix') {
+                $c .= " same => n,Set(CALLERID(name)=\${VFC_CID_NAME} \${CALLERID(name)})\n";
+            } else {
+                $c .= " same => n,Set(CALLERID(name)=\${VFC_CID_NAME})\n";
+            }
+            $c .= " same => n({$skipName}),NoOp()\n";
+        }
+        if ($cdrTag !== '') {
+            $skipTag = 'vf_cdr_skip_' . (++$uid);
+            $c .= " same => n,GotoIf(\$[\${LEN(\${VFC_CDR_TAG})} = 0]?{$skipTag})\n";
+            $c .= " same => n,Set(CDR(userfield)=\${VFC_CDR_TAG})\n";
+            $c .= " same => n({$skipTag}),NoOp()\n";
+        }
+        return $c;
+    }
+
+    /**
+     * Emit loopback TTS synthesis+cache call and play every chunk via Playback or Background
+     * using `GotoIf` skip labels and an isolated `VFC_TTS_FILES` register.
      *
      * @param array<string, mixed> $data
      * @param list<string> $flowVars
@@ -553,22 +616,30 @@ final class VisualIvrFlowCompiler
         array $data,
         array $flowVars,
         string $execToken,
-        bool $interruptible
+        bool $interruptible,
+        int &$uid
     ): string {
         $app = $interruptible ? 'Background' : 'Playback';
-        $c = self::buildLoopbackCall($flowId, $versionNum, $nid, 'tts', $flowVars, $execToken, 8);
-        // Loopback returns `ok|_tts_files=custom/vivr/a&custom/vivr/b` (Asterisk '&' plays multiple files sequentially!).
-        $c .= " same => n,ExecIf(\$[\${LEN(\${VF__tts_files})} > 0]?{$app}(\${VF__tts_files}))\n";
+        $skipTts = 'vf_tts_skip_' . (++$uid);
+        $c  = " same => n,Set(VFC_TTS_FILES=)\n";
+        $c .= self::buildLoopbackPost($flowId, $versionNum, $nid, 'tts', $flowVars, $execToken, 8);
+        $c .= " same => n,GotoIf(\$[\"\${VFC_STATUS}\" != \"ok\" | \${FIELDQTY(VFC_RAW,|)} < 2]?{$skipTts})\n";
+        $c .= " same => n,Set(VFC_KV=\${CUT(VFC_RAW,|,2)})\n";
+        $c .= " same => n,GotoIf(\$[\"\${CUT(VFC_KV,=,1)}\" != \"_tts_files\"]?{$skipTts})\n";
+        $c .= " same => n,Set(VFC_TTS_FILES=\${CUT(VFC_KV,=,2-)})\n";
+        $c .= " same => n,GotoIf(\$[\${LEN(\${VFC_TTS_FILES})} = 0]?{$skipTts})\n";
+        $c .= " same => n,{$app}(\${VFC_TTS_FILES})\n";
+        $c .= " same => n({$skipTts}),NoOp()\n";
         return $c;
     }
 
     /**
-     * Emit hardened loopback HTTP POST call to `/api/plugins/visual-ivr/exec` and unpack returned
-     * `status|KEY=VALUE|...` pairs into `VF_<KEY>` channel variables.
+     * Emit hardened loopback HTTP POST call to `/api/plugins/visual-ivr/exec` storing
+     * `VFC_RAW` and `VFC_STATUS`.
      *
      * @param list<string> $flowVars
      */
-    private static function buildLoopbackCall(
+    private static function buildLoopbackPost(
         int $flowId,
         int $versionNum,
         string $nid,
@@ -586,21 +657,43 @@ final class VisualIvrFlowCompiler
         foreach (array_unique($flowVars) as $vn) {
             $safeVn = self::sanitizeVarName($vn);
             if ($safeVn !== '') {
-                $postPairs[] = 'v_' . $safeVn . '=${URIENCODE(${VF_' . $safeVn . '})}';
+                $postPairs[] = 'v_' . $safeVn . '=${URIENCODE(${VFU_' . $safeVn . '})}';
             }
         }
         $postBody = implode('&', $postPairs);
         $c  = " same => n,Set(CURLOPT(httptimeout)={$timeoutSec})\n";
         $c .= " same => n,Set(CURLOPT(userpwd)=visualivr:{$execToken})\n";
-        $c .= " same => n,Set(VF_RAW=\${CURL(http://127.0.0.1/api/plugins/visual-ivr/exec,{$postBody})})\n";
+        $c .= " same => n,Set(VFC_RAW=\${CURL(http://127.0.0.1/api/plugins/visual-ivr/exec,{$postBody})})\n";
         $c .= " same => n,Set(CURLOPT(userpwd)=)\n";
-        $c .= " same => n,Set(VF_STATUS=\${CUT(VF_RAW,|,1)})\n";
-        $c .= " same => n,Set(VF_CNT=\${FIELDQTY(VF_RAW,|)})\n";
-        $c .= " same => n,Set(VF_I=2)\n";
-        $c .= " same => n,While(\$[\${VF_I} <= \${VF_CNT}])\n";
-        $c .= " same => n,Set(VF_KV=\${CUT(VF_RAW,|,\${VF_I})})\n";
-        $c .= " same => n,Set(VF_\${CUT(VF_KV,=,1)}=\${CUT(VF_KV,=,2-)})\n";
-        $c .= " same => n,Set(VF_I=\$[\${VF_I} + 1])\n";
+        $c .= " same => n,Set(VFC_STATUS=\${CUT(VFC_RAW,|,1)})\n";
+        return $c;
+    }
+
+    /**
+     * Emit loopback HTTP POST and unpack returned `KEY=VALUE` pairs strictly into `VFU_<KEY>`
+     * user channel variables (completely isolated from `VFC_*` compiler registers).
+     *
+     * @param list<string> $flowVars
+     */
+    private static function buildLoopbackCall(
+        int $flowId,
+        int $versionNum,
+        string $nid,
+        string $op,
+        array $flowVars,
+        string $execToken,
+        int $timeoutSec,
+        int &$uid
+    ): string {
+        $skipKv = 'vf_kv_' . (++$uid);
+        $c  = self::buildLoopbackPost($flowId, $versionNum, $nid, $op, $flowVars, $execToken, $timeoutSec);
+        $c .= " same => n,Set(VFC_CNT=\${FIELDQTY(VFC_RAW,|)})\n";
+        $c .= " same => n,Set(VFC_I=2)\n";
+        $c .= " same => n,While(\$[\${VFC_I} <= \${VFC_CNT}])\n";
+        $c .= " same => n,Set(VFC_KV=\${CUT(VFC_RAW,|,\${VFC_I})})\n";
+        $c .= " same => n,GotoIf(\$[\${FIELDQTY(VFC_KV,=)} < 2]?{$skipKv})\n";
+        $c .= " same => n,Set(VFU_\${CUT(VFC_KV,=,1)}=\${CUT(VFC_KV,=,2-)})\n";
+        $c .= " same => n({$skipKv}),Set(VFC_I=\$[\${VFC_I} + 1])\n";
         $c .= " same => n,EndWhile()\n";
         return $c;
     }
@@ -667,7 +760,7 @@ final class VisualIvrFlowCompiler
         $trim = trim($raw);
         if (preg_match('/^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/', $trim, $m) === 1
             || preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)$/', $trim, $m) === 1) {
-            return '${FILTER(0-9,${VF_' . self::sanitizeVarName($m[1]) . '})}';
+            return '${FILTER(0-9,${VFU_' . self::sanitizeVarName($m[1]) . '})}';
         }
         return preg_replace('/[^0-9+*#]/', '', $trim) ?? '';
     }

@@ -56,10 +56,10 @@ echo uiPageHeader('fab fa-telegram', 'Telegram Inbox');
                 <span class="inbox-record-dot" aria-hidden="true"></span>
                 <span id="tg-record-status" class="inbox-record-time"></span>
                 <div class="inbox-record-actions">
-                    <button type="button" class="btn btn-secondary btn-sm" id="tg-record-cancel" data-tip="Cancel recording" aria-label="Cancel recording">
+                    <button type="button" class="btn btn-secondary btn-sm btn-icon" id="tg-record-cancel" data-tip="Cancel recording" aria-label="Cancel recording">
                         <i class="fas fa-times"></i>
                     </button>
-                    <button type="button" class="btn btn-danger btn-sm" id="tg-record-stop" data-tip="Stop and attach" aria-label="Stop and attach">
+                    <button type="button" class="btn btn-danger btn-sm btn-icon" id="tg-record-stop" data-tip="Stop and attach" aria-label="Stop and attach">
                         <i class="fas fa-stop"></i>
                     </button>
                 </div>

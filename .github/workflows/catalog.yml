@@ -140,6 +140,7 @@ jobs:
           php plugins/community/auto-dialer/tests/database.php
           php plugins/community/auto-dialer/tests/parser_and_security_test.php
           node --check plugins/community/operator-panel/public/operator-panel.js
+          node --test plugins/community/operator-panel/tests/ui.test.mjs
           php plugins/community/operator-panel/tests/parsers.php
           php plugins/community/operator-panel/tests/actions.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/operator-panel/tests/actions_flow.php

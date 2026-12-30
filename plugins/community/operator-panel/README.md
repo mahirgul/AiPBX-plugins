@@ -5,6 +5,8 @@ One screen with the whole PBX for a receptionist or supervisor, in the tradition
 It is not the operator card on the call-center agent page (favourites to transfer to); that one is part of the core.
 
 - **Extensions as tiles**, in groups you define. Each tile shows its state: free, ringing (blinking), dialing, in a call, do not disturb or offline. A tile in a call also shows the other party and a live call timer, along with which devices are registered (desk phone, browser, mobile) and whether the agent is paused in a queue (with the reason).
+- **Favorites pinned at the top**: extensions starred in **Contacts** (or directly from the star button on a tile) appear in a dedicated **Favorites** section above all groups, per signed-in user.
+- **One-click calling from every tile**: click the phone button on any tile to dial immediately via the portal WebPhone (or desk phone in SIP mode), plus video call when enabled and one-click transfer/consult during an active WebPhone call.
 - **Queues**: callers waiting, with their number and wait time (red after 60 s). It also shows ready/total agents, answered and abandoned calls, and each agent's state.
 - **Parked calls**: slot, caller, who parked it and time parked.
 - **Conference rooms**: who is in each room, and who is muted.

@@ -138,6 +138,51 @@ final class OperatorPanel
         return $state;
     }
 
+    /**
+     * Extensions starred by $userId in Contacts & Favorites (sys_user_favorites).
+     * Applied per-request after the shared state() cache so operators never share favorites.
+     *
+     * @return list<string>
+     */
+    public static function favoriteExtensionsForUser(int $userId): array
+    {
+        if ($userId <= 0 || !function_exists('getDB')) {
+            return [];
+        }
+        try {
+            $st = getDB()->prepare(
+                "SELECT u.extension
+                   FROM sys_user_favorites f
+                   INNER JOIN sys_users u ON u.id = f.target_user_id
+                  WHERE f.user_id = ?
+                    AND u.is_active = 1
+                    AND u.extension IS NOT NULL
+                    AND u.extension <> ''"
+            );
+            $st->execute([$userId]);
+            return array_values(array_map('strval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []));
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
+     * Marks each extension in $state with `favorite` according to $favoriteExts. Pure.
+     *
+     * @param list<string> $favoriteExts
+     */
+    public static function applyUserFavorites(array $state, array $favoriteExts): array
+    {
+        $favMap = array_fill_keys(array_map('strval', $favoriteExts), true);
+        if (is_array($state['extensions'] ?? null)) {
+            foreach ($state['extensions'] as &$extRow) {
+                $extRow['favorite'] = isset($favMap[(string) ($extRow['ext'] ?? '')]);
+            }
+            unset($extRow);
+        }
+        return $state;
+    }
+
     // ------------------------------------------------------------------ live state
 
     /** The cached picture, or a fresh one. Never throws. */
@@ -198,7 +243,7 @@ final class OperatorPanel
         $raw = ['asterisk' => true];
 
         $raw['users'] = $db->query(
-            "SELECT extension, full_name, dnd_enabled FROM sys_users
+            "SELECT id, extension, full_name, dnd_enabled FROM sys_users
               WHERE extension IS NOT NULL AND extension <> '' AND is_active = 1
                 AND COALESCE(extension_type, 'sip') <> 'fax'
               ORDER BY CAST(extension AS UNSIGNED), extension"
@@ -271,6 +316,7 @@ final class OperatorPanel
                 $call['other_name'] = $names[$call['other']];
             }
             $extensions[] = [
+                'user_id' => isset($u['id']) ? (int) $u['id'] : 0,
                 'ext' => $ext,
                 'name' => (string) ($u['full_name'] ?? ''),
                 'state' => self::extensionState($ext, $endpoints, $call, $dnd, !empty($raw['asterisk'])),
@@ -281,6 +327,7 @@ final class OperatorPanel
                 'paused' => !empty($agent[$ext]['paused']),
                 'pause_reason' => (string) ($agent[$ext]['reason'] ?? ''),
                 'queues' => (int) ($agent[$ext]['queues'] ?? 0),
+                'favorite' => false,
             ];
         }
 

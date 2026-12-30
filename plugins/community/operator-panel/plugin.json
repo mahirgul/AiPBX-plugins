@@ -7,19 +7,19 @@
         "tr": "Operatör Paneli",
         "de": "Operator-Panel"
     },
-    "version": "0.3.1",
+    "version": "0.3.2",
     "requires_aipbx": "1.84.0",
     "author": "soymgomez",
     "author_url": "https://github.com/mahirgul/AiPBX-plugins/tree/main/plugins/community/operator-panel",
     "type": "community",
     "category": "integration",
     "icon": "fas fa-table-cells",
-    "description": "Operator overview on one screen: every extension as a live tile (free, ringing, in a call, DND, offline) with the other party and call time, plus queues with waiting callers and agents, parked calls, conference rooms and trunks. From a tile: hang up, transfer (also by dragging onto another extension) and listen, whisper or barge in.",
+    "description": "Operator overview on one screen: every extension as a live tile (free, ringing, in a call, DND, offline) with favorites pinned at the top, one-click calling from each tile, plus queues, parked calls, conference rooms and trunks. From a tile: call, hang up, transfer (also by dragging onto another extension) and listen, whisper or barge in.",
     "description_i18n": {
-        "en": "Operator overview on one screen: every extension as a live tile (free, ringing, in a call, DND, offline) with the other party and call time, plus queues with waiting callers and agents, parked calls, conference rooms and trunks. From a tile: hang up, transfer (also by dragging onto another extension) and listen, whisper or barge in.",
-        "es": "Vista de conjunto para el operador en una sola pantalla: cada extensión como un botón en vivo (libre, sonando, en llamada, no molestar, desconectada) con el interlocutor y el tiempo de llamada, además de colas con llamadas en espera y agentes, llamadas aparcadas, salas de conferencia y troncales. Desde cada botón: colgar, transferir (también arrastrando a otra extensión) y escuchar, susurrar o intervenir.",
-        "tr": "Operatör için tek ekranda genel görünüm: her dahili canlı bir düğme olarak (boş, çalıyor, görüşmede, rahatsız etmeyin, çevrimdışı) karşı taraf ve görüşme süresiyle; ayrıca bekleyen arayanlar ve temsilcilerle kuyruklar, park edilen çağrılar, konferans odaları ve hatlar. Her düğmeden: kapat, aktar (başka bir dahilinin üzerine sürükleyerek de) ve dinle, fısılda veya araya gir.",
-        "de": "Überblick für die Vermittlung auf einem Bildschirm: jede Nebenstelle als Live-Kachel (frei, klingelt, im Gespräch, nicht stören, offline) mit Gesprächspartner und Gesprächsdauer, dazu Warteschlangen mit wartenden Anrufern und Agenten, geparkte Anrufe, Konferenzräume und Amtsleitungen. Von jeder Kachel aus: auflegen, weiterleiten (auch per Ziehen auf eine andere Nebenstelle) und mithören, flüstern oder aufschalten."
+        "en": "Operator overview on one screen: every extension as a live tile (free, ringing, in a call, DND, offline) with favorites pinned at the top, one-click calling from each tile, plus queues, parked calls, conference rooms and trunks. From a tile: call, hang up, transfer (also by dragging onto another extension) and listen, whisper or barge in.",
+        "es": "Vista de conjunto para el operador en una sola pantalla: cada extensión como un botón en vivo (libre, sonando, en llamada, no molestar, desconectada) con favoritos arriba y llamada con un clic desde la tarjeta, además de colas, llamadas aparcadas, salas de conferencia y troncales. Desde cada botón: llamar, colgar, transferir (también arrastrando a otra extensión) y escuchar, susurrar o intervenir.",
+        "tr": "Operatör için tek ekranda genel görünüm: her dahili canlı bir kart olarak (boş, çalıyor, görüşmede, rahatsız etmeyin, çevrimdışı), favori aboneler en üstte ve kart üzerinden tek tıkla arama; ayrıca kuyruklar, park edilen çağrılar, konferans odaları ve hatlar. Her karttan: ara, kapat, aktar (başka bir dahilinin üzerine sürükleyerek de) ve dinle, fısılda veya araya gir.",
+        "de": "Überblick für die Vermittlung auf einem Bildschirm: jede Nebenstelle als Live-Kachel (frei, klingelt, im Gespräch, nicht stören, offline) mit Favoriten ganz oben und Ein-Klick-Anruf direkt von der Kachel, dazu Warteschlangen, geparkte Anrufe, Konferenzräume und Amtsleitungen. Von jeder Kachel aus: anrufen, auflegen, weiterleiten (auch per Ziehen auf eine andere Nebenstelle) und mithören, flüstern oder aufschalten."
     },
     "scopes": [],
     "hooks": {

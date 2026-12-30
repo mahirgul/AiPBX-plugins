@@ -34,6 +34,11 @@ return static function (string $slug, array $settings, array $user): array {
     }
 
     $state = OperatorPanel::scopeStateForUser(OperatorPanel::state($settings), $user);
+    $userId = (int) ($user['id'] ?? 0);
+    $state = OperatorPanel::applyUserFavorites(
+        $state,
+        $userId > 0 ? OperatorPanel::favoriteExtensionsForUser($userId) : []
+    );
     foreach (['queues' => 'show_queues', 'parking' => 'show_parking', 'conferences' => 'show_conferences', 'trunks' => 'show_trunks'] as $part => $key) {
         if (($settings[$key] ?? '1') !== '1') {
             $state[$part] = null;

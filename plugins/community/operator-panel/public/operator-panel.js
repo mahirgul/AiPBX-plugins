@@ -39,7 +39,12 @@
     const preview = root.dataset.preview === '1';
     const canControl = root.dataset.canControl === '1';
     const canListen = root.dataset.canListen === '1';
+    const canFavorite = root.dataset.canFavorite === '1';
     const myExt = root.dataset.myExt || '';
+    const canDial = () => typeof window.headerPhoneMakeCall === 'function' || preview;
+    const videoAllowed = () => typeof window.headerVideoAllowed === 'function' && window.headerVideoAllowed();
+    const ownInCall = () => typeof window.headerPhoneCanTransfer === 'function' && window.headerPhoneCanTransfer();
+    const canConsult = () => typeof window.headerConsultStart === 'function';
     const fmt = (s, a, b) => String(s || '')
         .replace('%1', () => String(a))
         .replace('%2', () => (b === undefined ? '' : String(b)));
@@ -120,6 +125,66 @@
         return filter === 'all' || bucket(x.state) === filter;
     }
 
+    function dialExtension(ext, withVideo) {
+        if (!ext) return;
+        if (preview) {
+            toast(W.preview_only + ' ' + (withVideo ? (W.video_call || 'Video') : (W.call || 'Call')) + ': ' + ext, true);
+            return;
+        }
+        const input = document.getElementById('header-quick-dial-input');
+        if (input) input.value = ext;
+        if (typeof window.headerPhoneMakeCall === 'function') {
+            window.headerPhoneMakeCall(!!withVideo);
+        } else {
+            toast(W.call_unavailable || W.err_failed, false);
+        }
+    }
+
+    async function toggleFavorite(x, btn) {
+        if (!x || !x.user_id) return;
+        if (preview) {
+            x.favorite = !x.favorite;
+            render();
+            return;
+        }
+        if (btn) btn.disabled = true;
+        try {
+            const body = new FormData();
+            body.append('csrf_token', root.dataset.csrf || window.CSRF_TOKEN || '');
+            body.append('action', 'toggle_favorite');
+            body.append('target_user_id', String(x.user_id));
+            const res = await fetch('/api/contacts_presence.php', { method: 'POST', body, credentials: 'same-origin' });
+            const json = await res.json();
+            if (!json || !json.success) {
+                toast((json && json.error) || W.err_failed, false);
+                return;
+            }
+            const nextFav = !!json.is_favorite;
+            x.favorite = nextFav;
+            if (state && Array.isArray(state.extensions)) {
+                const match = state.extensions.find((e) => e.ext === x.ext);
+                if (match) match.favorite = nextFav;
+            }
+            render();
+        } catch (_) {
+            toast(W.err_network || W.err_failed, false);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    function callActionBtn(kind, ext, iconName, tip, extraCls) {
+        const b = el('button', 'opp-call-btn' + (extraCls ? ' ' + extraCls : ''));
+        b.type = 'button';
+        b.draggable = false;
+        b.dataset.oppCall = kind;
+        b.dataset.ext = ext;
+        b.setAttribute('data-tip', tip);
+        b.setAttribute('aria-label', tip + ' — ' + ext);
+        b.appendChild(icon(iconName));
+        return b;
+    }
+
     // ------------------------------------------------------------ extension tiles
     function tileFor(x) {
         let t = tiles.get(x.ext);
@@ -130,15 +195,26 @@
         }
         // Rebuild the inside only when what it shows changed (timers keep ticking either way).
         t.oppData = x;   // the menu and drag read the latest picture of this extension
-        const sig = JSON.stringify([x.state, x.name, x.dnd, x.devices, x.call && [x.call.id, x.call.dir, x.call.other, x.call.other_name, x.call.state, x.call.where],
-            x.calls, x.paused, x.pause_reason]);
+        const dialReady = canDial() && x.ext !== myExt;
+        const inOwnCall = dialReady && ownInCall();
+        const vidReady = dialReady && !inOwnCall && videoAllowed();
+        const consultReady = inOwnCall && canConsult();
+        const favReady = (canFavorite || preview) && Number(x.user_id) > 0 && x.ext !== myExt;
+        const sig = JSON.stringify([
+            x.state, x.name, x.dnd, x.devices, !!x.favorite, favReady, dialReady, inOwnCall, vidReady, consultReady,
+            x.call && [x.call.id, x.call.dir, x.call.other, x.call.other_name, x.call.state, x.call.where],
+            x.calls, x.paused, x.pause_reason,
+        ]);
         if (t.dataset.sig === sig) {
             const tm = t.querySelector('.opp-timer');
             if (tm && x.call) tm.dataset.base = String(x.call.duration);
             return t;
         }
         t.dataset.sig = sig;
-        t.className = 'opp-tile opp-' + x.state + (x.dnd ? ' opp-has-dnd' : '') + (x.paused ? ' opp-is-paused' : '');
+        t.className = 'opp-tile opp-' + x.state
+            + (x.dnd ? ' opp-has-dnd' : '')
+            + (x.paused ? ' opp-is-paused' : '')
+            + (x.favorite ? ' opp-is-fav' : '');
         t.textContent = '';
 
         const head = el('div', 'opp-tile-head');
@@ -150,12 +226,27 @@
         if (x.devices.webrtc) dev.appendChild(icon('fa-globe', 'WebRTC'));
         if (x.devices.mobile) dev.appendChild(icon('fa-mobile-screen', 'Mobile'));
         head.appendChild(dev);
+        if (favReady) {
+            const isFav = !!x.favorite;
+            const favTip = isFav ? (W.favorite_remove || 'Remove from favorites') : (W.favorite_add || 'Add to favorites');
+            const star = el('button', 'opp-star' + (isFav ? ' is-favorite' : ''));
+            star.type = 'button';
+            star.draggable = false;
+            star.setAttribute('aria-pressed', isFav ? 'true' : 'false');
+            star.setAttribute('data-tip', favTip);
+            star.setAttribute('aria-label', favTip + ' — ' + x.ext);
+            const starIco = el('i', (isFav ? 'fas' : 'far') + ' fa-star');
+            starIco.setAttribute('aria-hidden', 'true');
+            star.appendChild(starIco);
+            head.appendChild(star);
+        }
         if (x.call && actionsFor(x).length) {
             const b = el('button', 'opp-act');
             b.type = 'button';
+            b.draggable = false;
             b.setAttribute('aria-haspopup', 'menu');
             b.setAttribute('aria-label', W.actions + ' — ' + x.ext);
-            b.title = W.actions;
+            b.setAttribute('data-tip', W.actions);
             b.appendChild(icon('fa-ellipsis-vertical'));
             head.appendChild(b);
         }
@@ -194,6 +285,23 @@
             if (x.paused) tags.appendChild(el('span', 'opp-tag opp-tag-pause', W.paused + (x.pause_reason ? ': ' + x.pause_reason : '')));
             t.appendChild(tags);
         }
+
+        if (dialReady) {
+            const acts = el('div', 'opp-tile-actions');
+            if (inOwnCall) {
+                acts.appendChild(callActionBtn('own-transfer', x.ext, 'fa-exchange-alt', W.call_transfer || W.transfer_go || 'Transfer', 'is-transfer'));
+                if (consultReady) {
+                    acts.appendChild(callActionBtn('own-consult', x.ext, 'fa-people-arrows', W.consult || 'Consult', 'is-consult'));
+                }
+            } else {
+                acts.appendChild(callActionBtn('call', x.ext, 'fa-phone', W.call || 'Call', ''));
+                if (vidReady) {
+                    acts.appendChild(callActionBtn('video', x.ext, 'fa-video', W.video_call || 'Video call', 'opp-call-video'));
+                }
+            }
+            t.appendChild(acts);
+        }
+
         t.setAttribute('aria-label', x.ext + ' ' + (x.name || '') + ', ' + (W[x.state] || x.state));
         const canDrag = canControl && transferable(x);
         t.draggable = canDrag;
@@ -203,26 +311,40 @@
         return t;
     }
 
+    function appendGroupSection(frag, title, list, isFavSection) {
+        if (!list.length) return 0;
+        const box = el('section', 'card opp-group' + (isFavSection ? ' opp-group-favorites' : ''));
+        const head = el('div', 'opp-group-head');
+        if (isFavSection) {
+            const starIco = el('i', 'fas fa-star opp-fav-section-ico');
+            starIco.setAttribute('aria-hidden', 'true');
+            head.appendChild(starIco);
+        }
+        head.appendChild(el('span', 'opp-group-name', title));
+        const busyCount = list.filter((x) => bucket(x.state) === 'busy').length;
+        head.appendChild(el('span', 'opp-group-meta', list.length + (busyCount ? ' · ' + busyCount + ' ' + (W.busy || '').toLowerCase() : '')));
+        box.appendChild(head);
+        const grid = el('div', 'opp-grid');
+        grid.setAttribute('role', 'list');
+        list.forEach((x) => grid.appendChild(tileFor(x)));
+        box.appendChild(grid);
+        frag.appendChild(box);
+        return list.length;
+    }
+
     function drawGroups() {
         const byExt = new Map(state.extensions.map((x) => [x.ext, x]));
         const frag = document.createDocumentFragment();
         let shown = 0;
+        const favList = state.extensions.filter((x) => x.favorite && matches(x));
+        const favSet = new Set(favList.map((x) => x.ext));
+        if (favList.length) {
+            shown += appendGroupSection(frag, W.favorites || 'Favorites', favList, true);
+        }
         const many = state.groups.length > 1;
         state.groups.forEach((g) => {
-            const list = g.exts.map((e) => byExt.get(e)).filter((x) => x && matches(x));
-            if (!list.length) return;
-            shown += list.length;
-            const box = el('section', 'card opp-group');
-            const head = el('div', 'opp-group-head');
-            head.appendChild(el('span', 'opp-group-name', g.name || (many ? W.other : W.extensions)));
-            const busy = list.filter((x) => bucket(x.state) === 'busy').length;
-            head.appendChild(el('span', 'opp-group-meta', list.length + (busy ? ' · ' + busy + ' ' + (W.busy || '').toLowerCase() : '')));
-            box.appendChild(head);
-            const grid = el('div', 'opp-grid');
-            grid.setAttribute('role', 'list');
-            list.forEach((x) => grid.appendChild(tileFor(x)));
-            box.appendChild(grid);
-            frag.appendChild(box);
+            const list = g.exts.map((e) => byExt.get(e)).filter((x) => x && !favSet.has(x.ext) && matches(x));
+            shown += appendGroupSection(frag, g.name || (many ? W.other : W.extensions), list, false);
         });
         if (!shown) frag.appendChild(el('div', 'card opp-empty', W.nothing));
         groupsEl.replaceChildren(frag);
@@ -559,8 +681,31 @@
             });
     }
 
-    // Opening: the ⋮ button, or a click anywhere on a tile with a call.
+    // Opening: star toggles favorite, call button dials immediately, ⋮ or tile body opens call actions.
     groupsEl.addEventListener('click', (ev) => {
+        const starBtn = ev.target.closest('button.opp-star');
+        if (starBtn) {
+            ev.stopPropagation();
+            const tile = starBtn.closest('.opp-tile');
+            if (tile && tile.oppData) toggleFavorite(tile.oppData, starBtn);
+            return;
+        }
+        const callBtn = ev.target.closest('button.opp-call-btn');
+        if (callBtn) {
+            ev.stopPropagation();
+            const mode = callBtn.dataset.oppCall;
+            const ext = callBtn.dataset.ext || '';
+            if (mode === 'call') {
+                dialExtension(ext, false);
+            } else if (mode === 'video') {
+                dialExtension(ext, true);
+            } else if (mode === 'own-transfer' && typeof window.headerPhoneTransfer === 'function') {
+                window.headerPhoneTransfer(ext);
+            } else if (mode === 'own-consult' && typeof window.headerConsultStart === 'function') {
+                window.headerConsultStart(ext);
+            }
+            return;
+        }
         const tile = ev.target.closest('.opp-tile');
         if (!tile || !tile.classList.contains('opp-actionable')) return;
         const btn = ev.target.closest('.opp-act');
@@ -690,6 +835,7 @@
         root.classList.toggle('opp-compact', compactEl.checked);
     });
     onDoc('visibilitychange', () => { if (!document.hidden) poll(); });
+    onDoc('phone:callstate', () => { if (state) render(); });
     onDoc('tabchange', (e) => { if (e.detail === 'opp-live') setTimeout(poll, 0); });   // back to the Panel tab of the admin page
 
     // Tests and the preview hand a picture in directly.

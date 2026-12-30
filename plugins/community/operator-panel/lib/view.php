@@ -12,6 +12,9 @@ return static function (array $settings, array $user, string $csrfToken, array $
     $canControl = OperatorPanelActions::may($user, $settings, 'control');
     $myExt = (string) OperatorPanelActions::cleanExt($user['extension'] ?? '');
     $canListen = $myExt !== '' && OperatorPanelActions::may($user, $settings, 'listen');
+    $roles = OperatorPanel::rolesOf($user);
+    $canFavorite = (!in_array('read_only_admin', $roles, true) || in_array('admin', $roles, true))
+        && (!function_exists('hasModulePermission') || hasModulePermission('my_phone', 'edit'));
     $refresh = max(1, min(30, (int) ($settings['refresh_seconds'] ?? 2)));
     $asset = static fn(string $f): string => '/api/plugins/operator-panel/' . $f . '?v=' . (int) @filemtime(dirname(__DIR__) . '/public/' . $f);
     ob_start();
@@ -23,6 +26,7 @@ return static function (array $settings, array $user, string $csrfToken, array $
      data-refresh="<?= $refresh ?>"
      data-can-control="<?= $canControl ? '1' : '0' ?>"
      data-can-listen="<?= $canListen ? '1' : '0' ?>"
+     data-can-favorite="<?= $canFavorite ? '1' : '0' ?>"
      data-my-ext="<?= $h($myExt) ?>"
      data-words="<?= $h(json_encode($words, JSON_UNESCAPED_UNICODE)) ?>">
     <div class="opp-toolbar">

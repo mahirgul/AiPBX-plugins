@@ -86,6 +86,18 @@ $check('groups from setting', array_map(static fn($g) => [$g['name'], count($g['
 $check('no group setting: one block', OperatorPanel::groups('', ['1', '2']), [['name' => '', 'exts' => ['1', '2']]]);
 $check('junk group lines ignored', OperatorPanel::groups("nonsense\n: 1\nA: 999", ['1']), [['name' => '', 'exts' => ['1']]]);
 
+// per-user favorites applied cleanly after build/cache
+$withFavs = OperatorPanel::applyUserFavorites($s, ['204', '401']);
+$favExts = array_values(array_map(static fn($e) => $e['ext'], array_filter($withFavs['extensions'], static fn($e) => !empty($e['favorite']))));
+$check('applyUserFavorites marks only matching extensions', $favExts, ['204', '401']);
+$check('original cached state stays unmodified', array_values(array_filter($s['extensions'], static fn($e) => !empty($e['favorite']))), []);
+
+// user_id forwarded when present in sys_users rows
+$rawWithId = $raw;
+$rawWithId['users'][0]['id'] = 42;
+$sWithId = OperatorPanel::build($rawWithId, []);
+$check('user_id preserved for favorite toggle', $sWithId['extensions'][0]['user_id'], 42);
+
 // Asterisk down: nothing claims to be free
 $down = OperatorPanel::build(['asterisk' => false, 'users' => $raw['users']], []);
 $check('Asterisk down → unknown, not offline or free', array_unique(array_column($down['extensions'], 'state')), ['unknown']);

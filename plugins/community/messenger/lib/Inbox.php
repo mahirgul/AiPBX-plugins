@@ -386,6 +386,8 @@ final class MessengerInbox
         $media = null;
         $mediaData = '';
         $filename = '';
+        $uploadPath = '';
+        $tempUploadPath = null;
         if ($type === 'text' && ($text === '' || mb_strlen($text) > 2000)) {
             throw new MessengerError('Enter a message of up to 2000 characters.');
         }
@@ -408,109 +410,138 @@ final class MessengerInbox
                 throw new MessengerError('Unsupported attachment.');
             }
             $mediaData = $data;
+            $uploadPath = (string) $upload['tmp_name'];
+            if ($media['type'] === 'audio') {
+                $prepared = PluginInboxAudioHelper::prepareOutboundAudio(
+                    $uploadPath,
+                    $data,
+                    $media['mime'],
+                    'mp4_aac',
+                    MessengerClient::MAX_MEDIA
+                );
+                if (isset($prepared['error'])) {
+                    throw new MessengerError($prepared['error']);
+                }
+                $uploadPath = (string) $prepared['path'];
+                if (!empty($prepared['temp'])) {
+                    $tempUploadPath = $uploadPath;
+                }
+                $mediaData = (string) $prepared['bytes'];
+                $media = [
+                    'mime'      => (string) $prepared['mime'],
+                    'type'      => 'audio',
+                    'extension' => (string) $prepared['extension'],
+                ];
+            }
             $filename = self::filename((string) ($upload['name'] ?? ''), $media['extension']);
         } elseif ($type !== 'text') {
             throw new MessengerError('Unsupported message type.');
         }
 
-        $job = $this->transaction(function () use ($user, $conversation, $request, $type, $text, $media, $mediaData, $filename, $tag): array {
-            $prior = $this->row('SELECT conversation_id,sender_user_id FROM plg_msg_messages WHERE request_id=?', [$request]);
-            if ($prior) {
-                if ((int) $prior['sender_user_id'] !== $user || ($conversation && (int) $prior['conversation_id'] !== $conversation)
-                    || !$this->thread($user, (int) $prior['conversation_id'])) {
+        try {
+            $job = $this->transaction(function () use ($user, $conversation, $request, $type, $text, $media, $mediaData, $filename, $tag): array {
+                $prior = $this->row('SELECT conversation_id,sender_user_id FROM plg_msg_messages WHERE request_id=?', [$request]);
+                if ($prior) {
+                    if ((int) $prior['sender_user_id'] !== $user || ($conversation && (int) $prior['conversation_id'] !== $conversation)
+                        || !$this->thread($user, (int) $prior['conversation_id'])) {
+                        throw new MessengerConflict('This send reference was already used.');
+                    }
+                    return ['duplicate' => true, 'conversation' => (int) $prior['conversation_id']];
+                }
+
+                $thread = $this->thread($user, $conversation, true);
+                if (!$thread || $thread['status'] !== 'assigned' || (int) $thread['assigned_user_id'] !== $user) {
+                    throw new MessengerConflict('Claim the conversation before sending.');
+                }
+                $id = (int) $thread['id'];
+                $reserved = $this->row('SELECT conversation_id,sender_user_id FROM plg_msg_messages WHERE request_id=? FOR UPDATE', [$request]);
+                if ($reserved) {
+                    if ((int) $reserved['conversation_id'] === $id && (int) $reserved['sender_user_id'] === $user) {
+                        return ['duplicate' => true, 'conversation' => $id];
+                    }
                     throw new MessengerConflict('This send reference was already used.');
                 }
-                return ['duplicate' => true, 'conversation' => (int) $prior['conversation_id']];
+                if ($this->pending($id)) {
+                    throw new MessengerConflict('Another send is in progress.');
+                }
+                if ($type !== 'tag' && empty($thread['window_open'])) {
+                    throw new MessengerConflict('The 24-hour reply window is closed. Select a Meta message tag.');
+                }
+                $preview = $type === 'tag' ? '[' . $tag . '] ' . $text : ($text !== '' ? $text : $filename);
+                $rev = $this->revision();
+                $now = gmdate('Y-m-d H:i:s');
+                $this->query("INSERT INTO plg_msg_messages (conversation_id,request_id,direction,sender_user_id,msg_type,body,media_mime,media_data,filename,msg_status,created_at,revision)
+                    VALUES (?,?,'out',?,?,?,?,?,?,'queued',?,?)",
+                    [$id, $request, $user, $media['type'] ?? 'text', $text, $media['mime'] ?? '', $media ? $mediaData : null, $filename, $now, $rev]);
+                $message = (int) $this->db->lastInsertId();
+                $this->query('UPDATE plg_msg_conversations SET last_message_at=UTC_TIMESTAMP(),last_preview=?,unread_count=0,revision=? WHERE id=?',
+                    [mb_substr($preview, 0, 240), $rev, $id]);
+                return [
+                    'duplicate'    => false,
+                    'conversation' => $id,
+                    'page_id'      => $thread['page_id'],
+                    'psid'         => $thread['customer_psid'],
+                    'message'      => $message,
+                    'created_at'   => $now,
+                    'tag'          => $tag,
+                ];
+            });
+            if ($job['duplicate']) {
+                return $job['conversation'];
             }
 
-            $thread = $this->thread($user, $conversation, true);
-            if (!$thread || $thread['status'] !== 'assigned' || (int) $thread['assigned_user_id'] !== $user) {
-                throw new MessengerConflict('Claim the conversation before sending.');
-            }
-            $id = (int) $thread['id'];
-            $reserved = $this->row('SELECT conversation_id,sender_user_id FROM plg_msg_messages WHERE request_id=? FOR UPDATE', [$request]);
-            if ($reserved) {
-                if ((int) $reserved['conversation_id'] === $id && (int) $reserved['sender_user_id'] === $user) {
-                    return ['duplicate' => true, 'conversation' => $id];
+            $provider = null;
+            $failure = null;
+            $dispatchStarted = false;
+            try {
+                $current = $this->thread($user, $job['conversation']);
+                if (!$current || $current['status'] !== 'assigned' || (int) $current['assigned_user_id'] !== $user) {
+                    throw new MessengerError('The conversation is no longer assigned to you.');
                 }
-                throw new MessengerConflict('This send reference was already used.');
+                if ($type !== 'tag' && empty($current['window_open'])) {
+                    throw new MessengerError('The 24-hour reply window is closed. Select a Meta message tag.');
+                }
+                $dispatchStarted = true;
+                if ($media) {
+                    $provider = $api->sendMedia($job['page_id'], $job['psid'], $uploadPath, $media, $filename, $job['tag']);
+                } else {
+                    $provider = $api->sendText($job['page_id'], $job['psid'], $text, $job['tag']);
+                }
+            } catch (Throwable $e) {
+                $failure = match (true) {
+                    !$dispatchStarted => new MessengerError($e instanceof MessengerError ? $e->getMessage() : 'The message could not be prepared.'),
+                    $e instanceof MessengerError => $e,
+                    default => new MessengerUnconfirmed('Meta did not confirm the send.'),
+                };
             }
-            if ($this->pending($id)) {
-                throw new MessengerConflict('Another send is in progress.');
+
+            $this->transaction(function () use ($job, $provider, $failure): void {
+                $conv = $this->row('SELECT id,delivery_watermark,read_watermark FROM plg_msg_conversations WHERE id=? FOR UPDATE', [$job['conversation']]);
+                $status = 'failed';
+                $err = ($failure instanceof MessengerUnconfirmed ? '[unconfirmed] ' : '') . ($failure?->getMessage() ?? 'Request failed');
+                if ($provider !== null) {
+                    $err = '';
+                    $status = 'sent';
+                    if ($conv && $conv['read_watermark'] !== null && $conv['read_watermark'] >= $job['created_at']) {
+                        $status = 'read';
+                    } elseif ($conv && $conv['delivery_watermark'] !== null && $conv['delivery_watermark'] >= $job['created_at']) {
+                        $status = 'delivered';
+                    }
+                }
+                $rev = $this->revision();
+                $this->query('UPDATE plg_msg_messages SET msg_message_id=?,msg_status=?,error_detail=?,revision=? WHERE id=?',
+                    [$provider, $status, mb_substr($err, 0, 150), $rev, $job['message']]);
+                $this->query('UPDATE plg_msg_conversations SET revision=? WHERE id=?', [$rev, $job['conversation']]);
+            });
+            if ($failure) {
+                throw $failure;
             }
-            if ($type !== 'tag' && empty($thread['window_open'])) {
-                throw new MessengerConflict('The 24-hour reply window is closed. Select a Meta message tag.');
-            }
-            $preview = $type === 'tag' ? '[' . $tag . '] ' . $text : ($text !== '' ? $text : $filename);
-            $rev = $this->revision();
-            $now = gmdate('Y-m-d H:i:s');
-            $this->query("INSERT INTO plg_msg_messages (conversation_id,request_id,direction,sender_user_id,msg_type,body,media_mime,media_data,filename,msg_status,created_at,revision)
-                VALUES (?,?,'out',?,?,?,?,?,?,'queued',?,?)",
-                [$id, $request, $user, $media['type'] ?? 'text', $text, $media['mime'] ?? '', $media ? $mediaData : null, $filename, $now, $rev]);
-            $message = (int) $this->db->lastInsertId();
-            $this->query('UPDATE plg_msg_conversations SET last_message_at=UTC_TIMESTAMP(),last_preview=?,unread_count=0,revision=? WHERE id=?',
-                [mb_substr($preview, 0, 240), $rev, $id]);
-            return [
-                'duplicate'    => false,
-                'conversation' => $id,
-                'page_id'      => $thread['page_id'],
-                'psid'         => $thread['customer_psid'],
-                'message'      => $message,
-                'created_at'   => $now,
-                'tag'          => $tag,
-            ];
-        });
-        if ($job['duplicate']) {
             return $job['conversation'];
+        } finally {
+            if ($tempUploadPath !== null) {
+                @unlink($tempUploadPath);
+            }
         }
-
-        $provider = null;
-        $failure = null;
-        $dispatchStarted = false;
-        try {
-            $current = $this->thread($user, $job['conversation']);
-            if (!$current || $current['status'] !== 'assigned' || (int) $current['assigned_user_id'] !== $user) {
-                throw new MessengerError('The conversation is no longer assigned to you.');
-            }
-            if ($type !== 'tag' && empty($current['window_open'])) {
-                throw new MessengerError('The 24-hour reply window is closed. Select a Meta message tag.');
-            }
-            $dispatchStarted = true;
-            if ($media) {
-                $provider = $api->sendMedia($job['page_id'], $job['psid'], $upload['tmp_name'], $media, $filename, $job['tag']);
-            } else {
-                $provider = $api->sendText($job['page_id'], $job['psid'], $text, $job['tag']);
-            }
-        } catch (Throwable $e) {
-            $failure = match (true) {
-                !$dispatchStarted => new MessengerError($e instanceof MessengerError ? $e->getMessage() : 'The message could not be prepared.'),
-                $e instanceof MessengerError => $e,
-                default => new MessengerUnconfirmed('Meta did not confirm the send.'),
-            };
-        }
-
-        $this->transaction(function () use ($job, $provider, $failure): void {
-            $conv = $this->row('SELECT id,delivery_watermark,read_watermark FROM plg_msg_conversations WHERE id=? FOR UPDATE', [$job['conversation']]);
-            $status = 'failed';
-            $err = ($failure instanceof MessengerUnconfirmed ? '[unconfirmed] ' : '') . ($failure?->getMessage() ?? 'Request failed');
-            if ($provider !== null) {
-                $err = '';
-                $status = 'sent';
-                if ($conv && $conv['read_watermark'] !== null && $conv['read_watermark'] >= $job['created_at']) {
-                    $status = 'read';
-                } elseif ($conv && $conv['delivery_watermark'] !== null && $conv['delivery_watermark'] >= $job['created_at']) {
-                    $status = 'delivered';
-                }
-            }
-            $rev = $this->revision();
-            $this->query('UPDATE plg_msg_messages SET msg_message_id=?,msg_status=?,error_detail=?,revision=? WHERE id=?',
-                [$provider, $status, mb_substr($err, 0, 150), $rev, $job['message']]);
-            $this->query('UPDATE plg_msg_conversations SET revision=? WHERE id=?', [$rev, $job['conversation']]);
-        });
-        if ($failure) {
-            throw $failure;
-        }
-        return $job['conversation'];
     }
 
     public function attachment(int $user, int $message, MessengerClient $api): array

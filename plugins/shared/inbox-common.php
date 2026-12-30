@@ -215,3 +215,275 @@ if (!class_exists('PluginMobileInboxHelper', false)) {
         }
     }
 }
+
+if (!class_exists('PluginInboxAudioHelper', false)) {
+    final class PluginInboxAudioHelper
+    {
+        private const FFMPEG_PATHS = ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/bin/ffmpeg'];
+        private const TRANSCODE_TIMEOUT_SEC = 15;
+
+        /**
+         * Canonicalizes libmagic MIME aliases for audio containers and browser/mobile recordings:
+         * - iOS AVAudioRecorder `.m4a` (`audio/x-m4a`), Android/Chrome audio-only MP4 (`video/mp4` with `hdlr`/`soun`, no `vide`) -> `audio/mp4`
+         * - OGG Opus/Vorbis (`application/ogg`, `audio/opus`) without video stream -> `audio/ogg`
+         * - Chrome/Edge audio-only WebM (`video/webm` with `A_OPUS`/`A_VORBIS`, no `V_*` track) -> `audio/webm`
+         * - WAV (`audio/x-wav`, `audio/vnd.wave`) -> `audio/wav`
+         * - AAC ADTS (`audio/x-hx-aac-adts`, `audio/x-aac`) -> `audio/aac`
+         * - MP3 aliases (`audio/mp3`, `audio/x-mpeg`) -> `audio/mpeg`
+         */
+        public static function normalizeMediaMime(string $rawMime, string $bytes): string
+        {
+            $mime = strtolower(trim(explode(';', $rawMime)[0]));
+            if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true)) {
+                return 'audio/mp4';
+            }
+            if ($mime === 'video/mp4' && str_contains($bytes, 'hdlr') && str_contains($bytes, 'soun') && !str_contains($bytes, 'vide')) {
+                return 'audio/mp4';
+            }
+            if (in_array($mime, ['application/ogg', 'audio/opus', 'audio/x-opus+ogg'], true)
+                && str_starts_with($bytes, 'OggS')
+                && (str_contains($bytes, 'OpusHead') || str_contains($bytes, "\x01vorbis"))
+                && !str_contains($bytes, "\x80theora")
+                && !str_contains($bytes, 'VP80')
+                && !str_contains($bytes, 'VP90')) {
+                return 'audio/ogg';
+            }
+            if ($mime === 'video/webm'
+                && str_starts_with($bytes, "\x1A\x45\xDF\xA3")
+                && (str_contains($bytes, 'A_OPUS') || str_contains($bytes, 'A_VORBIS'))
+                && !str_contains($bytes, 'V_VP')
+                && !str_contains($bytes, 'V_AV1')
+                && !str_contains($bytes, 'V_MPEG')) {
+                return 'audio/webm';
+            }
+            if (in_array($mime, ['audio/x-wav', 'audio/vnd.wave', 'audio/wave'], true)) {
+                return 'audio/wav';
+            }
+            if (in_array($mime, ['audio/x-aac', 'audio/aacp', 'audio/x-hx-aac-adts', 'audio/vnd.dlna.adts'], true)) {
+                return 'audio/aac';
+            }
+            if (in_array($mime, ['audio/mp3', 'audio/x-mpeg'], true)) {
+                return 'audio/mpeg';
+            }
+            return $mime;
+        }
+
+        public static function isOggOpus(string $bytes): bool
+        {
+            return str_starts_with($bytes, 'OggS') && str_contains($bytes, 'OpusHead');
+        }
+
+        public static function isCleanMp4Aac(string $bytes): bool
+        {
+            return str_contains($bytes, 'mp4a')
+                && !str_contains($bytes, 'moof')
+                && !str_contains($bytes, 'Opus')
+                && !str_contains($bytes, 'dOps');
+        }
+
+        public static function findFfmpeg(): ?string
+        {
+            if (!function_exists('proc_open')) {
+                return null;
+            }
+            foreach (self::FFMPEG_PATHS as $bin) {
+                if (@is_file($bin) && @is_executable($bin)) {
+                    return $bin;
+                }
+            }
+            return null;
+        }
+
+        /**
+         * @param list<string> $cmd
+         */
+        private static function runFfmpeg(array $cmd, string $outPath, int $maxBytes): ?string
+        {
+            $pipes = [];
+            $proc = @proc_open($cmd, [
+                0 => ['pipe', 'r'],
+                1 => ['pipe', 'w'],
+                2 => ['pipe', 'w'],
+            ], $pipes);
+            if (!is_resource($proc)) {
+                return null;
+            }
+            if (isset($pipes[0]) && is_resource($pipes[0])) {
+                fclose($pipes[0]);
+            }
+            foreach ([1, 2] as $idx) {
+                if (isset($pipes[$idx]) && is_resource($pipes[$idx])) {
+                    stream_set_blocking($pipes[$idx], false);
+                }
+            }
+            $deadline = microtime(true) + self::TRANSCODE_TIMEOUT_SEC;
+            $timedOut = false;
+            while (true) {
+                foreach ([1, 2] as $idx) {
+                    if (isset($pipes[$idx]) && is_resource($pipes[$idx])) {
+                        @fread($pipes[$idx], 8192);
+                    }
+                }
+                $status = proc_get_status($proc);
+                if (empty($status['running'])) {
+                    $exitCode = (int) ($status['exitcode'] ?? -1);
+                    break;
+                }
+                if (microtime(true) >= $deadline) {
+                    $timedOut = true;
+                    @proc_terminate($proc, 9);
+                    $exitCode = -1;
+                    break;
+                }
+                usleep(20000);
+            }
+            foreach ([1, 2] as $idx) {
+                if (isset($pipes[$idx]) && is_resource($pipes[$idx])) {
+                    fclose($pipes[$idx]);
+                }
+            }
+            $closed = proc_close($proc);
+            if ($timedOut) {
+                return null;
+            }
+            $rc = $exitCode >= 0 ? $exitCode : $closed;
+            if ($rc !== 0 || !is_file($outPath)) {
+                return null;
+            }
+            $size = @filesize($outPath);
+            if ($size === false || $size <= 0 || $size > $maxBytes) {
+                return null;
+            }
+            $bytes = @file_get_contents($outPath, false, null, 0, $maxBytes + 1);
+            if (!is_string($bytes) || $bytes === '' || strlen($bytes) > $maxBytes) {
+                return null;
+            }
+            return $bytes;
+        }
+
+        /**
+         * Transcodes any ffmpeg-readable audio file into WhatsApp/Telegram-native OGG Opus (mono, 48kHz, 32kbps).
+         * Caller owns unlinking the returned `path`.
+         *
+         * @return array{path: string, bytes: string, mime: string, extension: string}|null
+         */
+        public static function transcodeToOggOpus(string $srcPath, int $maxBytes): ?array
+        {
+            $ffmpeg = self::findFfmpeg();
+            if ($ffmpeg === null || !is_file($srcPath)) {
+                return null;
+            }
+            $outPath = tempnam(sys_get_temp_dir(), 'aipbx-aud-');
+            if ($outPath === false) {
+                return null;
+            }
+            $bytes = self::runFfmpeg([
+                $ffmpeg, '-y', '-nostdin', '-v', 'error',
+                '-i', $srcPath,
+                '-vn', '-sn', '-dn',
+                '-c:a', 'libopus', '-b:a', '32k', '-ar', '48000', '-ac', '1',
+                '-f', 'ogg', $outPath,
+            ], $outPath, $maxBytes);
+            if ($bytes === null || !self::isOggOpus($bytes)) {
+                @unlink($outPath);
+                return null;
+            }
+            return ['path' => $outPath, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'extension' => 'ogg'];
+        }
+
+        /**
+         * Transcodes any ffmpeg-readable audio file into Messenger-native faststart M4A (AAC-LC).
+         * Caller owns unlinking the returned `path`.
+         *
+         * @return array{path: string, bytes: string, mime: string, extension: string}|null
+         */
+        public static function transcodeToMp4Aac(string $srcPath, int $maxBytes): ?array
+        {
+            $ffmpeg = self::findFfmpeg();
+            if ($ffmpeg === null || !is_file($srcPath)) {
+                return null;
+            }
+            $outPath = tempnam(sys_get_temp_dir(), 'aipbx-aud-');
+            if ($outPath === false) {
+                return null;
+            }
+            $bytes = self::runFfmpeg([
+                $ffmpeg, '-y', '-nostdin', '-v', 'error',
+                '-i', $srcPath,
+                '-vn', '-sn', '-dn',
+                '-c:a', 'aac', '-b:a', '64k', '-ar', '44100', '-ac', '1',
+                '-movflags', '+faststart',
+                '-f', 'ipod', $outPath,
+            ], $outPath, $maxBytes);
+            if ($bytes === null || !self::isCleanMp4Aac($bytes)) {
+                @unlink($outPath);
+                return null;
+            }
+            return ['path' => $outPath, 'bytes' => $bytes, 'mime' => 'audio/mp4', 'extension' => 'm4a'];
+        }
+
+        /**
+         * Normalizes an outbound audio attachment to the provider's rock-solid native format so
+         * browser MediaRecorder outputs (fragmented MP4, Opus-in-MP4, WebM) and desktop uploads
+         * (WAV, AAC, OGG Vorbis) never fail with Meta 131053.
+         *
+         * When `temp` is true, caller MUST unlink `path` in a `finally` block.
+         *
+         * @return array{path?: string, bytes?: string, mime?: string, extension?: string, temp?: bool, error?: string}
+         */
+        public static function prepareOutboundAudio(
+            string $srcPath,
+            string $bytes,
+            string $mime,
+            string $targetFormat,
+            int $maxBytes
+        ): array {
+            if ($targetFormat === 'ogg_opus') {
+                if ($mime === 'audio/ogg' && self::isOggOpus($bytes)) {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'extension' => 'ogg', 'temp' => false];
+                }
+                if ($mime === 'audio/mpeg') {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/mpeg', 'extension' => 'mp3', 'temp' => false];
+                }
+                $converted = self::transcodeToOggOpus($srcPath, $maxBytes);
+                if ($converted !== null) {
+                    return $converted + ['temp' => true];
+                }
+                if ($mime === 'audio/mp4' && self::isCleanMp4Aac($bytes)) {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/mp4', 'extension' => 'm4a', 'temp' => false];
+                }
+                if ($mime === 'audio/aac') {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/aac', 'extension' => 'aac', 'temp' => false];
+                }
+                if ($mime === 'audio/ogg') {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'extension' => 'ogg', 'temp' => false];
+                }
+                return ['error' => 'Audio conversion is unavailable on this server. Upload an OGG (Opus), MP3, or M4A (AAC) audio file.'];
+            }
+
+            if ($targetFormat === 'mp4_aac') {
+                if ($mime === 'audio/mp4' && self::isCleanMp4Aac($bytes)) {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/mp4', 'extension' => 'm4a', 'temp' => false];
+                }
+                if ($mime === 'audio/mpeg') {
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => 'audio/mpeg', 'extension' => 'mp3', 'temp' => false];
+                }
+                $converted = self::transcodeToMp4Aac($srcPath, $maxBytes);
+                if ($converted !== null) {
+                    return $converted + ['temp' => true];
+                }
+                if (in_array($mime, ['audio/mp4', 'audio/ogg', 'audio/wav'], true)) {
+                    $ext = match ($mime) {
+                        'audio/ogg' => 'ogg',
+                        'audio/wav' => 'wav',
+                        default => 'm4a',
+                    };
+                    return ['path' => $srcPath, 'bytes' => $bytes, 'mime' => $mime, 'extension' => $ext, 'temp' => false];
+                }
+                return ['error' => 'Audio conversion is unavailable on this server. Upload an M4A (AAC), MP3, or OGG audio file.'];
+            }
+
+            return ['error' => 'Unsupported audio target format.'];
+        }
+    }
+}

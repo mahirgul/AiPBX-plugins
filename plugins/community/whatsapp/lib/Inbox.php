@@ -372,6 +372,8 @@ final class WhatsAppInbox
         $text = trim(self::string($input['text'] ?? ''));
         $media = null;
         $filename = '';
+        $uploadPath = '';
+        $tempUploadPath = null;
         if ($type === 'text' && ($text === '' || mb_strlen($text) > 4096)) {
             throw new WhatsAppError('Enter a message of up to 4096 characters.');
         }
@@ -385,126 +387,154 @@ final class WhatsAppInbox
             if (!$media || mb_strlen($text) > 1024 || $media['type'] === 'sticker' || ($text !== '' && $media['type'] === 'audio')) {
                 throw new WhatsAppError('Unsupported attachment or caption.');
             }
+            $uploadPath = (string) $upload['tmp_name'];
+            if ($media['type'] === 'audio') {
+                $prepared = PluginInboxAudioHelper::prepareOutboundAudio(
+                    $uploadPath,
+                    $data,
+                    $media['mime'],
+                    'ogg_opus',
+                    WhatsAppClient::MAX_MEDIA
+                );
+                if (isset($prepared['error'])) {
+                    throw new WhatsAppError($prepared['error']);
+                }
+                $uploadPath = (string) $prepared['path'];
+                if (!empty($prepared['temp'])) {
+                    $tempUploadPath = $uploadPath;
+                }
+                $media = [
+                    'mime'      => (string) $prepared['mime'],
+                    'type'      => 'audio',
+                    'extension' => (string) $prepared['extension'],
+                ];
+            }
             $filename = self::filename((string) ($upload['name'] ?? ''), $media['extension']);
         }
         if (!in_array($type, ['text', 'media', 'template'], true)) {
             throw new WhatsAppError('Unsupported message type.');
         }
 
-        $job = $this->transaction(function () use ($user, $conversation, $input, $request, $type, $text, $media, $filename): array {
-            $prior = $this->row('SELECT conversation_id,sender_user_id FROM plg_wa_messages WHERE request_id=?', [$request]);
-            if ($prior) {
-                if ((int) $prior['sender_user_id'] !== $user || ($conversation && (int) $prior['conversation_id'] !== $conversation)
-                    || !$this->thread($user, (int) $prior['conversation_id'])) {
-                    throw new WhatsAppConflict('This send reference was already used.');
+        try {
+            $job = $this->transaction(function () use ($user, $conversation, $input, $request, $type, $text, $media, $filename): array {
+                $prior = $this->row('SELECT conversation_id,sender_user_id FROM plg_wa_messages WHERE request_id=?', [$request]);
+                if ($prior) {
+                    if ((int) $prior['sender_user_id'] !== $user || ($conversation && (int) $prior['conversation_id'] !== $conversation)
+                        || !$this->thread($user, (int) $prior['conversation_id'])) {
+                        throw new WhatsAppConflict('This send reference was already used.');
+                    }
+                    return ['duplicate' => true, 'conversation' => (int) $prior['conversation_id']];
                 }
-                return ['duplicate' => true, 'conversation' => (int) $prior['conversation_id']];
-            }
 
-            $thread = $this->thread($user, $conversation, true);
-            if ($conversation === 0 && $type === 'template' && ($input['consent'] ?? '') === '1') {
-                $numberId = (int) ($input['number_id'] ?? 0);
-                $number = $this->row('SELECT n.id FROM plg_wa_numbers n JOIN plg_wa_access a ON a.number_id=n.id
-                    WHERE a.user_id=? AND n.id=? AND n.enabled=1 FOR UPDATE', [$user, $numberId]);
-                if ($number) {
-                    $existing = $this->findOrCreate($numberId, self::peer($input['peer'] ?? null));
-                    $thread = $this->thread($user, (int) $existing['id'], true);
-                    if ($thread && $thread['status'] !== 'assigned') {
-                        $this->assign((int) $thread['id'], $user, $user, 'claimed', '', $this->revision());
-                        $thread['assigned_user_id'] = $user;
-                        $thread['status'] = 'assigned';
+                $thread = $this->thread($user, $conversation, true);
+                if ($conversation === 0 && $type === 'template' && ($input['consent'] ?? '') === '1') {
+                    $numberId = (int) ($input['number_id'] ?? 0);
+                    $number = $this->row('SELECT n.id FROM plg_wa_numbers n JOIN plg_wa_access a ON a.number_id=n.id
+                        WHERE a.user_id=? AND n.id=? AND n.enabled=1 FOR UPDATE', [$user, $numberId]);
+                    if ($number) {
+                        $existing = $this->findOrCreate($numberId, self::peer($input['peer'] ?? null));
+                        $thread = $this->thread($user, (int) $existing['id'], true);
+                        if ($thread && $thread['status'] !== 'assigned') {
+                            $this->assign((int) $thread['id'], $user, $user, 'claimed', '', $this->revision());
+                            $thread['assigned_user_id'] = $user;
+                            $thread['status'] = 'assigned';
+                        }
                     }
                 }
-            }
-            if (!$thread || $thread['status'] !== 'assigned' || (int) $thread['assigned_user_id'] !== $user) {
-                throw new WhatsAppConflict('Claim the conversation before sending.');
-            }
-            $id = (int) $thread['id'];
-            $reserved = $this->row('SELECT conversation_id,sender_user_id FROM plg_wa_messages WHERE request_id=? FOR UPDATE', [$request]);
-            if ($reserved) {
-                if ((int) $reserved['conversation_id'] === $id && (int) $reserved['sender_user_id'] === $user) {
-                    return ['duplicate' => true, 'conversation' => $id];
+                if (!$thread || $thread['status'] !== 'assigned' || (int) $thread['assigned_user_id'] !== $user) {
+                    throw new WhatsAppConflict('Claim the conversation before sending.');
                 }
-                throw new WhatsAppConflict('This send reference was already used.');
-            }
-            if ($this->pending($id)) {
-                throw new WhatsAppConflict('Another send is in progress.');
-            }
-            if ($type !== 'template' && empty($thread['window_open'])) {
-                throw new WhatsAppConflict('The 24-hour window is closed. Select an approved template.');
-            }
-            $preview = $text;
-            $payload = ['type' => 'text', 'text' => ['body' => $text]];
-            if ($type === 'template') {
-                $template = $this->row('SELECT name,language,body,header FROM plg_wa_templates WHERE number_id=? AND name=? AND language=?',
-                    [$thread['number_id'], self::string($input['template'] ?? ''), self::string($input['language'] ?? '')]);
-                if (!$template) {
-                    throw new WhatsAppError('Select a currently approved template for this number.');
+                $id = (int) $thread['id'];
+                $reserved = $this->row('SELECT conversation_id,sender_user_id FROM plg_wa_messages WHERE request_id=? FOR UPDATE', [$request]);
+                if ($reserved) {
+                    if ((int) $reserved['conversation_id'] === $id && (int) $reserved['sender_user_id'] === $user) {
+                        return ['duplicate' => true, 'conversation' => $id];
+                    }
+                    throw new WhatsAppConflict('This send reference was already used.');
                 }
-                $components = $input['variables'] ?? [];
-                $payload = WhatsAppClient::templatePayload($template, is_array($components) ? $components : []);
-                $preview = 'Template: ' . $template['name'];
+                if ($this->pending($id)) {
+                    throw new WhatsAppConflict('Another send is in progress.');
+                }
+                if ($type !== 'template' && empty($thread['window_open'])) {
+                    throw new WhatsAppConflict('The 24-hour window is closed. Select an approved template.');
+                }
+                $preview = $text;
+                $payload = ['type' => 'text', 'text' => ['body' => $text]];
+                if ($type === 'template') {
+                    $template = $this->row('SELECT name,language,body,header FROM plg_wa_templates WHERE number_id=? AND name=? AND language=?',
+                        [$thread['number_id'], self::string($input['template'] ?? ''), self::string($input['language'] ?? '')]);
+                    if (!$template) {
+                        throw new WhatsAppError('Select a currently approved template for this number.');
+                    }
+                    $components = $input['variables'] ?? [];
+                    $payload = WhatsAppClient::templatePayload($template, is_array($components) ? $components : []);
+                    $preview = 'Template: ' . $template['name'];
+                }
+                $rev = $this->revision();
+                $this->query("INSERT INTO plg_wa_messages (conversation_id,request_id,direction,sender_user_id,msg_type,body,filename,wa_status,created_at,revision)
+                    VALUES (?,?,'out',?,?,?,?,'queued',UTC_TIMESTAMP(),?)",
+                    [$id, $request, $user, $media['type'] ?? $type, $preview, $filename, $rev]);
+                $message = (int) $this->db->lastInsertId();
+                $this->query('UPDATE plg_wa_conversations SET last_message_at=UTC_TIMESTAMP(),last_preview=?,unread_count=0,revision=? WHERE id=?',
+                    [mb_substr($preview ?: $filename, 0, 240), $rev, $id]);
+                return ['duplicate' => false, 'conversation' => $id, 'number_id' => (int) $thread['number_id'], 'number' => $thread['phone_number_id'],
+                    'peer' => $thread['customer_wa_id'], 'payload' => $payload, 'message' => $message];
+            });
+            if ($job['duplicate']) {
+                return $job['conversation'];
             }
-            $rev = $this->revision();
-            $this->query("INSERT INTO plg_wa_messages (conversation_id,request_id,direction,sender_user_id,msg_type,body,filename,wa_status,created_at,revision)
-                VALUES (?,?,'out',?,?,?,?,'queued',UTC_TIMESTAMP(),?)",
-                [$id, $request, $user, $media['type'] ?? $type, $preview, $filename, $rev]);
-            $message = (int) $this->db->lastInsertId();
-            $this->query('UPDATE plg_wa_conversations SET last_message_at=UTC_TIMESTAMP(),last_preview=?,unread_count=0,revision=? WHERE id=?',
-                [mb_substr($preview ?: $filename, 0, 240), $rev, $id]);
-            return ['duplicate' => false, 'conversation' => $id, 'number_id' => (int) $thread['number_id'], 'number' => $thread['phone_number_id'],
-                'peer' => $thread['customer_wa_id'], 'payload' => $payload, 'message' => $message];
-        });
-        if ($job['duplicate']) {
+
+            $mediaId = $provider = null;
+            $failure = null;
+            $dispatchStarted = false;
+            try {
+                $payload = $job['payload'];
+                if ($media) {
+                    $mediaId = $api->upload($job['number'], $uploadPath, $media, $filename);
+                    $part = ['id' => $mediaId];
+                    if ($text !== '') {
+                        $part['caption'] = $text;
+                    }
+                    if ($media['type'] === 'document') {
+                        $part['filename'] = $filename;
+                    }
+                    $payload = ['type' => $media['type'], $media['type'] => $part];
+                }
+                $current = $this->thread($user, $job['conversation']);
+                if (!$current || $current['status'] !== 'assigned' || (int) $current['assigned_user_id'] !== $user) {
+                    throw new WhatsAppError('The conversation is no longer assigned to you.');
+                }
+                if ($type !== 'template' && empty($current['window_open'])) {
+                    throw new WhatsAppError('The 24-hour window is closed. Select an approved template.');
+                }
+                $dispatchStarted = true;
+                $provider = $api->send($job['number'], $job['peer'], $payload);
+            } catch (Throwable $e) {
+                $failure = match (true) {
+                    !$dispatchStarted => new WhatsAppError($e instanceof WhatsAppError ? $e->getMessage() : 'The message could not be prepared.'),
+                    $e instanceof WhatsAppError => $e,
+                    default => new WhatsAppUnconfirmed('Meta did not confirm the send.'),
+                };
+            }
+
+            $this->transaction(function () use ($job, $provider, $mediaId, $failure): void {
+                $this->row('SELECT id FROM plg_wa_conversations WHERE id=? FOR UPDATE', [$job['conversation']]);
+                $receipt = $provider !== null ? $this->receiptState($job['number_id'], $provider)
+                    : ['status' => 'failed', 'error' => ($failure instanceof WhatsAppUnconfirmed ? '[unconfirmed] ' : '') . ($failure?->getMessage() ?? 'Request failed')];
+                $rev = $this->revision();
+                $this->query('UPDATE plg_wa_messages SET wa_message_id=?,wa_status=?,error_detail=?,media_id=?,revision=? WHERE id=?',
+                    [$provider, $receipt['status'], mb_substr($receipt['error'], 0, 150), $mediaId, $rev, $job['message']]);
+                $this->query('UPDATE plg_wa_conversations SET revision=? WHERE id=?', [$rev, $job['conversation']]);
+            });
+            if ($failure) {
+                throw $failure;
+            }
             return $job['conversation'];
-        }
-
-        $mediaId = $provider = null;
-        $failure = null;
-        $dispatchStarted = false;
-        try {
-            $payload = $job['payload'];
-            if ($media) {
-                $mediaId = $api->upload($job['number'], $upload['tmp_name'], $media, $filename);
-                $part = ['id' => $mediaId];
-                if ($text !== '') {
-                    $part['caption'] = $text;
-                }
-                if ($media['type'] === 'document') {
-                    $part['filename'] = $filename;
-                }
-                $payload = ['type' => $media['type'], $media['type'] => $part];
+        } finally {
+            if ($tempUploadPath !== null) {
+                @unlink($tempUploadPath);
             }
-            $current = $this->thread($user, $job['conversation']);
-            if (!$current || $current['status'] !== 'assigned' || (int) $current['assigned_user_id'] !== $user) {
-                throw new WhatsAppError('The conversation is no longer assigned to you.');
-            }
-            if ($type !== 'template' && empty($current['window_open'])) {
-                throw new WhatsAppError('The 24-hour window is closed. Select an approved template.');
-            }
-            $dispatchStarted = true;
-            $provider = $api->send($job['number'], $job['peer'], $payload);
-        } catch (Throwable $e) {
-            $failure = match (true) {
-                !$dispatchStarted => new WhatsAppError($e instanceof WhatsAppError ? $e->getMessage() : 'The message could not be prepared.'),
-                $e instanceof WhatsAppError => $e,
-                default => new WhatsAppUnconfirmed('Meta did not confirm the send.'),
-            };
         }
-
-        $this->transaction(function () use ($job, $provider, $mediaId, $failure): void {
-            $this->row('SELECT id FROM plg_wa_conversations WHERE id=? FOR UPDATE', [$job['conversation']]);
-            $receipt = $provider !== null ? $this->receiptState($job['number_id'], $provider)
-                : ['status' => 'failed', 'error' => ($failure instanceof WhatsAppUnconfirmed ? '[unconfirmed] ' : '') . ($failure?->getMessage() ?? 'Request failed')];
-            $rev = $this->revision();
-            $this->query('UPDATE plg_wa_messages SET wa_message_id=?,wa_status=?,error_detail=?,media_id=?,revision=? WHERE id=?',
-                [$provider, $receipt['status'], mb_substr($receipt['error'], 0, 150), $mediaId, $rev, $job['message']]);
-            $this->query('UPDATE plg_wa_conversations SET revision=? WHERE id=?', [$rev, $job['conversation']]);
-        });
-        if ($failure) {
-            throw $failure;
-        }
-        return $job['conversation'];
     }
 
     public function attachment(int $user, int $message, WhatsAppClient $api): array

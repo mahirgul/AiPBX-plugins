@@ -31,6 +31,9 @@ final class MessengerClient
         'audio/ogg'       => ['audio', 'ogg'],
         'audio/mpeg'      => ['audio', 'mp3'],
         'audio/mp4'       => ['audio', 'm4a'],
+        'audio/aac'       => ['audio', 'aac'],
+        'audio/wav'       => ['audio', 'wav'],
+        'audio/webm'      => ['audio', 'webm'],
         'video/mp4'       => ['video', 'mp4'],
     ];
 

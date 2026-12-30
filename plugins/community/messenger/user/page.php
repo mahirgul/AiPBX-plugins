@@ -56,38 +56,58 @@ echo uiPageHeader('fab fa-facebook-messenger', 'Messenger Inbox');
             <p>Select a conversation to read and answer it here.</p>
         </div>
         <form id="msg-composer" class="msg-composer" hidden>
-            <label class="form-group">Message type
-                <select id="msg-type" class="form-control" name="type">
-                    <option value="text">Text</option>
-                    <option value="media">Attachment</option>
-                    <option value="tag">Meta message tag (outside 24h)</option>
-                </select>
-            </label>
-            <div id="msg-tag-wrap" hidden>
-                <label class="form-group">Message tag
-                    <select id="msg-tag" class="form-control" name="tag">
-                        <option value="HUMAN_AGENT">Human agent (7-day window)</option>
-                        <option value="CONFIRMED_EVENT_UPDATE">Confirmed event update</option>
-                        <option value="POST_PURCHASE_UPDATE">Post-purchase update</option>
-                        <option value="ACCOUNT_UPDATE">Account update</option>
-                    </select>
-                </label>
-            </div>
-            <label id="msg-text-label" class="form-group">Message
-                <textarea class="form-control" name="text" rows="3" maxlength="2000"></textarea>
-            </label>
-            <div id="msg-file-label" hidden>
-                <div id="msg-drop" class="msg-drop">
-                    <i class="fas fa-paperclip"></i>
-                    <span>Choose a file or drop it here — pictures, voice notes, video or PDF, up to 10 MB</span>
-                    <input type="file" id="msg-file" name="attachment"
-                        accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,audio/ogg,audio/mpeg,audio/mp4,video/mp4">
+            <input type="hidden" id="msg-type" name="type" value="text">
+            <input type="file" id="msg-file" name="attachment" hidden
+                accept="image/jpeg,image/png,image/gif,image/webp,application/pdf,audio/ogg,audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/webm,video/mp4,.ogg,.oga,.opus,.mp3,.m4a,.aac,.wav,.webm">
+            <div id="msg-tag-wrap" class="inbox-mode-panel" hidden>
+                <div class="inbox-mode-head">
+                    <span class="inbox-mode-title"><i class="fas fa-tag"></i> Meta message tag</span>
+                    <button type="button" class="inbox-mode-close" id="msg-tag-close" data-tip="Use standard reply" aria-label="Use standard reply">
+                        <i class="fas fa-times"></i>
+                    </button>
                 </div>
-                <div id="msg-file-preview" class="msg-chip" hidden></div>
+                <select id="msg-tag" class="form-control" name="tag" aria-label="Meta message tag">
+                    <option value="HUMAN_AGENT">Human agent (7-day window)</option>
+                    <option value="CONFIRMED_EVENT_UPDATE">Confirmed event update</option>
+                    <option value="POST_PURCHASE_UPDATE">Post-purchase update</option>
+                    <option value="ACCOUNT_UPDATE">Account update</option>
+                </select>
             </div>
-            <div class="msg-send-row">
-                <button type="submit" class="btn btn-primary" id="msg-send">Send</button>
-                <span class="msg-send-hint">Enter sends, Shift+Enter adds a line</span>
+            <div id="msg-record-bar" class="inbox-record-bar" hidden>
+                <span class="inbox-record-dot" aria-hidden="true"></span>
+                <span id="msg-record-status" class="inbox-record-time"></span>
+                <div class="inbox-record-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="msg-record-cancel" data-tip="Cancel recording" aria-label="Cancel recording">
+                        <i class="fas fa-times"></i>
+                    </button>
+                    <button type="button" class="btn btn-danger btn-sm" id="msg-record-stop" data-tip="Stop and attach" aria-label="Stop and attach">
+                        <i class="fas fa-stop"></i>
+                    </button>
+                </div>
+            </div>
+            <div id="msg-file-preview" class="msg-chip" hidden></div>
+            <div id="msg-bar" class="inbox-composer-bar">
+                <div id="msg-pill" class="inbox-composer-pill">
+                    <label for="msg-text" class="inbox-sr-only">Message</label>
+                    <textarea id="msg-text" class="inbox-composer-input" name="text" rows="1" maxlength="2000" placeholder="Write a message…"></textarea>
+                    <div class="inbox-composer-tools">
+                        <button type="button" class="inbox-tool-btn" id="msg-emoji-btn" data-tip="Insert emoji" aria-label="Insert emoji">
+                            <i class="far fa-smile"></i>
+                        </button>
+                        <button type="button" class="inbox-tool-btn" id="msg-attach-btn" data-tip="Attach image, audio, video or PDF" aria-label="Attach media">
+                            <i class="fas fa-paperclip"></i>
+                        </button>
+                        <button type="button" class="inbox-tool-btn" id="msg-record-btn" data-tip="Record voice note" aria-label="Record voice note" hidden>
+                            <i class="fas fa-microphone"></i>
+                        </button>
+                        <button type="button" class="inbox-tool-btn" id="msg-tag-btn" data-tip="Meta message tag" aria-label="Meta message tag">
+                            <i class="fas fa-ellipsis-h"></i>
+                        </button>
+                        <button type="submit" class="inbox-send-btn" id="msg-send" data-tip="Send" aria-label="Send message">
+                            <i class="fas fa-paper-plane"></i>
+                        </button>
+                    </div>
+                </div>
             </div>
         </form>
     </div>

@@ -247,55 +247,81 @@ final class TelegramInbox
             || (trim($text) === '' && !$upload) || mb_strlen($text) > ($upload ? 1024 : 4096)) {
             throw new TelegramError('Enter a valid message or a caption of up to 1024 characters.');
         }
-        $job = $this->transaction(function () use ($bot, $user, $id, $nonce, $text, $upload): ?array {
-            $this->requireAgent($user, true);
-            $thread = $this->thread($bot, $id, true);
-            if (!$thread || (int) $thread['owner_id'] !== $user) {
-                throw new TelegramConflict('Claim the conversation before sending.');
+        $tempUploadPath = null;
+        if ($upload && str_starts_with((string) ($upload['mime'] ?? ''), 'audio/') && is_string($upload['path'] ?? null)) {
+            $prepared = PluginInboxAudioHelper::prepareOutboundAudio(
+                (string) $upload['path'],
+                (string) ($upload['data'] ?? ''),
+                (string) $upload['mime'],
+                'ogg_opus',
+                TelegramClient::MAX_FILE
+            );
+            if (isset($prepared['error'])) {
+                throw new TelegramError($prepared['error']);
             }
-            $prior = $this->row('SELECT thread_id,sender_user_id FROM plg_tg_messages WHERE request_id=? FOR UPDATE', [$nonce]);
-            if ($prior) {
-                if ((int) $prior['thread_id'] !== $id || (int) $prior['sender_user_id'] !== $user) {
-                    throw new TelegramConflict('This send reference was already used.');
-                }
-                return null;
+            if (!empty($prepared['temp'])) {
+                $tempUploadPath = (string) $prepared['path'];
             }
-            if ($this->pending($id)) {
-                throw new TelegramConflict('Another send is in progress.');
-            }
-            $revision = $this->revision();
-            $this->query("INSERT INTO plg_tg_messages (thread_id,request_id,direction,sender_user_id,body,file_name,state,created_at,revision)
-                VALUES (?,?,'out',?,?,?,'sending',UTC_TIMESTAMP(),?)", [$id, $nonce, $user, $text, $upload['name'] ?? '', $revision]);
-            $message = (int) $this->db->lastInsertId();
-            $this->query('UPDATE plg_tg_threads SET preview=?,last_activity=UTC_TIMESTAMP(),revision=? WHERE id=?',
-                [mb_substr($text ?: ($upload['name'] ?? ''), 0, 240), $revision, $id]);
-            return ['message' => $message, 'chat' => (string) $thread['chat_id']];
-        });
-        if (!$job) {
-            return;
+            $upload['path'] = (string) $prepared['path'];
+            $upload['data'] = (string) $prepared['bytes'];
+            $upload['mime'] = (string) $prepared['mime'];
+            $upload['name'] = TelegramClient::fileName((string) ($upload['name'] ?? 'voice'), (string) $prepared['extension']);
         }
-        $failure = $remoteId = null;
         try {
-            $this->requireAgent($user);
-            if ((int) ($this->thread($bot, $id)['owner_id'] ?? 0) !== $user) {
-                throw new TelegramConflict('The conversation is no longer assigned to you.');
+            $job = $this->transaction(function () use ($bot, $user, $id, $nonce, $text, $upload): ?array {
+                $this->requireAgent($user, true);
+                $thread = $this->thread($bot, $id, true);
+                if (!$thread || (int) $thread['owner_id'] !== $user) {
+                    throw new TelegramConflict('Claim the conversation before sending.');
+                }
+                $prior = $this->row('SELECT thread_id,sender_user_id FROM plg_tg_messages WHERE request_id=? FOR UPDATE', [$nonce]);
+                if ($prior) {
+                    if ((int) $prior['thread_id'] !== $id || (int) $prior['sender_user_id'] !== $user) {
+                        throw new TelegramConflict('This send reference was already used.');
+                    }
+                    return null;
+                }
+                if ($this->pending($id)) {
+                    throw new TelegramConflict('Another send is in progress.');
+                }
+                $revision = $this->revision();
+                $this->query("INSERT INTO plg_tg_messages (thread_id,request_id,direction,sender_user_id,body,file_name,state,created_at,revision)
+                    VALUES (?,?,'out',?,?,?,'sending',UTC_TIMESTAMP(),?)", [$id, $nonce, $user, $text, $upload['name'] ?? '', $revision]);
+                $message = (int) $this->db->lastInsertId();
+                $this->query('UPDATE plg_tg_threads SET preview=?,last_activity=UTC_TIMESTAMP(),revision=? WHERE id=?',
+                    [mb_substr($text ?: ($upload['name'] ?? ''), 0, 240), $revision, $id]);
+                return ['message' => $message, 'chat' => (string) $thread['chat_id']];
+            });
+            if (!$job) {
+                return;
             }
-            $remoteId = $client->send($job['chat'], $text, $upload);
-        } catch (Throwable $error) {
-            $failure = $error instanceof TelegramError ? $error : new TelegramUnconfirmed('Telegram did not confirm delivery.');
-        }
-        $this->transaction(function () use ($bot, $id, $job, $remoteId, $failure, $upload): void {
-            $this->thread($bot, $id, true);
-            $revision = $this->revision();
-            $this->query('UPDATE plg_tg_messages SET telegram_id=?,state=?,error_message=?,revision=? WHERE id=?',
-                [$remoteId, $failure ? 'failed' : 'sent', mb_substr(($failure instanceof TelegramUnconfirmed ? '[unconfirmed] ' : '') . ($failure?->getMessage() ?? ''), 0, 180), $revision, $job['message']]);
-            if ($remoteId && $upload) {
-                $this->query('INSERT INTO plg_tg_media VALUES (?,?,?,?)', [$job['message'], $upload['mime'], $upload['name'], $upload['data']]);
+            $failure = $remoteId = null;
+            try {
+                $this->requireAgent($user);
+                if ((int) ($this->thread($bot, $id)['owner_id'] ?? 0) !== $user) {
+                    throw new TelegramConflict('The conversation is no longer assigned to you.');
+                }
+                $remoteId = $client->send($job['chat'], $text, $upload);
+            } catch (Throwable $error) {
+                $failure = $error instanceof TelegramError ? $error : new TelegramUnconfirmed('Telegram did not confirm delivery.');
             }
-            $this->query('UPDATE plg_tg_threads SET revision=? WHERE id=?', [$revision, $id]);
-        });
-        if ($failure) {
-            throw $failure;
+            $this->transaction(function () use ($bot, $id, $job, $remoteId, $failure, $upload): void {
+                $this->thread($bot, $id, true);
+                $revision = $this->revision();
+                $this->query('UPDATE plg_tg_messages SET telegram_id=?,state=?,error_message=?,revision=? WHERE id=?',
+                    [$remoteId, $failure ? 'failed' : 'sent', mb_substr(($failure instanceof TelegramUnconfirmed ? '[unconfirmed] ' : '') . ($failure?->getMessage() ?? ''), 0, 180), $revision, $job['message']]);
+                if ($remoteId && $upload) {
+                    $this->query('INSERT INTO plg_tg_media VALUES (?,?,?,?)', [$job['message'], $upload['mime'], $upload['name'], $upload['data']]);
+                }
+                $this->query('UPDATE plg_tg_threads SET revision=? WHERE id=?', [$revision, $id]);
+            });
+            if ($failure) {
+                throw $failure;
+            }
+        } finally {
+            if ($tempUploadPath !== null) {
+                @unlink($tempUploadPath);
+            }
         }
     }
 

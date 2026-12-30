@@ -21,7 +21,14 @@
     const timelineEl = byId('wa-timeline');
     const fileInput = byId('wa-file');
     const fileChip = byId('wa-file-preview');
-    const drop = byId('wa-drop');
+    const pill = byId('wa-pill');
+    const bar = byId('wa-bar');
+    const textInput = byId('wa-text');
+    const emojiBtn = byId('wa-emoji-btn');
+    const templateBtn = byId('wa-template-btn');
+    const templateClose = byId('wa-template-close');
+    const sendBtn = byId('wa-send');
+    const sendTemplateBtn = byId('wa-send-template');
     const threads = new Map();
     const messages = new Map();
     const events = new Map();
@@ -34,6 +41,8 @@
     let selected = Number(query.get('conversation') || query.get('focus')) || 0;
     let thread = null;
     let opening = false;
+    let templateMode = false;
+    let canFreeForm = false;
     let cursor = 0;
     let threadCursor = 0;
     let sending = false;
@@ -43,39 +52,66 @@
     let oldestFirst = false;
     const attachBtn = byId('wa-attach-btn');
     const recordBtn = byId('wa-record-btn');
+    const recordBar = byId('wa-record-bar');
     const recordStatus = byId('wa-record-status');
+    const cancelRecordBtn = byId('wa-record-cancel');
+    const stopRecordBtn = byId('wa-record-stop');
 
     const report = value => { byId('wa-feedback').textContent = value; };
 
     const receipts = { queued: 'Sending', sent: '✓ Sent', delivered: '✓✓ Delivered', read: '✓✓ Read', failed: 'Failed', unconfirmed: 'Delivery unconfirmed' };
+    const autoGrow = core.autoGrowTextarea(textInput);
+    const picker = core.emojiPicker({ triggerBtn: emojiBtn, textarea: textInput, container: bar });
     const attachments = core.attachmentComposer({
         prefix: 'wa',
         fileInput,
         fileChip,
-        dropTarget: drop,
+        dropTarget: composer,
         composer,
         attachBtn,
         recordBtn,
+        recordBar,
         recordStatus,
-        acceptTypes: new Set(['image/jpeg', 'image/png', 'application/pdf', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4']),
-        acceptExtensions: {jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf',
-            ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4'},
+        cancelRecordBtn,
+        stopRecordBtn,
+        acceptTypes: new Set([
+            'image/jpeg', 'image/png', 'application/pdf',
+            'audio/ogg', 'application/ogg', 'audio/opus', 'audio/mpeg', 'audio/mp4',
+            'audio/x-m4a', 'audio/aac', 'audio/x-aac', 'audio/wav', 'audio/x-wav', 'audio/webm',
+            'video/mp4',
+        ]),
+        acceptExtensions: {
+            jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf',
+            ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', mp3: 'audio/mpeg',
+            m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', webm: 'audio/webm',
+            mp4: 'video/mp4',
+        },
         isBusy: () => sending,
-        canPaste: () => mode.value !== 'template',
+        canPaste: () => canFreeForm && !templateMode,
+        canDrop: () => canFreeForm && !templateMode,
         onClearNonce: () => { pendingNonce = null; },
         onReport: report,
         onStateChange: () => controls(),
-        onEnsureMediaMode: dispatch => {
-            if (mode.value !== 'media') {
-                mode.value = 'media';
-                if (dispatch) mode.dispatchEvent(new Event('change'));
-                else controls();
+        onChange: file => {
+            if (file) {
+                templateMode = false;
+                if (isAudioAttachment(file)) {
+                    textInput.value = '';
+                    autoGrow.reset();
+                }
             }
+            controls();
         },
         onVoiceRecorded: () => {
-            composer.elements.text.value = '';
+            textInput.value = '';
+            autoGrow.reset();
         },
     });
+
+    function isAudioAttachment(file) {
+        return Boolean(file && (String(file.type || '').startsWith('audio/')
+            || /\.(ogg|oga|opus|mp3|m4a|wav|aac|webm)$/i.test(String(file.name || ''))));
+    }
 
     function numberId() {
         return opening ? Number(selectNumber.value || numbers[0]?.id || 0) : Number(thread?.number_id || 0);
@@ -307,21 +343,32 @@
             : (windowOpen && Number.isFinite(minutesLeft) ? 'Reply window closes in ' + Math.floor(minutesLeft / 60) + ' h ' + (minutesLeft % 60) + ' min.'
                 : (windowOpen ? '' : 'The 24-hour reply window is closed. Use an approved template.'));
         note.classList.toggle('wa-window-soon', !opening && windowOpen && Number.isFinite(minutesLeft) && minutesLeft <= 60);
-        for (const option of mode.options) option.disabled = option.value !== 'template' && (opening || !windowOpen);
-        if (mode.selectedOptions[0]?.disabled) mode.value = 'template';
+        canFreeForm = !opening && windowOpen;
+        if (!canFreeForm) templateMode = true;
         controls();
     }
 
     function controls() {
-        const usingTemplate = mode.value === 'template';
-        byId('wa-text-label').hidden = usingTemplate;
-        byId('wa-file-label').hidden = mode.value !== 'media';
-        fileInput.disabled = mode.value !== 'media';
+        const usingTemplate = templateMode || !canFreeForm;
+        const file = attachments.getFile();
+        const audioSelected = isAudioAttachment(file);
+        mode.value = usingTemplate ? 'template' : (file ? 'media' : 'text');
+        pill.hidden = usingTemplate;
         byId('wa-templates').hidden = !usingTemplate;
+        templateClose.hidden = !canFreeForm;
+        fileInput.disabled = usingTemplate;
+        textInput.disabled = usingTemplate || audioSelected;
+        textInput.placeholder = audioSelected
+            ? 'Voice note ready — press Send'
+            : (file ? 'Add a caption (optional)…' : 'Write a message…');
+        emojiBtn.disabled = usingTemplate || audioSelected;
+        if (usingTemplate || audioSelected) picker.close();
         byId('wa-variables').querySelectorAll('input').forEach(input => { input.disabled = !usingTemplate; });
         if (attachBtn) attachBtn.hidden = usingTemplate;
         if (recordBtn) recordBtn.hidden = usingTemplate || !attachments.hasVoiceSupport();
-        byId('wa-send').disabled = sending || attachments.isRecording() || (usingTemplate && !templates.length);
+        if (templateBtn) templateBtn.hidden = usingTemplate;
+        sendBtn.disabled = sending || attachments.isRecording();
+        sendTemplateBtn.disabled = sending || !templates.length;
         if (!composer.hidden && usingTemplate && numberId() !== templateNumber) loadTemplates(numberId());
     }
 
@@ -368,8 +415,10 @@
     function choose(id) {
         if (sending) return;
         attachments.stopVoiceRecorder(true);
+        picker.close();
         selected = id;
         opening = false;
+        templateMode = false;
         thread = null;
         oldestFirst = false;
         threadCursor = 0;
@@ -379,6 +428,7 @@
         attachments.clearChip();
         timeline();
         composer.reset();
+        autoGrow.reset();
         pendingNonce = null;
         report('');
         display();
@@ -430,6 +480,7 @@
         }
     }, () => {
         attachments.stopVoiceRecorder(true);
+        picker.destroy();
         core.media.clear();
         attachments.clearChip();
     });
@@ -457,17 +508,36 @@
     byId('wa-search').addEventListener('input', list);
     byId('wa-new').addEventListener('click', () => {
         if (sending || !numbers.length) return;
+        attachments.stopVoiceRecorder(true);
+        picker.close();
         opening = true;
+        templateMode = true;
         selected = 0;
         thread = null;
         composer.reset();
+        autoGrow.reset();
         attachments.clearChip();
         pendingNonce = null;
         mode.value = 'template';
         report('');
         display();
     });
-    mode.addEventListener('change', controls);
+    templateBtn.addEventListener('click', () => {
+        if (sending) return;
+        attachments.stopVoiceRecorder(true);
+        attachments.clearChip();
+        picker.close();
+        templateMode = true;
+        pendingNonce = null;
+        controls();
+    });
+    templateClose.addEventListener('click', () => {
+        if (sending || !canFreeForm) return;
+        templateMode = false;
+        pendingNonce = null;
+        controls();
+        textInput.focus();
+    });
     selector.addEventListener('change', variables);
     byId('wa-older').addEventListener('click', async event => {
         const control = event.currentTarget;
@@ -486,16 +556,14 @@
         finally { control.disabled = false; }
     });
 
-    composer.elements.text.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-            event.preventDefault();
-            if (!sending) composer.requestSubmit();
-        }
-    });
+    core.bindEnterSubmit(textInput, composer, () => !sending && !attachments.isRecording());
 
     composer.addEventListener('input', () => { if (!sending) pendingNonce = null; });
     composer.addEventListener('submit', async event => {
         event.preventDefault();
+        if (sending || attachments.isRecording()) return;
+        const file = attachments.getFile();
+        mode.value = (templateMode || !canFreeForm) ? 'template' : (file ? 'media' : 'text');
         const form = new FormData(composer);
         const selectedTemplate = templates[Number(selector.value)];
         // Hidden template inputs otherwise participate in form validation and serialization.
@@ -503,37 +571,43 @@
             for (const key of [...form.keys()]) if (key.startsWith('variables[')) form.delete(key);
         }
         if (mode.value === 'template' && !selectedTemplate) return;
+        if (mode.value === 'text' && textInput.value.trim() === '') {
+            textInput.focus();
+            return;
+        }
         // The native picker is reset so the same file can be selected again.
         // Serialize the selected File explicitly for both picker and drag-and-drop.
         form.delete('attachment');
         if (mode.value === 'media') {
-            const selectedFile = attachments.getFile();
-            if (!selectedFile) {
+            if (!file) {
                 report('Choose an attachment to send.');
                 return;
             }
-            if (String(selectedFile.type).startsWith('audio/') && composer.elements.text.value.trim() !== '') {
-                report('Voice notes cannot carry a caption. Send the text as its own message.');
-                return;
+            if (isAudioAttachment(file)) {
+                form.set('text', '');
             }
-            form.set('attachment', selectedFile);
+            form.set('attachment', file);
         }
         form.set('number_id', numberId());
         pendingNonce ??= core.nonce();
         sending = true;
+        picker.close();
         controls();
         const conversation = selected;
         try {
             const data = await request('send', { request_id: pendingNonce, conversation,
                 template: selectedTemplate?.name || '', language: selectedTemplate?.language || '' }, form);
             pendingNonce = null;
-            composer.elements.text.value = '';
+            textInput.value = '';
+            autoGrow.reset();
             attachments.clearChip();
             if (opening) {
                 sending = false;
                 choose(Number(data.conversation));
+            } else {
+                if (canFreeForm) templateMode = false;
+                report('');
             }
-            else report('');
         } catch (error) {
             if (error.confirmed) pendingNonce = null;
             report(error.message);

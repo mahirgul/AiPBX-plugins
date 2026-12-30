@@ -21,13 +21,28 @@
     const timelineEl = element('tg-timeline');
     const fileInput = element('tg-file');
     const fileChip = element('tg-file-preview');
+    const bar = element('tg-bar');
+    const textInput = element('tg-text');
+    const emojiBtn = element('tg-emoji-btn');
     const attachBtn = element('tg-attach-btn');
     const recordBtn = element('tg-record-btn');
+    const recordBar = element('tg-record-bar');
     const recordStatus = element('tg-record-status');
+    const cancelRecordBtn = element('tg-record-cancel');
+    const stopRecordBtn = element('tg-record-stop');
 
-    const acceptTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4']);
-    const acceptExtensions = {jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf',
-        ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4'};
+    const acceptTypes = new Set([
+        'image/jpeg', 'image/png', 'image/webp', 'application/pdf',
+        'audio/ogg', 'application/ogg', 'audio/opus', 'audio/mpeg', 'audio/mp4',
+        'audio/x-m4a', 'audio/aac', 'audio/x-aac', 'audio/wav', 'audio/x-wav', 'audio/webm',
+        'video/mp4',
+    ]);
+    const acceptExtensions = {
+        jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf',
+        ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', mp3: 'audio/mpeg',
+        m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', webm: 'audio/webm',
+        mp4: 'video/mp4',
+    };
 
     let bot = '';
     let filter = core.initFilterTabs(root, ['queued', 'mine', 'all'], 'queued', next => {
@@ -41,6 +56,8 @@
 
     const feedback = value => { element('tg-feedback').textContent = value; };
 
+    const autoGrow = core.autoGrowTextarea(textInput);
+    const picker = core.emojiPicker({ triggerBtn: emojiBtn, textarea: textInput, container: bar });
     const attachments = core.attachmentComposer({
         prefix: 'tg',
         fileInput,
@@ -49,7 +66,10 @@
         composer,
         attachBtn,
         recordBtn,
+        recordBar,
         recordStatus,
+        cancelRecordBtn,
+        stopRecordBtn,
         acceptTypes,
         acceptExtensions,
         unsupportedMessage: 'Unsupported attachment. Use an image, voice note, video or PDF.',
@@ -57,6 +77,9 @@
         isBusy: () => sending,
         onClearNonce: () => { nonce = null; },
         onReport: feedback,
+        onChange: file => {
+            textInput.placeholder = file ? 'Add a caption (optional)…' : 'Write a message…';
+        },
         onStateChange: () => { element('tg-send').disabled = sending || attachments.isRecording(); },
     });
 
@@ -249,22 +272,20 @@
         }
     }
 
-    composer.elements.text.addEventListener('keydown', e => {
-        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            if (!sending && !attachments.isRecording()) composer.requestSubmit();
-        }
-    });
+    core.bindEnterSubmit(textInput, composer, () => !sending && !attachments.isRecording());
 
     function clearThread() {
         attachments.stopVoiceRecorder(true);
         attachments.clearChip();
+        picker.close();
         thread = null;
         threadCursor = 0;
         reachedStart = false;
         messages.clear(); events.clear();
         core.media.clear();
         composer.reset();
+        autoGrow.reset();
+        textInput.placeholder = 'Write a message…';
         transfer.reset();
         nonce = null;
         display();
@@ -323,6 +344,7 @@
     }, () => {
         attachments.stopVoiceRecorder(true);
         attachments.clearChip();
+        picker.destroy();
         lazy?.disconnect();
         core.media.clear();
         resume.clear();
@@ -362,17 +384,24 @@
     composer.addEventListener('submit', async event => {
         event.preventDefault();
         if (sending || attachments.isRecording()) return;
+        const selectedFile = attachments.getFile();
+        if (!selectedFile && textInput.value.trim() === '') {
+            textInput.focus();
+            return;
+        }
         const control = element('tg-send');
         const form = new FormData(composer);
         form.delete('attachment');
-        const selectedFile = attachments.getFile();
         if (selectedFile) form.set('attachment', selectedFile);
         nonce ??= core.nonce();
         sending = true;
+        picker.close();
         control.disabled = true;
         try {
             await request('send', {thread: selected, request_id: nonce}, form);
             composer.reset();
+            autoGrow.reset();
+            textInput.placeholder = 'Write a message…';
             attachments.clearChip();
             nonce = null;
             feedback('');

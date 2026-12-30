@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/inbox-common.php';
+
 class TelegramError extends RuntimeException
 {
 }
@@ -22,7 +24,8 @@ final class TelegramClient
     private const MIME = [
         'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp',
         'application/pdf' => 'pdf', 'audio/ogg' => 'ogg', 'audio/mpeg' => 'mp3',
-        'audio/mp4' => 'm4a', 'video/mp4' => 'mp4',
+        'audio/mp4' => 'm4a', 'audio/aac' => 'aac', 'audio/wav' => 'wav',
+        'audio/webm' => 'webm', 'video/mp4' => 'mp4',
     ];
 
     public function __construct(private string $token, private ?Closure $transport = null)
@@ -381,11 +384,15 @@ final class TelegramClient
     public function send(string $chat, string $text, ?array $upload = null): string
     {
         if ($upload) {
-            $parameters = ['chat_id' => $chat, 'document' => new CURLFile($upload['path'], $upload['mime'], $upload['name'])];
+            $isVoice = ($upload['mime'] ?? '') === 'audio/ogg'
+                && PluginInboxAudioHelper::isOggOpus((string) ($upload['data'] ?? ''));
+            $field = $isVoice ? 'voice' : 'document';
+            $method = $isVoice ? 'sendVoice' : 'sendDocument';
+            $parameters = ['chat_id' => $chat, $field => new CURLFile($upload['path'], $upload['mime'], $upload['name'])];
             if ($text !== '') {
                 $parameters['caption'] = $text;
             }
-            $result = $this->call('sendDocument', $parameters, true);
+            $result = $this->call($method, $parameters, true);
         } else {
             $result = $this->call('sendMessage', ['chat_id' => $chat, 'text' => $text]);
         }
@@ -405,12 +412,7 @@ final class TelegramClient
             throw new TelegramError('The attachment exceeds 10 MB or is empty.');
         }
         $rawMime = (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
-        $mime = is_string($rawMime) ? strtolower(trim(explode(';', $rawMime)[0])) : '';
-        if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true)) {
-            $mime = 'audio/mp4';
-        } elseif ($mime === 'video/mp4' && str_contains($bytes, 'hdlr') && str_contains($bytes, 'soun') && !str_contains($bytes, 'vide')) {
-            $mime = 'audio/mp4';
-        }
+        $mime = is_string($rawMime) ? PluginInboxAudioHelper::normalizeMediaMime($rawMime, $bytes) : '';
         if (!isset(self::MIME[$mime])) {
             throw new TelegramError('Unsupported attachment format.');
         }

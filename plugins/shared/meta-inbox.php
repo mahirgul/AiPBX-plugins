@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/inbox-common.php';
+
 /**
  * Shared L0 Meta Graph API client & webhook verification helpers for `messenger` and `whatsapp`.
  *
@@ -238,19 +240,11 @@ if (!class_exists('PluginMetaClientHelper', false)) {
         }
 
         /**
-         * Canonicalizes libmagic MIME aliases for ISO BMFF audio-only voice notes (iOS `ftypM4A ` -> `audio/x-m4a`,
-         * Android `MediaRecorder` `MPEG_4` audio-only `hdlr`/`soun` without `vide` -> `video/mp4`) to `audio/mp4`.
+         * Canonicalizes libmagic MIME aliases for audio containers and browser/mobile recordings.
          */
         public static function normalizeMediaMime(string $rawMime, string $bytes): string
         {
-            $mime = strtolower(trim(explode(';', $rawMime)[0]));
-            if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true)) {
-                return 'audio/mp4';
-            }
-            if ($mime === 'video/mp4' && str_contains($bytes, 'hdlr') && str_contains($bytes, 'soun') && !str_contains($bytes, 'vide')) {
-                return 'audio/mp4';
-            }
-            return $mime;
+            return PluginInboxAudioHelper::normalizeMediaMime($rawMime, $bytes);
         }
 
         /**

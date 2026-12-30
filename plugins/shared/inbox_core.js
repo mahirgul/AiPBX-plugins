@@ -142,7 +142,7 @@ window.AiPBXInboxCore = {
      * WhatsApp, and Telegram inboxes.
      */
     attachmentComposer(options) {
-        const core = this;
+        const core = window.AiPBXInboxCore;
         const {
             prefix,
             fileInput,
@@ -152,23 +152,28 @@ window.AiPBXInboxCore = {
             attachBtn,
             recordBtn,
             recordStatus,
+            recordBar,
+            cancelRecordBtn,
+            stopRecordBtn,
             acceptTypes,
             acceptExtensions,
             unsupportedMessage = 'Unsupported attachment. Use a picture, voice note, video or PDF.',
             maxBytes = 10 * 1024 * 1024,
             isBusy = () => false,
             canPaste = () => true,
+            canDrop = () => true,
             onClearNonce = () => {},
             onReport = () => {},
             onStateChange = () => {},
+            onChange = null,
             onEnsureMediaMode = null,
             onVoiceRecorded = null,
             clearOnInvalidInput = true,
         } = options;
 
         const recordMime = (typeof window.MediaRecorder !== 'undefined' && typeof window.MediaRecorder.isTypeSupported === 'function')
-            ? (window.MediaRecorder.isTypeSupported('audio/ogg;codecs=opus') ? 'audio/ogg;codecs=opus'
-                : (window.MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : ''))
+            ? (['audio/ogg;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/webm']
+                .find(type => window.MediaRecorder.isTypeSupported(type)) || '')
             : '';
 
         let currentFile = null;
@@ -181,6 +186,7 @@ window.AiPBXInboxCore = {
         let recording = false;
 
         function clearChip() {
+            const hadFile = currentFile !== null;
             currentFile = null;
             if (chipUrl) {
                 URL.revokeObjectURL(chipUrl);
@@ -191,11 +197,13 @@ window.AiPBXInboxCore = {
                 fileChip.replaceChildren();
             }
             if (fileInput) fileInput.value = '';
+            if (hadFile && onChange) onChange(null);
         }
 
         function fileProblem(file) {
             const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
-            const type = acceptTypes.has(file.type) ? file.type : acceptExtensions[extension];
+            const rawMime = String(file.type || '').toLowerCase().split(';')[0].trim();
+            const type = acceptTypes.has(rawMime) ? rawMime : acceptExtensions[extension];
             if (!type) return unsupportedMessage;
             if (file.size > maxBytes) return 'The attachment is larger than 10 MB.';
             return '';
@@ -204,31 +212,36 @@ window.AiPBXInboxCore = {
         function showChip(file) {
             clearChip();
             currentFile = file;
-            if (!fileChip) return;
-            if (String(file.type || '').startsWith('image/')) {
-                chipUrl = URL.createObjectURL(file);
-                const image = document.createElement('img');
-                image.src = chipUrl;
-                image.alt = '';
-                fileChip.append(image);
-            } else {
-                const icon = core.node('div', prefix + '-media-icon');
-                icon.append(core.node('i', 'fas ' + core.attachmentIcon(file.name, file.type)));
-                fileChip.append(icon);
+            if (fileChip) {
+                if (String(file.type || '').startsWith('image/')) {
+                    chipUrl = URL.createObjectURL(file);
+                    const image = document.createElement('img');
+                    image.src = chipUrl;
+                    image.alt = '';
+                    fileChip.append(image);
+                } else {
+                    const icon = core.node('div', prefix + '-media-icon');
+                    icon.append(core.node('i', 'fas ' + core.attachmentIcon(file.name, file.type)));
+                    fileChip.append(icon);
+                }
+                const info = core.node('div', prefix + '-media-doc');
+                info.append(core.node('span', null, file.name), core.node('small', null, core.attachmentSize(file.size)));
+                const remove = core.node('button', null);
+                remove.type = 'button';
+                remove.setAttribute('data-tip', 'Remove attachment');
+                remove.setAttribute('aria-label', 'Remove attachment');
+                remove.append(core.node('i', 'fas fa-times'));
+                remove.addEventListener('click', () => {
+                    if (isBusy()) return;
+                    onClearNonce();
+                    clearChip();
+                    onStateChange();
+                });
+                fileChip.append(info, remove);
+                fileChip.hidden = false;
             }
-            const info = core.node('div', prefix + '-media-doc');
-            info.append(core.node('span', null, file.name), core.node('small', null, core.attachmentSize(file.size)));
-            const remove = core.node('button', null);
-            remove.type = 'button';
-            remove.title = 'Remove attachment';
-            remove.append(core.node('i', 'fas fa-times'));
-            remove.addEventListener('click', () => {
-                if (isBusy()) return;
-                onClearNonce();
-                clearChip();
-            });
-            fileChip.append(info, remove);
-            fileChip.hidden = false;
+            if (onChange) onChange(file);
+            onStateChange();
         }
 
         function attachFile(file) {
@@ -253,11 +266,14 @@ window.AiPBXInboxCore = {
             recorder = null;
             recording = false;
             if (recordBtn) {
-                recordBtn.classList.remove(prefix + '-recording');
+                recordBtn.classList.remove(prefix + '-recording', 'is-recording');
+                recordBtn.setAttribute('data-tip', 'Record voice note');
+                recordBtn.setAttribute('aria-label', 'Record voice note');
                 recordBtn.innerHTML = '<i class="fas fa-microphone"></i>';
             }
+            if (recordBar) recordBar.hidden = true;
             if (recordStatus) {
-                recordStatus.hidden = true;
+                if (!recordBar) recordStatus.hidden = true;
                 recordStatus.textContent = '';
             }
             if (active && active.state !== 'inactive') {
@@ -277,6 +293,20 @@ window.AiPBXInboxCore = {
                 if (isBusy() || recording) return;
                 if (onEnsureMediaMode) onEnsureMediaMode(false);
                 fileInput.click();
+            });
+        }
+
+        if (cancelRecordBtn) {
+            cancelRecordBtn.addEventListener('click', () => {
+                if (!recording) return;
+                stopVoiceRecorder(true);
+            });
+        }
+
+        if (stopRecordBtn) {
+            stopRecordBtn.addEventListener('click', () => {
+                if (!recording) return;
+                stopVoiceRecorder(false);
             });
         }
 
@@ -324,8 +354,11 @@ window.AiPBXInboxCore = {
                     recorder = active;
                     recording = true;
                     recordStartedAt = Date.now();
-                    recordBtn.classList.add(prefix + '-recording');
+                    recordBtn.classList.add(prefix + '-recording', 'is-recording');
+                    recordBtn.setAttribute('data-tip', 'Stop recording');
+                    recordBtn.setAttribute('aria-label', 'Stop recording');
                     recordBtn.innerHTML = '<i class="fas fa-stop"></i>';
+                    if (recordBar) recordBar.hidden = false;
                     if (recordStatus) {
                         recordStatus.hidden = false;
                         recordStatus.textContent = 'Recording 00:00';
@@ -341,8 +374,9 @@ window.AiPBXInboxCore = {
                     };
                     active.onstop = () => {
                         const isOgg = recordMime.startsWith('audio/ogg');
-                        const baseMime = isOgg ? 'audio/ogg' : 'audio/mp4';
-                        const ext = isOgg ? 'ogg' : 'm4a';
+                        const isWebm = recordMime.startsWith('audio/webm');
+                        const baseMime = isOgg ? 'audio/ogg' : (isWebm ? 'audio/webm' : 'audio/mp4');
+                        const ext = isOgg ? 'ogg' : (isWebm ? 'webm' : 'm4a');
                         const blob = new Blob(recordChunks, {type: baseMime});
                         recordChunks = [];
                         if (blob.size < 256) return;
@@ -362,14 +396,16 @@ window.AiPBXInboxCore = {
         if (dropTarget) {
             const dropClass = prefix + '-drop-over';
             ['dragenter', 'dragover'].forEach(name => dropTarget.addEventListener(name, event => {
+                if (!canDrop()) return;
                 event.preventDefault();
-                dropTarget.classList.add(dropClass);
+                dropTarget.classList.add(dropClass, 'inbox-drop-active');
             }));
             ['dragleave', 'drop'].forEach(name => dropTarget.addEventListener(name, event => {
-                event.preventDefault();
-                dropTarget.classList.remove(dropClass);
+                if (name === 'drop') event.preventDefault();
+                dropTarget.classList.remove(dropClass, 'inbox-drop-active');
             }));
             dropTarget.addEventListener('drop', event => {
+                if (!canDrop()) return;
                 const file = event.dataTransfer?.files?.[0];
                 if (!file) return;
                 if (onEnsureMediaMode) onEnsureMediaMode(true);
@@ -402,6 +438,173 @@ window.AiPBXInboxCore = {
             clearChip,
             stopVoiceRecorder,
             attachFile,
+        };
+    },
+
+    /**
+     * Auto-sizes a single-line composer textarea vertically up to `maxHeight`.
+     * Relies on CSS `field-sizing: content` natively when supported and falls back
+     * smoothly on older browsers.
+     */
+    autoGrowTextarea(textarea, maxHeight = 140) {
+        if (!textarea) return { resize() {}, reset() {} };
+        const nativeSizing = typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+            && CSS.supports('field-sizing', 'content');
+        const resize = () => {
+            if (nativeSizing) return;
+            textarea.style.height = 'auto';
+            const next = Math.min(textarea.scrollHeight || 0, maxHeight);
+            if (next > 0) textarea.style.height = next + 'px';
+            textarea.style.overflowY = (textarea.scrollHeight || 0) > maxHeight ? 'auto' : 'hidden';
+        };
+        const reset = () => {
+            if (!nativeSizing) {
+                textarea.style.height = '';
+                textarea.style.overflowY = 'hidden';
+            }
+        };
+        if (!nativeSizing) textarea.addEventListener('input', resize);
+        return { resize, reset };
+    },
+
+    /**
+     * IME-safe Enter-to-submit binding for chat textareas (guards both `event.isComposing`
+     * and Safari's `keyCode === 229` during composition confirmation).
+     */
+    bindEnterSubmit(textarea, form, canSubmit = () => true) {
+        if (!textarea || !form) return;
+        textarea.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                if (event.isComposing || event.keyCode === 229) return;
+                if (canSubmit()) form.requestSubmit();
+            }
+        });
+    },
+
+    /**
+     * Lightweight, zero-dependency emoji picker popover anchored to the composer bar.
+     * Inserts the chosen emoji at the textarea caret and dispatches an `input` event.
+     */
+    emojiPicker({ triggerBtn, textarea, container, onInsert = null }) {
+        if (!triggerBtn || !textarea || !container) return { close() {}, destroy() {} };
+        const core = window.AiPBXInboxCore;
+        const categories = [
+            { icon: '😊', label: 'Smileys', items: [
+                '😀','😃','😄','😁','😅','😂','🤣','😊','🙂','😉','😍','🥰','😘','😎','🤩','🥳',
+                '🤗','🤔','🤨','😐','😌','😔','😢','😭','😤','😡','😱','😳','😴','🤒','🙏','🤝',
+            ] },
+            { icon: '👍', label: 'Gestures', items: [
+                '👍','👎','👏','🙌','👌','✌️','🤞','🫶','👋','🤙','💪','🙏','❤️','🧡','💛','💚',
+                '💙','💜','🖤','🤍','💯','✨','🔥','🎉','🎊','⭐','🌟','⚡','💡','✅','❌','⚠️',
+            ] },
+            { icon: '📞', label: 'Work & Support', items: [
+                '📞','📱','💬','📧','📩','📎','📄','📋','📅','⏰','⏳','🕒','📍','🏢','🏠','🚗',
+                '✈️','📦','🚚','💳','🧾','💰','🔧','🛠️','⚙️','🔒','🔑','🖥️','💻','🎧','🎙️','📷',
+            ] },
+            { icon: '☕', label: 'More', items: [
+                '☕','🍵','🍕','🍔','🎂','🥂','🌍','☀️','🌧️','❄️','🌈','🌺','🍀','🐶','🐱','🚀',
+                '🎯','🏆','🥇','🔔','🔕','📌','🔗','🆕','🆓','🆗','ℹ️','❓','❗','➡️','⬅️','🔄',
+            ] },
+        ];
+
+        const popover = core.node('div', 'inbox-emoji-popover');
+        popover.hidden = true;
+        popover.setAttribute('role', 'dialog');
+        popover.setAttribute('aria-label', 'Insert emoji');
+
+        const tabBar = core.node('div', 'inbox-emoji-tabs');
+        const grid = core.node('div', 'inbox-emoji-grid');
+        let activeTab = 0;
+
+        const renderGrid = index => {
+            activeTab = index;
+            Array.from(tabBar.children).forEach((btn, idx) => {
+                btn.classList.toggle('is-active', idx === index);
+                btn.setAttribute('aria-pressed', idx === index ? 'true' : 'false');
+            });
+            grid.replaceChildren();
+            for (const emoji of categories[index].items) {
+                const item = core.node('button', 'inbox-emoji-item', emoji);
+                item.type = 'button';
+                item.setAttribute('aria-label', 'Insert ' + emoji);
+                item.addEventListener('click', () => {
+                    if (textarea.disabled) {
+                        close();
+                        return;
+                    }
+                    const start = typeof textarea.selectionStart === 'number' ? textarea.selectionStart : textarea.value.length;
+                    const end = typeof textarea.selectionEnd === 'number' ? textarea.selectionEnd : textarea.value.length;
+                    textarea.value = textarea.value.slice(0, start) + emoji + textarea.value.slice(end);
+                    const caret = start + emoji.length;
+                    if (typeof textarea.setSelectionRange === 'function') textarea.setSelectionRange(caret, caret);
+                    textarea.focus();
+                    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+                    if (onInsert) onInsert(emoji);
+                    close();
+                });
+                grid.append(item);
+            }
+        };
+
+        categories.forEach((cat, idx) => {
+            const tab = core.node('button', 'inbox-emoji-tab', cat.icon);
+            tab.type = 'button';
+            tab.setAttribute('aria-label', cat.label);
+            tab.addEventListener('click', () => renderGrid(idx));
+            tabBar.append(tab);
+        });
+
+        popover.append(tabBar, grid);
+        container.append(popover);
+        renderGrid(0);
+
+        const open = () => {
+            if (triggerBtn.disabled || textarea.disabled) return;
+            popover.hidden = false;
+            triggerBtn.classList.add('is-active');
+            triggerBtn.setAttribute('aria-expanded', 'true');
+        };
+
+        const close = () => {
+            if (popover.hidden) return;
+            popover.hidden = true;
+            triggerBtn.classList.remove('is-active');
+            triggerBtn.setAttribute('aria-expanded', 'false');
+        };
+
+        const onTrigger = () => {
+            if (popover.hidden) open(); else close();
+        };
+
+        const onDocClick = event => {
+            if (popover.hidden) return;
+            if (!popover.contains(event.target) && !triggerBtn.contains(event.target)) close();
+        };
+
+        const onDocKey = event => {
+            if (event.key === 'Escape' && !popover.hidden) {
+                event.preventDefault();
+                close();
+                triggerBtn.focus();
+            }
+        };
+
+        triggerBtn.setAttribute('aria-haspopup', 'dialog');
+        triggerBtn.setAttribute('aria-expanded', 'false');
+        triggerBtn.addEventListener('click', onTrigger);
+        document.addEventListener('click', onDocClick);
+        document.addEventListener('keydown', onDocKey);
+
+        return {
+            close,
+            destroy() {
+                close();
+                triggerBtn.removeEventListener('click', onTrigger);
+                document.removeEventListener('click', onDocClick);
+                document.removeEventListener('keydown', onDocKey);
+                popover.remove();
+            },
         };
     },
 
@@ -467,7 +670,10 @@ window.AiPBXInboxCore = {
         const extension = String(name || '').split('.').pop().toLowerCase();
         const icons = {
             pdf: 'fa-file-pdf', jpg: 'fa-file-image', jpeg: 'fa-file-image', png: 'fa-file-image',
-            ogg: 'fa-microphone', oga: 'fa-microphone', mp3: 'fa-file-audio', m4a: 'fa-file-audio', mp4: 'fa-file-video',
+            gif: 'fa-file-image', webp: 'fa-file-image',
+            ogg: 'fa-microphone', oga: 'fa-microphone', opus: 'fa-microphone', webm: 'fa-microphone',
+            mp3: 'fa-file-audio', m4a: 'fa-file-audio', wav: 'fa-file-audio', aac: 'fa-file-audio',
+            mp4: 'fa-file-video',
         };
         if (Object.hasOwn(icons, extension)) return icons[extension];
         if (mime === 'application/pdf') return 'fa-file-pdf';
@@ -523,7 +729,8 @@ window.AiPBXInboxCore = {
                     const rawType = String(rawBlob.type || '').toLowerCase().split(';')[0].trim();
                     const safeInlineTypes = new Set([
                         'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-                        'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4', 'application/pdf',
+                        'audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/aac', 'audio/webm',
+                        'video/mp4', 'application/pdf',
                     ]);
                     const blob = safeInlineTypes.has(rawType) ? rawBlob : rawBlob.slice(0, rawBlob.size, 'application/octet-stream');
                     const filename = response.headers.get('Content-Disposition')?.match(/filename="([A-Za-z0-9._-]+)"/)?.[1];

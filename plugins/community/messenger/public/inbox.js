@@ -20,11 +20,22 @@
     const mode = byId('msg-type');
     const tagWrap = byId('msg-tag-wrap');
     const tagSelect = byId('msg-tag');
+    const tagBtn = byId('msg-tag-btn');
+    const tagClose = byId('msg-tag-close');
     const historyEl = byId('msg-history');
     const timelineEl = byId('msg-timeline');
     const fileInput = byId('msg-file');
     const fileChip = byId('msg-file-preview');
-    const drop = byId('msg-drop');
+    const bar = byId('msg-bar');
+    const textInput = byId('msg-text');
+    const emojiBtn = byId('msg-emoji-btn');
+    const attachBtn = byId('msg-attach-btn');
+    const recordBtn = byId('msg-record-btn');
+    const recordBar = byId('msg-record-bar');
+    const recordStatus = byId('msg-record-status');
+    const cancelRecordBtn = byId('msg-record-cancel');
+    const stopRecordBtn = byId('msg-record-stop');
+    const sendBtn = byId('msg-send');
     const threads = new Map();
     const messages = new Map();
     const events = new Map();
@@ -36,6 +47,8 @@
     const query = new URLSearchParams(location.search);
     let selected = Number(query.get('conversation') || query.get('focus')) || 0;
     let thread = null;
+    let tagMode = false;
+    let canFreeForm = false;
     let cursor = 0;
     let threadCursor = 0;
     let sending = false;
@@ -52,28 +65,49 @@
         failed: 'Failed',
         unconfirmed: 'Delivery unconfirmed',
     };
+    const autoGrow = core.autoGrowTextarea(textInput);
+    const picker = core.emojiPicker({ triggerBtn: emojiBtn, textarea: textInput, container: bar });
     const attachments = core.attachmentComposer({
         prefix: 'msg',
         fileInput,
         fileChip,
-        dropTarget: drop,
+        dropTarget: composer,
+        composer,
+        attachBtn,
+        recordBtn,
+        recordBar,
+        recordStatus,
+        cancelRecordBtn,
+        stopRecordBtn,
         acceptTypes: new Set([
-            'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-            'application/pdf', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'video/mp4',
+            'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf',
+            'audio/ogg', 'application/ogg', 'audio/opus', 'audio/mpeg', 'audio/mp4',
+            'audio/x-m4a', 'audio/aac', 'audio/x-aac', 'audio/wav', 'audio/x-wav', 'audio/webm',
+            'video/mp4',
         ]),
         acceptExtensions: {
             jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
-            pdf: 'application/pdf', ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4',
+            pdf: 'application/pdf', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg',
+            mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', webm: 'audio/webm',
+            mp4: 'video/mp4',
         },
         isBusy: () => sending,
+        canPaste: () => canFreeForm && !tagMode,
+        canDrop: () => canFreeForm && !tagMode,
         onClearNonce: () => { pendingNonce = null; },
         onReport: report,
-        onEnsureMediaMode: dispatch => {
-            if (mode.value !== 'media') {
-                mode.value = 'media';
-                if (dispatch) mode.dispatchEvent(new Event('change'));
-                else controls();
+        onStateChange: () => controls(),
+        onChange: file => {
+            if (file) {
+                tagMode = false;
+                textInput.value = '';
+                autoGrow.reset();
             }
+            controls();
+        },
+        onVoiceRecorded: () => {
+            textInput.value = '';
+            autoGrow.reset();
         },
     });
 
@@ -299,26 +333,39 @@
             : (windowOpen && Number.isFinite(minutesLeft) ? 'Reply window closes in ' + Math.floor(minutesLeft / 60) + ' h ' + (minutesLeft % 60) + ' min.'
                 : (windowOpen ? '' : 'The 24-hour reply window is closed. Select a Meta message tag.'));
         note.classList.toggle('msg-window-soon', windowOpen && Number.isFinite(minutesLeft) && minutesLeft <= 60);
-        for (const option of mode.options) option.disabled = option.value !== 'tag' && !windowOpen;
-        if (mode.selectedOptions[0]?.disabled) mode.value = 'tag';
+        canFreeForm = windowOpen;
+        if (!canFreeForm) tagMode = true;
         controls();
     }
 
     function controls() {
-        const usingTag = mode.value === 'tag';
-        const usingMedia = mode.value === 'media';
+        const usingTag = tagMode || !canFreeForm;
+        const file = usingTag ? null : attachments.getFile();
+        const usingMedia = Boolean(file);
+        mode.value = usingTag ? 'tag' : (usingMedia ? 'media' : 'text');
         tagWrap.hidden = !usingTag;
         tagSelect.disabled = !usingTag;
-        byId('msg-text-label').hidden = usingMedia;
-        composer.elements.text.required = !usingMedia;
-        byId('msg-file-label').hidden = !usingMedia;
-        fileInput.disabled = !usingMedia;
-        byId('msg-send').disabled = sending;
+        tagClose.hidden = !canFreeForm;
+        tagBtn.classList.toggle('is-active', usingTag);
+        fileInput.disabled = usingTag;
+        attachBtn.hidden = usingTag;
+        recordBtn.hidden = usingTag || !attachments.hasVoiceSupport();
+        textInput.disabled = usingMedia;
+        textInput.required = !usingMedia;
+        textInput.placeholder = usingMedia
+            ? 'Attachment ready — press Send'
+            : (usingTag ? 'Write a tagged message…' : 'Write a message…');
+        emojiBtn.disabled = usingMedia;
+        if (usingMedia) picker.close();
+        sendBtn.disabled = sending || attachments.isRecording();
     }
 
     function choose(id) {
         if (sending) return;
+        attachments.stopVoiceRecorder(true);
+        picker.close();
         selected = id;
+        tagMode = false;
         thread = null;
         oldestFirst = false;
         threadCursor = 0;
@@ -328,6 +375,7 @@
         attachments.clearChip();
         timeline();
         composer.reset();
+        autoGrow.reset();
         pendingNonce = null;
         report('');
         display();
@@ -364,6 +412,8 @@
             if (root.isConnected) report(error.message);
         }
     }, () => {
+        attachments.stopVoiceRecorder(true);
+        picker.destroy();
         core.media.clear();
         attachments.clearChip();
     });
@@ -389,7 +439,26 @@
     });
     selectPage.addEventListener('change', list);
     byId('msg-search').addEventListener('input', list);
-    mode.addEventListener('change', controls);
+    tagBtn.addEventListener('click', () => {
+        if (sending) return;
+        if (tagMode && canFreeForm) {
+            tagMode = false;
+        } else {
+            attachments.stopVoiceRecorder(true);
+            attachments.clearChip();
+            tagMode = true;
+        }
+        pendingNonce = null;
+        controls();
+        textInput.focus();
+    });
+    tagClose.addEventListener('click', () => {
+        if (sending || !canFreeForm) return;
+        tagMode = false;
+        pendingNonce = null;
+        controls();
+        textInput.focus();
+    });
     byId('msg-older').addEventListener('click', async event => {
         const control = event.currentTarget;
         const id = selected;
@@ -407,34 +476,40 @@
         finally { control.disabled = false; }
     });
 
-    composer.elements.text.addEventListener('keydown', event => {
-        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-            event.preventDefault();
-            if (!sending) composer.requestSubmit();
-        }
-    });
+    core.bindEnterSubmit(textInput, composer, () => !sending && !attachments.isRecording());
 
     composer.addEventListener('input', () => { if (!sending) pendingNonce = null; });
     composer.addEventListener('submit', async event => {
         event.preventDefault();
+        if (sending || attachments.isRecording()) return;
+        const usingTag = tagMode || !canFreeForm;
+        const selectedFile = usingTag ? null : attachments.getFile();
+        mode.value = usingTag ? 'tag' : (selectedFile ? 'media' : 'text');
+        if (mode.value !== 'media' && textInput.value.trim() === '') {
+            textInput.focus();
+            return;
+        }
         const form = new FormData(composer);
         form.delete('attachment');
         if (mode.value === 'media') {
-            const selectedFile = attachments.getFile();
             if (!selectedFile) {
                 report('Choose an attachment to send.');
                 return;
             }
+            form.set('text', '');
             form.set('attachment', selectedFile);
         }
         pendingNonce ??= core.nonce();
         sending = true;
+        picker.close();
         controls();
         try {
             await request('send', { request_id: pendingNonce, conversation: selected }, form);
             pendingNonce = null;
-            composer.elements.text.value = '';
+            textInput.value = '';
+            autoGrow.reset();
             attachments.clearChip();
+            if (canFreeForm) tagMode = false;
             report('');
         } catch (error) {
             if (error.confirmed) pendingNonce = null;

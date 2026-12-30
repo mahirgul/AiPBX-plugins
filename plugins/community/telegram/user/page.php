@@ -51,21 +51,39 @@ echo uiPageHeader('fab fa-telegram', 'Telegram Inbox');
         </div>
         <form id="tg-compose" class="tg-composer" hidden>
             <input type="file" id="tg-file" name="attachment" hidden
-                accept="image/jpeg,image/png,image/webp,application/pdf,audio/ogg,audio/mpeg,audio/mp4,video/mp4">
+                accept="image/jpeg,image/png,image/webp,application/pdf,audio/ogg,audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/webm,video/mp4,.ogg,.oga,.opus,.mp3,.m4a,.aac,.wav,.webm">
+            <div id="tg-record-bar" class="inbox-record-bar" hidden>
+                <span class="inbox-record-dot" aria-hidden="true"></span>
+                <span id="tg-record-status" class="inbox-record-time"></span>
+                <div class="inbox-record-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="tg-record-cancel" data-tip="Cancel recording" aria-label="Cancel recording">
+                        <i class="fas fa-times"></i>
+                    </button>
+                    <button type="button" class="btn btn-danger btn-sm" id="tg-record-stop" data-tip="Stop and attach" aria-label="Stop and attach">
+                        <i class="fas fa-stop"></i>
+                    </button>
+                </div>
+            </div>
             <div id="tg-file-preview" class="tg-chip" hidden></div>
-            <label class="form-group">Message or caption
-                <textarea class="form-control" name="text" rows="2" maxlength="4096"></textarea>
-            </label>
-            <div class="tg-send-row">
-                <button type="button" class="btn btn-secondary btn-sm tg-icon-btn" id="tg-attach-btn" data-tip="Attach image, video, audio or PDF" aria-label="Attach media">
-                    <i class="fas fa-paperclip"></i>
-                </button>
-                <button type="button" class="btn btn-secondary btn-sm tg-icon-btn" id="tg-record-btn" data-tip="Record voice note" aria-label="Record voice note" hidden>
-                    <i class="fas fa-microphone"></i>
-                </button>
-                <span id="tg-record-status" class="tg-record-status" hidden></span>
-                <button type="submit" class="btn btn-primary" id="tg-send">Send</button>
-                <span class="tg-send-hint">Enter sends, Shift+Enter adds a line · Paste or drop images</span>
+            <div id="tg-bar" class="inbox-composer-bar">
+                <div id="tg-pill" class="inbox-composer-pill">
+                    <label for="tg-text" class="inbox-sr-only">Message or caption</label>
+                    <textarea id="tg-text" class="inbox-composer-input" name="text" rows="1" maxlength="4096" placeholder="Write a message…"></textarea>
+                    <div class="inbox-composer-tools">
+                        <button type="button" class="inbox-tool-btn" id="tg-emoji-btn" data-tip="Insert emoji" aria-label="Insert emoji">
+                            <i class="far fa-smile"></i>
+                        </button>
+                        <button type="button" class="inbox-tool-btn" id="tg-attach-btn" data-tip="Attach image, audio, video or PDF" aria-label="Attach media">
+                            <i class="fas fa-paperclip"></i>
+                        </button>
+                        <button type="button" class="inbox-tool-btn" id="tg-record-btn" data-tip="Record voice note" aria-label="Record voice note" hidden>
+                            <i class="fas fa-microphone"></i>
+                        </button>
+                        <button type="submit" class="inbox-send-btn" id="tg-send" data-tip="Send" aria-label="Send message">
+                            <i class="fas fa-paper-plane"></i>
+                        </button>
+                    </div>
+                </div>
             </div>
         </form>
     </div>

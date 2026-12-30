@@ -6,6 +6,7 @@ const timers = new Map();
 let timerId = 0;
 const browser = {
     window: {},
+    Event,
     FormData,
     DOMException,
     AbortController,
@@ -109,7 +110,7 @@ assert.equal(refreshes.length, 3, 'no queued refresh after the page is detached'
 assert.equal(timers.size, 0);
 assert.equal(disposed, 1);
 
-const { initials, clock } = browser.window.AiPBXInboxCore;
+const { initials, clock, attachmentIcon, bindEnterSubmit, autoGrowTextarea, emojiPicker } = browser.window.AiPBXInboxCore;
 assert.equal(initials('Jane Doe'), 'JD');
 assert.equal(initials('+43690104846'), '43');
 assert.equal(initials('@alice_bot'), 'AL');
@@ -117,4 +118,97 @@ assert.equal(initials(''), '?');
 assert.equal(clock(''), '');
 assert.equal(clock('invalid-date'), '');
 assert.equal(typeof clock('2026-01-15 12:30:00'), 'string');
-console.log('Inbox transport, media cache, timeline ordering, UI helpers and refresh lifecycle tests passed.');
+assert.equal(attachmentIcon('note.webm', 'audio/webm'), 'fa-microphone');
+assert.equal(attachmentIcon('clip.wav', 'audio/wav'), 'fa-file-audio');
+assert.equal(attachmentIcon('clip.aac', 'audio/aac'), 'fa-file-audio');
+
+// IME-safe Enter-to-submit: plain Enter submits; Shift+Enter, isComposing, and Safari keyCode 229 do not.
+function makeMockEl(tag) {
+    const et = new EventTarget();
+    const classes = new Set();
+    const attrs = new Map();
+    const children = [];
+    return Object.assign(et, {
+        tagName: tag.toUpperCase(),
+        className: '',
+        textContent: '',
+        hidden: false,
+        disabled: false,
+        value: '',
+        style: {},
+        scrollHeight: 64,
+        selectionStart: 0,
+        selectionEnd: 0,
+        children,
+        classList: {
+            add: (...c) => c.forEach(x => classes.add(x)),
+            remove: (...c) => c.forEach(x => classes.delete(x)),
+            toggle: (c, f) => { if (f === undefined ? !classes.has(c) : f) classes.add(c); else classes.delete(c); },
+            contains: c => classes.has(c),
+        },
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        getAttribute: k => attrs.get(k) ?? null,
+        append: (...nodes) => { children.push(...nodes); },
+        replaceChildren: (...nodes) => { children.length = 0; children.push(...nodes); },
+        contains(target) { return target === this || children.some(ch => ch.contains?.(target)); },
+        setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; },
+        focus() { this.focused = true; },
+        remove() { this.removed = true; },
+    });
+}
+browser.document.createElement = tag => makeMockEl(tag);
+const mockTa = makeMockEl('textarea');
+let submits = 0;
+const mockForm = { requestSubmit() { submits++; } };
+bindEnterSubmit(mockTa, mockForm);
+
+const sendKey = (opts) => {
+    const ev = Object.assign(new Event('keydown', { cancelable: true }), opts);
+    mockTa.dispatchEvent(ev);
+    return ev;
+};
+sendKey({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 13 });
+assert.equal(submits, 1, 'plain Enter submits');
+sendKey({ key: 'Enter', shiftKey: true, isComposing: false, keyCode: 13 });
+assert.equal(submits, 1, 'Shift+Enter must not submit');
+sendKey({ key: 'Enter', shiftKey: false, isComposing: true, keyCode: 13 });
+assert.equal(submits, 1, 'IME isComposing must not submit');
+sendKey({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 229 });
+assert.equal(submits, 1, 'Safari IME keyCode 229 must not submit');
+
+// Auto-grow fallback when CSS.supports is unavailable
+const ag = autoGrowTextarea(mockTa, 120);
+mockTa.scrollHeight = 88;
+mockTa.dispatchEvent(new Event('input'));
+assert.equal(mockTa.style.height, '88px');
+ag.reset();
+assert.equal(mockTa.style.height, '');
+
+// Emoji picker opens, inserts at caret, dispatches input, closes on pick/Escape, and destroys cleanly
+const triggerBtn = makeMockEl('button');
+const container = makeMockEl('div');
+mockTa.value = 'Hi ';
+mockTa.selectionStart = 3;
+mockTa.selectionEnd = 3;
+let inputEvents = 0;
+mockTa.addEventListener('input', () => { inputEvents++; });
+const picker = emojiPicker({ triggerBtn, textarea: mockTa, container });
+assert.equal(container.children.length, 1);
+const popover = container.children[0];
+assert.equal(popover.hidden, true);
+triggerBtn.dispatchEvent(new Event('click'));
+assert.equal(popover.hidden, false);
+assert.equal(triggerBtn.getAttribute('aria-expanded'), 'true');
+const firstEmojiBtn = popover.children[1].children[0];
+firstEmojiBtn.dispatchEvent(new Event('click'));
+assert.equal(popover.hidden, true);
+assert.equal(mockTa.value, 'Hi 😀');
+assert.equal(inputEvents, 1);
+triggerBtn.dispatchEvent(new Event('click'));
+assert.equal(popover.hidden, false);
+browser.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }));
+assert.equal(popover.hidden, true);
+picker.destroy();
+assert.equal(popover.removed, true);
+
+console.log('Inbox transport, media cache, timeline ordering, composer helpers and refresh lifecycle tests passed.');

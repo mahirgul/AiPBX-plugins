@@ -58,46 +58,66 @@ echo uiPageHeader('fab fa-whatsapp', 'WhatsApp Inbox');
             <p>Select a conversation to read and answer it here.</p>
         </div>
         <form id="wa-composer" class="wa-composer" hidden>
+            <input type="hidden" id="wa-type" name="type" value="text">
+            <input type="file" id="wa-file" name="attachment" hidden
+                accept="image/jpeg,image/png,application/pdf,audio/ogg,audio/mpeg,audio/mp4,audio/aac,audio/wav,audio/webm,video/mp4,.ogg,.oga,.opus,.mp3,.m4a,.aac,.wav,.webm">
             <div id="wa-start" hidden>
                 <label class="form-group">Recipient number
                     <input class="form-control" name="peer" type="tel" placeholder="+15551234567">
                 </label>
                 <label class="u-check-label"><input type="checkbox" class="u-accent" name="consent" value="1"> The customer has agreed to receive WhatsApp messages.</label>
             </div>
-            <label class="form-group">Message type
-                <select id="wa-type" class="form-control" name="type">
-                    <option value="text">Text</option><option value="media">Attachment</option><option value="template">Approved template</option>
-                </select>
-            </label>
-            <label id="wa-text-label" class="form-group">Message or caption
-                <textarea class="form-control" name="text" rows="3" maxlength="4096"></textarea>
-            </label>
-            <div id="wa-file-label" hidden>
-                <div id="wa-drop" class="wa-drop">
-                    <i class="fas fa-paperclip"></i>
-                    <span>Choose a file or drop it here — pictures, voice notes, video or PDF, up to 10 MB</span>
-                    <input type="file" id="wa-file" name="attachment"
-                        accept="image/jpeg,image/png,application/pdf,audio/ogg,audio/mpeg,audio/mp4,video/mp4">
+            <div id="wa-templates" class="inbox-mode-panel" hidden>
+                <div class="inbox-mode-head">
+                    <span class="inbox-mode-title"><i class="fas fa-file-alt"></i> Approved template</span>
+                    <button type="button" class="inbox-mode-close" id="wa-template-close" data-tip="Back to message" aria-label="Back to message">
+                        <i class="fas fa-times"></i>
+                    </button>
                 </div>
-                <div id="wa-file-preview" class="wa-chip" hidden></div>
-            </div>
-            <div id="wa-templates" hidden>
-                <label class="form-group">Approved template
+                <label class="form-group">Template
                     <select class="form-control" id="wa-template"></select>
                 </label>
                 <p id="wa-template-preview" class="u-muted"></p>
                 <div id="wa-variables"></div>
+                <div class="inbox-mode-actions">
+                    <button type="submit" class="btn btn-primary btn-sm" id="wa-send-template">Send</button>
+                </div>
             </div>
-            <div class="wa-send-row">
-                <button type="button" class="btn btn-secondary btn-sm wa-icon-btn" id="wa-attach-btn" data-tip="Attach image, video, audio or PDF" aria-label="Attach media">
-                    <i class="fas fa-paperclip"></i>
-                </button>
-                <button type="button" class="btn btn-secondary btn-sm wa-icon-btn" id="wa-record-btn" data-tip="Record voice note" aria-label="Record voice note" hidden>
-                    <i class="fas fa-microphone"></i>
-                </button>
-                <span id="wa-record-status" class="wa-record-status" hidden></span>
-                <button type="submit" class="btn btn-primary" id="wa-send">Send</button>
-                <span class="wa-send-hint">Enter sends, Shift+Enter adds a line · Paste or drop images</span>
+            <div id="wa-record-bar" class="inbox-record-bar" hidden>
+                <span class="inbox-record-dot" aria-hidden="true"></span>
+                <span id="wa-record-status" class="inbox-record-time"></span>
+                <div class="inbox-record-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" id="wa-record-cancel" data-tip="Cancel recording" aria-label="Cancel recording">
+                        <i class="fas fa-times"></i>
+                    </button>
+                    <button type="button" class="btn btn-danger btn-sm" id="wa-record-stop" data-tip="Stop and attach" aria-label="Stop and attach">
+                        <i class="fas fa-stop"></i>
+                    </button>
+                </div>
+            </div>
+            <div id="wa-file-preview" class="wa-chip" hidden></div>
+            <div id="wa-bar" class="inbox-composer-bar">
+                <div id="wa-pill" class="inbox-composer-pill">
+                    <label for="wa-text" class="inbox-sr-only">Message or caption</label>
+                    <textarea id="wa-text" class="inbox-composer-input" name="text" rows="1" maxlength="4096" placeholder="Write a message…"></textarea>
+                    <div class="inbox-composer-tools">
+                        <button type="button" class="inbox-tool-btn" id="wa-emoji-btn" data-tip="Insert emoji" aria-label="Insert emoji">
+                            <i class="far fa-smile"></i>
+                        </button>
+                        <button type="button" class="inbox-tool-btn" id="wa-attach-btn" data-tip="Attach image, audio, video or PDF" aria-label="Attach media">
+                            <i class="fas fa-paperclip"></i>
+                        </button>
+                        <button type="button" class="inbox-tool-btn" id="wa-record-btn" data-tip="Record voice note" aria-label="Record voice note" hidden>
+                            <i class="fas fa-microphone"></i>
+                        </button>
+                        <button type="button" class="inbox-tool-btn" id="wa-template-btn" data-tip="Approved template" aria-label="Approved template">
+                            <i class="fas fa-ellipsis-h"></i>
+                        </button>
+                        <button type="submit" class="inbox-send-btn" id="wa-send" data-tip="Send" aria-label="Send message">
+                            <i class="fas fa-paper-plane"></i>
+                        </button>
+                    </div>
+                </div>
             </div>
         </form>
     </div>

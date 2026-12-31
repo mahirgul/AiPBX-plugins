@@ -203,6 +203,11 @@ $seedSpecs = [
         'insert' => "INSERT INTO `plg_billing_providers` (`name`, `provider`, `base_url`, `api_key_encrypted`) VALUES ('Primary Billing', 'clientfence', 'https://billing.example.test', 'enc:test')",
         'where' => "`name` = 'Primary Billing'",
     ],
+    'visual-ivr' => [
+        'table' => 'plg_visual_ivr_flows',
+        'insert' => "INSERT INTO `plg_visual_ivr_flows` (`name`, `description`, `internal_number`, `is_active`, `draft_json`) VALUES ('Main Visual IVR', 'Upgrade test flow', '7901', 1, '{\"nodes\":[]}')",
+        'where' => "`internal_number` = '7901'",
+    ],
     'whatsapp' => [
         'table' => 'plg_wa_numbers',
         'insert' => "INSERT INTO `plg_wa_numbers` (`phone_number_id`, `display_number`, `waba_id`, `label`, `enabled`) VALUES ('9988776655', '+15559876543', 'waba-1', 'Support WA', 1)",

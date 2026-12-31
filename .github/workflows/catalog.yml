@@ -98,9 +98,19 @@ jobs:
           extensions: curl, dom, mbstring, pcntl, pdo_mysql, pdo_sqlite, xmlwriter, zip
           coverage: none
       - name: Validate before publishing
+        env:
+          CORE_REF: ${{ steps.core.outputs.ref }}
         run: |
           find plugins/community examples/sample-plugin -name '*.php' -print0 | xargs -0 -n1 php -l
+          core_ver="${CORE_REF#v}"
           for dir in plugins/community/*/; do
+            if [[ "$CORE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              req=$(jq -r '.requires_aipbx // "0.0.0"' "$dir/plugin.json")
+              if [ "$(printf '%s\n%s\n' "$core_ver" "$req" | sort -V | tail -1)" != "$core_ver" ]; then
+                echo "Skipping $(basename "$dir") against $CORE_REF (requires AiPBX $req)"
+                continue
+              fi
+            fi
             python3 .aipbx-core/scripts/check_plugins.py --path "$dir"
           done
           python3 .aipbx-core/scripts/check_plugins.py --path examples/sample-plugin/
@@ -155,6 +165,7 @@ jobs:
           CALL_MAIL_TEST_DSN="$SMS_TEST_DSN" CALL_MAIL_TEST_USER="$SMS_TEST_USER" CALL_MAIL_TEST_PASSWORD="$SMS_TEST_PASSWORD" php plugins/community/call-mail-notification/tests/call_mail_notification_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/ai-engineer/tests/ai_engineer_test.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php plugins/community/voip-billing/tests/billing.php
+          php plugins/community/visual-ivr/tests/VisualIvrTest.php
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" php scripts/tests/plugin-isolation-runners.php
           php -r '$db = new PDO("mysql:host=127.0.0.1", getenv("SMS_TEST_USER"), getenv("SMS_TEST_PASSWORD")); $db->exec("CREATE DATABASE upgrade_test CHARACTER SET utf8mb4");'
           AIPBX_CORE_DIR="$GITHUB_WORKSPACE/.aipbx-core" PLUGIN_UPGRADE_DSN="mysql:host=127.0.0.1;dbname=upgrade_test;charset=utf8mb4" PLUGIN_UPGRADE_USER="$SMS_TEST_USER" PLUGIN_UPGRADE_PASSWORD="$SMS_TEST_PASSWORD" php scripts/tests/plugin-upgrade-paths.php

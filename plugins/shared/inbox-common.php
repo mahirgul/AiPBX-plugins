@@ -147,6 +147,27 @@ if (!class_exists('PluginMobileInboxHelper', false)) {
     final class PluginMobileInboxHelper
     {
         /**
+         * Converts a naive UTC DB timestamp (`YYYY-MM-DD HH:MM:SS`) into the server's
+         * configured display timezone (`date_default_timezone_get()`, matching `aipbx-chat`
+         * and SMS) so iOS and Android apps render and sort external threads consistently
+         * alongside internal chats.
+         */
+        public static function utcToLocal(string $stamp, ?string $targetTz = null): string
+        {
+            $stamp = trim($stamp);
+            if ($stamp === '' || preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/D', $stamp) !== 1) {
+                return $stamp;
+            }
+            try {
+                $tzName = ($targetTz !== null && $targetTz !== '') ? $targetTz : date_default_timezone_get();
+                $dt = new DateTimeImmutable(str_replace('T', ' ', substr($stamp, 0, 19)), new DateTimeZone('UTC'));
+                return $dt->setTimezone(new DateTimeZone($tzName))->format('Y-m-d H:i:s');
+            } catch (Throwable) {
+                return $stamp;
+            }
+        }
+
+        /**
          * @param list<array<string, mixed>> $rows
          * @return list<array<string, mixed>>
          */
@@ -166,7 +187,7 @@ if (!class_exists('PluginMobileInboxHelper', false)) {
                     'media_id'     => $hasMedia ? (string) $m['id'] : '',
                     'status'       => (string) ($m[$statusField] ?? 'sent'),
                     'error_detail' => (string) ($m['error_detail'] ?? ''),
-                    'created_at'   => (string) ($m['created_at'] ?? ''),
+                    'created_at'   => self::utcToLocal((string) ($m['created_at'] ?? '')),
                 ];
             }
             return $messages;
@@ -186,7 +207,7 @@ if (!class_exists('PluginMobileInboxHelper', false)) {
                     'actor'      => (string) ($e['actor'] ?? ''),
                     'target'     => (string) ($e['target'] ?? ''),
                     'note'       => (string) ($e['note'] ?? ''),
-                    'created_at' => (string) ($e['created_at'] ?? ''),
+                    'created_at' => self::utcToLocal((string) ($e['created_at'] ?? '')),
                 ];
             }
             return $events;
@@ -240,7 +261,8 @@ if (!class_exists('PluginInboxAudioHelper', false)) {
             if (in_array($mime, ['audio/x-m4a', 'audio/m4a', 'audio/mp4a-latm'], true) && !$hasVideoHdlr) {
                 return 'audio/mp4';
             }
-            if ($mime === 'video/mp4' && $hasAudioHdlr && !$hasVideoHdlr) {
+            if (in_array($mime, ['video/mp4', 'video/quicktime', 'video/3gpp', 'audio/3gpp'], true)
+                && $hasAudioHdlr && !$hasVideoHdlr) {
                 return 'audio/mp4';
             }
             if (in_array($mime, ['application/ogg', 'audio/opus', 'audio/x-opus+ogg'], true)

@@ -189,7 +189,7 @@
 }
 
 .tg-media img { cursor: zoom-in; }
-.tg-media audio { width: min(280px, 100%); }
+.tg-media audio { width: min(260px, 65vw); min-width: 200px; max-width: 100%; }
 .tg-media-loading { font-size: 0.8571rem; color: var(--text-muted); padding: 6px 0; }
 .tg-media-row { display: flex; align-items: center; gap: 10px; }
 

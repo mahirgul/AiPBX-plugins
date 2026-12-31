@@ -64,6 +64,33 @@ audioAssert(PluginInboxAudioHelper::normalizeMediaMime('application/ogg', $appOg
 audioAssert(PluginInboxAudioHelper::normalizeMediaMime('video/webm', $webmVideoStub) === 'video/webm', 'WebM with video track must remain video/webm');
 audioAssert(PluginInboxAudioHelper::normalizeMediaMime('audio/x-wav', 'RIFF') === 'audio/wav', 'audio/x-wav -> audio/wav');
 audioAssert(PluginInboxAudioHelper::normalizeMediaMime('audio/x-hx-aac-adts', "\xff\xf1") === 'audio/aac', 'audio/x-hx-aac-adts -> audio/aac');
+audioAssert(PluginInboxAudioHelper::normalizeMediaMime('video/quicktime', $androidAudioMp4) === 'audio/mp4', 'audio-only video/quicktime -> audio/mp4');
+audioAssert(PluginInboxAudioHelper::normalizeMediaMime('video/3gpp', $androidAudioMp4) === 'audio/mp4', 'audio-only video/3gpp -> audio/mp4');
+audioAssert(PluginInboxAudioHelper::normalizeMediaMime('video/quicktime', $genuineVideoMp4) === 'video/quicktime', 'genuine video/quicktime remains video/quicktime');
+
+// Verify mobile external-inbox UTC -> server-local timestamp conversion (CET/CEST/UTC/Istanbul + projections).
+audioAssert(PluginMobileInboxHelper::utcToLocal('2026-12-31 17:26:00', 'Europe/Rome') === '2026-12-31 18:26:00', 'UTC -> CET (+01:00)');
+audioAssert(PluginMobileInboxHelper::utcToLocal('2026-07-15 17:26:00', 'Europe/Rome') === '2026-07-15 19:26:00', 'UTC -> CEST (+02:00)');
+audioAssert(PluginMobileInboxHelper::utcToLocal('2026-12-31T22:30:00.123456', 'Europe/Istanbul') === '2027-01-01 01:30:00', 'UTC -> TRT (+03:00) day rollover');
+audioAssert(PluginMobileInboxHelper::utcToLocal('2026-12-31 17:26:00', 'UTC') === '2026-12-31 17:26:00', 'UTC -> UTC');
+audioAssert(PluginMobileInboxHelper::utcToLocal('', 'Europe/Rome') === '', 'empty stamp passthrough');
+audioAssert(PluginMobileInboxHelper::utcToLocal('not-a-timestamp', 'Europe/Rome') === 'not-a-timestamp', 'malformed stamp passthrough');
+
+$prevTz = date_default_timezone_get();
+date_default_timezone_set('Europe/Rome');
+try {
+    $projectedMsgs = PluginMobileInboxHelper::projectMessages([
+        ['id' => 1, 'direction' => 'out', 'sender' => 'Admin', 'msg_type' => 'text', 'body' => 'Ok', 'wa_status' => 'read', 'created_at' => '2026-12-31 17:26:00'],
+    ], 'wa_status');
+    audioAssert($projectedMsgs[0]['created_at'] === '2026-12-31 18:26:00', 'projectMessages converts UTC to server local');
+
+    $projectedEvts = PluginMobileInboxHelper::projectEvents([
+        ['id' => 2, 'event_type' => 'closed', 'actor' => 'Test 2', 'target' => '', 'note' => '', 'created_at' => '2026-12-31 17:33:00'],
+    ]);
+    audioAssert($projectedEvts[0]['created_at'] === '2026-12-31 18:33:00', 'projectEvents converts UTC to server local');
+} finally {
+    date_default_timezone_set($prevTz);
+}
 
 $ffmpeg = PluginInboxAudioHelper::findFfmpeg();
 if ($ffmpeg !== null) {

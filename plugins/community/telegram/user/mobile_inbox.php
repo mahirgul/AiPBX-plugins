@@ -66,7 +66,7 @@ return static function (
                     'peer_name'        => $peerName,
                     'status'           => $status,
                     'assigned_user_id' => $t['owner_id'] ?? null,
-                    'last_message_at'  => (string) ($t['last_activity'] ?? ''),
+                    'last_message_at'  => PluginMobileInboxHelper::utcToLocal((string) ($t['last_activity'] ?? '')),
                     'last_preview'     => (string) ($t['preview'] ?? ''),
                     'unread_count'     => $status === 'unassigned' ? 1 : 0,
                     'window_open'      => true,
@@ -106,7 +106,7 @@ return static function (
                     'media_id'     => $hasMedia ? (string) $m['id'] : '',
                     'status'       => (string) ($m['state'] ?? 'sent'),
                     'error_detail' => (string) ($m['error_message'] ?? ''),
-                    'created_at'   => (string) ($m['created_at'] ?? ''),
+                    'created_at'   => PluginMobileInboxHelper::utcToLocal((string) ($m['created_at'] ?? '')),
                 ];
             }
             $events = [];
@@ -121,7 +121,7 @@ return static function (
                     'actor'      => (string) ($e['actor'] ?? ''),
                     'target'     => (string) ($e['target'] ?? ''),
                     'note'       => (string) ($e['note'] ?? ''),
-                    'created_at' => (string) ($e['created_at'] ?? ''),
+                    'created_at' => PluginMobileInboxHelper::utcToLocal((string) ($e['created_at'] ?? '')),
                 ];
             }
             $agents = [];

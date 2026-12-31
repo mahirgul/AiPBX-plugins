@@ -65,10 +65,55 @@ final class VisualIvrSecretVault
         return (int) $db->lastInsertId();
     }
 
+    /**
+     * Return names of flows (drafts or active published versions) referencing secret #$id.
+     *
+     * @return list<string>
+     */
+    public static function referencedByFlows(int $id): array
+    {
+        if ($id <= 0) {
+            return [];
+        }
+        $db = getDB();
+        $usedBy = [];
+        $checkJson = static function (string $rawJson, int $secretId): bool {
+            $decoded = json_decode($rawJson, true);
+            if (!is_array($decoded) || !is_array($decoded['nodes'] ?? null)) {
+                return false;
+            }
+            foreach ($decoded['nodes'] as $n) {
+                $d = is_array($n['data'] ?? null) ? $n['data'] : [];
+                if (($d['authType'] ?? 'none') !== 'none' && (int) ($d['secretId'] ?? 0) === $secretId) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        $rows = $db->query(
+            'SELECT f.id, f.name, f.draft_json, v.flow_json AS published_json
+               FROM plg_visual_ivr_flows f
+          LEFT JOIN plg_visual_ivr_versions v ON v.id = f.published_version_id'
+        )->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            $hit = (is_string($r['draft_json'] ?? null) && $checkJson($r['draft_json'], $id))
+                || (is_string($r['published_json'] ?? null) && $checkJson($r['published_json'], $id));
+            if ($hit) {
+                $usedBy[] = (string) ($r['name'] ?: ('#' . (int) $r['id']));
+            }
+        }
+        return $usedBy;
+    }
+
     public static function delete(int $id): bool
     {
         if ($id <= 0) {
             return false;
+        }
+        $usedBy = self::referencedByFlows($id);
+        if ($usedBy !== []) {
+            throw new \RuntimeException('Secret is still referenced by flow(s): ' . implode(', ', $usedBy));
         }
         $st = getDB()->prepare('DELETE FROM plg_visual_ivr_secrets WHERE id = ?');
         $st->execute([$id]);

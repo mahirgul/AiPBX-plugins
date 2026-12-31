@@ -160,8 +160,16 @@ final class Sms
     /** The numbers this user reads: those given to them; an administrator reads all. */
     public static function numbersFor(array $user): array
     {
-        $isAdmin = ($user['role'] ?? '') === 'admin'
-            || in_array('admin', (array) ($user['roles'] ?? []), true);
+        $roles = array_merge(
+            [(string) ($user['role'] ?? '')],
+            (array) ($user['roles'] ?? [])
+        );
+        if (function_exists('userRoles')
+            && (int) ($user['id'] ?? 0) > 0
+            && (int) ($user['id'] ?? 0) === (int) ($_SESSION['user_id'] ?? -1)) {
+            $roles = array_merge($roles, userRoles());
+        }
+        $isAdmin = in_array('admin', $roles, true);
         return array_values(array_filter(self::numbers(), static fn(array $n): bool => $isAdmin || in_array((int) ($user['id'] ?? 0), $n['user_ids'], true)));
     }
 

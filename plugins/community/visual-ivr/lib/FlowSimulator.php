@@ -86,7 +86,10 @@ final class VisualIvrFlowSimulator
         $maxSteps = max(20, min(1000, (int) ($input['maxSteps'] ?? self::DEFAULT_MAX_STEPS)));
         $defaultTimeoutMs = (int) ($input['defaultTimeoutMs'] ?? 3000);
         $scheduleOverride = strtolower(trim((string) ($input['scheduleOverride'] ?? 'auto')));
-        $dtmfIdx = 0;
+        /** @var object{totalSteps: int, dtmfIdx: int, subflowCache: array<int, ?array<string, mixed>>} $simState */
+        $simState = is_object($input['_simState'] ?? null)
+            ? $input['_simState']
+            : (object) ['totalSteps' => 0, 'dtmfIdx' => 0, 'subflowCache' => []];
 
         $steps = [];
         $visitedNodes = [];
@@ -98,7 +101,8 @@ final class VisualIvrFlowSimulator
 
         while ($node !== null) {
             $stepNum++;
-            if ($stepNum > $maxSteps) {
+            $simState->totalSteps++;
+            if ($simState->totalSteps > $maxSteps) {
                 $terminatedReason = "Max step limit ({$maxSteps}) reached";
                 break;
             }
@@ -135,8 +139,8 @@ final class VisualIvrFlowSimulator
 
                 case 'menu':
                     $retries = (int) ($data['retries'] ?? 2);
-                    $res = VisualIvrFlowLogic::resolveMenuDigit($norm, $nid, $dtmfSeq, $dtmfIdx, $retries);
-                    $dtmfIdx = $res['nextIdx'];
+                    $res = VisualIvrFlowLogic::resolveMenuDigit($norm, $nid, $dtmfSeq, $simState->dtmfIdx, $retries);
+                    $simState->dtmfIdx = $res['nextIdx'];
                     $handle = $res['handle'];
                     $vars['dtmf'] = $handle;
                     $message = "Menu input → {$handle}";
@@ -146,9 +150,9 @@ final class VisualIvrFlowSimulator
                     $varName = trim((string) ($data['name'] ?? 'digits')) ?: 'digits';
                     $minD = max(0, (int) ($data['minDigits'] ?? 1));
                     $maxD = max(1, (int) ($data['maxDigits'] ?? 4));
-                    $raw = $dtmfSeq[$dtmfIdx] ?? null;
+                    $raw = $dtmfSeq[$simState->dtmfIdx] ?? null;
                     if ($raw !== null) {
-                        $dtmfIdx++;
+                        $simState->dtmfIdx++;
                     }
                     $clean = ($raw !== null && $raw !== 'timeout' && $raw !== 'invalid')
                         ? substr((string) (preg_replace('/[^0-9*]/', '', $raw) ?? ''), 0, $maxD)
@@ -300,6 +304,10 @@ final class VisualIvrFlowSimulator
                             $handle = 'match';
                         } elseif (in_array($scheduleOverride, ['closed', 'lunch', 'holiday', 'nomatch'], true)) {
                             $handle = 'nomatch';
+                        } elseif (is_callable($input['timeConditionEvaluator'] ?? null)) {
+                            $handle = ($input['timeConditionEvaluator'])($tcId, $simTs) ? 'match' : 'nomatch';
+                        } elseif (class_exists('VisualIvrFlowRuntime') && function_exists('getDB')) {
+                            $handle = VisualIvrFlowRuntime::evaluatePbxTimeCondition($tcId, $simTs) ? 'match' : 'nomatch';
                         } else {
                             $handle = 'match';
                         }
@@ -308,9 +316,9 @@ final class VisualIvrFlowSimulator
                     break;
 
                 case 'directory':
-                    $raw = $dtmfSeq[$dtmfIdx] ?? '';
+                    $raw = $dtmfSeq[$simState->dtmfIdx] ?? '';
                     if ($raw !== '') {
-                        $dtmfIdx++;
+                        $simState->dtmfIdx++;
                     }
                     $exts = is_array($input['directoryExtensions'] ?? null) ? $input['directoryExtensions'] : [];
                     $matched = ($raw !== '' && $raw !== 'timeout')
@@ -332,16 +340,25 @@ final class VisualIvrFlowSimulator
                     $depth = (int) ($input['_depth'] ?? 1);
                     $loader = $input['subflowLoader'] ?? null;
                     $handle = 'return';
-                    if ($targetId > 0 && is_callable($loader) && $depth < VisualIvrFlowSchema::MAX_SUBFLOW_DEPTH) {
-                        $subFlow = $loader($targetId);
+                    if ($targetId > 0 && is_callable($loader) && $depth < VisualIvrFlowSchema::MAX_SUBFLOW_DEPTH && $simState->totalSteps < $maxSteps) {
+                        if (!array_key_exists($targetId, $simState->subflowCache)) {
+                            $loaded = $loader($targetId);
+                            $simState->subflowCache[$targetId] = is_array($loaded) ? $loaded : null;
+                        }
+                        $subFlow = $simState->subflowCache[$targetId];
                         if (is_array($subFlow)) {
                             $subRes = self::simulate($subFlow, array_merge($input, [
                                 '_depth' => $depth + 1,
                                 '_initialVars' => $vars,
-                                'dtmfSequence' => array_slice($dtmfSeq, $dtmfIdx),
+                                '_simState' => $simState,
+                                'dtmfSequence' => $dtmfSeq,
                             ]));
                             $vars = $subRes['finalVariables'] ?: $vars;
                             $message = "Subflow #{$targetId} (" . count($subRes['steps']) . " steps) → return";
+                            if ($simState->totalSteps > $maxSteps) {
+                                $terminatedReason = "Max step limit ({$maxSteps}) reached";
+                                $isTerminal = true;
+                            }
                             break;
                         }
                     }
@@ -394,7 +411,9 @@ final class VisualIvrFlowSimulator
                     'message' => $message,
                     'variables' => $vars,
                 ];
-                $terminatedReason = $type;
+                if ($terminatedReason === 'completed') {
+                    $terminatedReason = $type;
+                }
                 break;
             }
 

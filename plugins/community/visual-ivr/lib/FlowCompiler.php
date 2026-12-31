@@ -368,17 +368,18 @@ final class VisualIvrFlowCompiler
                             $c .= " same => n,Goto({$unavailLbl})\n";
                             break;
                         }
-                        // Pre-check extension busy/DND before dialing so busy operator phone doesn't ring!
+                        // Pre-check extension busy/DND/break before dialing so busy operator phone doesn't ring!
                         $c .= " same => n,Set(VFC_DIAL_EXT={$extExpr})\n";
                         $c .= " same => n,GotoIf(\$[\${LEN(\${VFC_DIAL_EXT})} = 0]?{$unavailLbl})\n";
-                        $c .= " same => n,GotoIf(\$[\"\${DEVICE_STATE(PJSIP/\${VFC_DIAL_EXT})}\" = \"INUSE\" | \"\${DEVICE_STATE(PJSIP/\${VFC_DIAL_EXT})}\" = \"BUSY\" | \"\${DEVICE_STATE(Custom:DND\${VFC_DIAL_EXT})}\" = \"INUSE\"]?{$busyLbl})\n";
+                        $c .= " same => n,Set(VFC_EXT_STATE=\${EXTENSION_STATE(\${VFC_DIAL_EXT}@from-internal-pbx-ortak)})\n";
+                        $c .= " same => n,GotoIf(\$[\"\${VFC_EXT_STATE}\" = \"INUSE\" | \"\${VFC_EXT_STATE}\" = \"BUSY\" | \"\${VFC_EXT_STATE}\" = \"RINGINUSE\" | \"\${VFC_EXT_STATE}\" = \"ONHOLD\" | \"\${DEVICE_STATE(Custom:DND\${VFC_DIAL_EXT})}\" = \"INUSE\" | \"\${DEVICE_STATE(Custom:BREAK\${VFC_DIAL_EXT})}\" = \"INUSE\"]?{$busyLbl})\n";
                         $c .= " same => n,GotoIf(\$[\${DIALPLAN_EXISTS(from-internal-pbx-ortak,\${VFC_DIAL_EXT},1)} = 0]?{$unavailLbl})\n";
                         $c .= " same => n,Dial(Local/\${VFC_DIAL_EXT}@from-internal-pbx-ortak/n,{$timeout},tT)\n";
                         $c .= " same => n,GotoIf(\$[\"\${DIALSTATUS}\" = \"ANSWER\"]?vf_end)\n";
                         $c .= " same => n,GotoIf(\$[\"\${DIALSTATUS}\" = \"BUSY\"]?{$busyLbl})\n";
                         $c .= " same => n,GotoIf(\$[\"\${DIALSTATUS}\" = \"CHANUNAVAIL\" | \"\${DIALSTATUS}\" = \"CONGESTION\"]?{$unavailLbl}:{$noAnsLbl})\n";
                     } elseif ($destType === 'external') {
-                        $extNum = self::compileSimpleVarOrDigits($destId);
+                        $extNum = self::compileSimpleVarOrDigits($destId, true);
                         if ($extNum !== '') {
                             $c .= " same => n,Set(VFC_DIAL_EXT={$extNum})\n";
                             $c .= " same => n,GotoIf(\$[\${LEN(\${VFC_DIAL_EXT})} = 0]?vf_end)\n";
@@ -665,7 +666,7 @@ final class VisualIvrFlowCompiler
         $c .= " same => n,Set(CURLOPT(userpwd)=visualivr:{$execToken})\n";
         $c .= " same => n,Set(VFC_RAW=\${CURL(http://127.0.0.1/api/plugins/visual-ivr/exec,{$postBody})})\n";
         $c .= " same => n,Set(CURLOPT(userpwd)=)\n";
-        $c .= " same => n,Set(VFC_STATUS=\${CUT(VFC_RAW,|,1)})\n";
+        $c .= " same => n,Set(VFC_STATUS=\${FILTER(A-Za-z0-9_-,\${CUT(VFC_RAW,|,1)})})\n";
         return $c;
     }
 
@@ -755,12 +756,13 @@ final class VisualIvrFlowCompiler
         return array_slice($vars, 0, 48);
     }
 
-    private static function compileSimpleVarOrDigits(string $raw): string
+    private static function compileSimpleVarOrDigits(string $raw, bool $allowPlus = false): string
     {
         $trim = trim($raw);
         if (preg_match('/^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/', $trim, $m) === 1
             || preg_match('/^\$([A-Za-z_][A-Za-z0-9_]*)$/', $trim, $m) === 1) {
-            return '${FILTER(0-9,${VFU_' . self::sanitizeVarName($m[1]) . '})}';
+            $chars = $allowPlus ? '0-9+' : '0-9';
+            return '${FILTER(' . $chars . ',${VFU_' . self::sanitizeVarName($m[1]) . '})}';
         }
         return preg_replace('/[^0-9+*#]/', '', $trim) ?? '';
     }

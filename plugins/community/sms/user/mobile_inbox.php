@@ -25,7 +25,13 @@ return static function (
             return null;
         }
         $nid = (int) substr($tid, 0, $pos);
-        $peer = SmsProvider::e164(substr($tid, $pos + 1));
+        $rawPeer = trim(substr($tid, $pos + 1));
+        // Push deep-links strip '+' from E.164 peers ("1:4512345678"); restore '+' before
+        // SmsProvider::e164() so 10-digit international numbers are not misread as US NANP +1.
+        if (preg_match('/^[1-9][0-9]{3,15}$/D', $rawPeer) === 1) {
+            $rawPeer = '+' . $rawPeer;
+        }
+        $peer = SmsProvider::e164($rawPeer);
         return ($nid > 0 && $peer !== '') ? [$nid, $peer] : null;
     };
 

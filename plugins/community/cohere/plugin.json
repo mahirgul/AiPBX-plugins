@@ -6,18 +6,18 @@
         "tr": "Cohere",
         "de": "Cohere"
     },
-    "version": "1.0.0",
+    "version": "1.0.1",
     "requires_aipbx": "1.87.0",
     "author": "AiPBX Official Team",
     "author_url": "https://cohere.com",
     "type": "community",
     "category": "ai",
     "icon": "fas fa-brain u-info",
-    "description": "Adds Cohere as an OpenAI-compatible Cloud AI language model and embeddings provider under AI -> Cloud services.",
+    "description": "Adds Cohere as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services.",
     "description_i18n": {
-        "en": "Adds Cohere as an OpenAI-compatible Cloud AI language model and embeddings provider under AI -> Cloud services.",
-        "tr": "Cohere'i AI -> Bulut servisleri altına OpenAI uyumlu dil modeli ve embedding sağlayıcısı olarak ekler.",
-        "de": "Fügt Cohere als OpenAI-kompatiblen Cloud-AI-Sprachmodell- und Embedding-Anbieter unter AI -> Cloud-Dienste hinzu."
+        "en": "Adds Cohere as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services.",
+        "tr": "Cohere'i AI -> Bulut servisleri altına OpenAI uyumlu dil modeli sağlayıcısı olarak ekler.",
+        "de": "Fügt Cohere als OpenAI-kompatiblen Cloud-AI-Sprachmodell-Anbieter unter AI -> Cloud-Dienste hinzu."
     },
     "tables": [],
     "scopes": [],
@@ -28,8 +28,7 @@
             "url": "https://dashboard.cohere.com/api-keys",
             "free": true,
             "caps": [
-                "llm",
-                "embed"
+                "llm"
             ],
             "llm": {
                 "endpoint": "https://api.cohere.com/compatibility/v1/chat/completions",

@@ -374,6 +374,7 @@ final class WhatsAppInbox
         $filename = '';
         $uploadPath = '';
         $tempUploadPath = null;
+        try {
         if ($type === 'text' && ($text === '' || mb_strlen($text) > 4096)) {
             throw new WhatsAppError('Enter a message of up to 4096 characters.');
         }
@@ -431,7 +432,6 @@ final class WhatsAppInbox
             throw new WhatsAppError('Unsupported message type.');
         }
 
-        try {
             $job = $this->transaction(function () use ($user, $conversation, $input, $request, $type, $text, $media, $filename): array {
                 $prior = $this->row('SELECT conversation_id,sender_user_id FROM plg_wa_messages WHERE request_id=?', [$request]);
                 if ($prior) {

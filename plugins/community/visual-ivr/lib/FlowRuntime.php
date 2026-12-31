@@ -173,7 +173,8 @@ final class VisualIvrFlowRuntime
         try {
             $rows = getDB()->query(
                 "SELECT extension, full_name FROM sys_users
-                  WHERE is_active = 1 AND extension IS NOT NULL AND extension <> ''
+                  WHERE is_active = 1 AND COALESCE(is_device, 0) = 0
+                    AND extension IS NOT NULL AND extension <> ''
                     AND COALESCE(extension_type, 'sip') = 'sip'
                   ORDER BY extension ASC"
             )->fetchAll(PDO::FETCH_ASSOC);
@@ -187,82 +188,225 @@ final class VisualIvrFlowRuntime
         }
     }
 
-    /** Evaluate an existing AiPBX `pbx_time_conditions` record at current wall time. */
-    private static function evaluatePbxTimeCondition(int $tcId): bool
+    /** Evaluate an existing AiPBX `pbx_time_conditions` record at `$nowTs` (default: now). */
+    public static function evaluatePbxTimeCondition(int $tcId, ?int $nowTs = null): bool
     {
-        if ($tcId <= 0) {
+        if ($tcId <= 0 || !function_exists('getDB')) {
             return false;
         }
         try {
-            $st = getDB()->prepare('SELECT * FROM pbx_time_conditions WHERE id = ? AND is_active = 1 LIMIT 1');
+            $db = getDB();
+            $st = $db->prepare('SELECT * FROM pbx_time_conditions WHERE id = ? AND is_active = 1 LIMIT 1');
             $st->execute([$tcId]);
             $tc = $st->fetch(PDO::FETCH_ASSOC);
-            if (!$tc) {
+            if (!is_array($tc)) {
                 return false;
             }
-            $override = (string) ($tc['manual_override'] ?? 'auto');
-            if ($override === 'force_match') {
+            $tgIds = [];
+            $decoded = json_decode((string) ($tc['rules_json'] ?? ''), true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $er) {
+                    if (is_array($er) && !empty($er['time_group_id'])) {
+                        $tgIds[(int) $er['time_group_id']] = true;
+                    }
+                }
+            }
+            if ($tgIds === [] && (int) ($tc['time_group_id'] ?? 0) > 0) {
+                $tgIds[(int) $tc['time_group_id']] = true;
+            }
+
+            $timeGroupsById = [];
+            $holidayOverridesByGroupId = [];
+            if ($tgIds !== []) {
+                $idList = array_keys($tgIds);
+                $in = implode(',', array_fill(0, count($idList), '?'));
+                $tgSt = $db->prepare("SELECT * FROM pbx_time_groups WHERE id IN ({$in}) AND is_active = 1");
+                $tgSt->execute($idList);
+                foreach ($tgSt->fetchAll(PDO::FETCH_ASSOC) as $tg) {
+                    $gid = (int) $tg['id'];
+                    $timeGroupsById[$gid] = $tg;
+                    if (!empty($tg['holiday_calendar_ids'])) {
+                        if (!class_exists('HolidayCalendarService')) {
+                            VisualIvrCoreBridge::load('services/HolidayCalendarService.php');
+                        }
+                        if (class_exists('HolidayCalendarService')) {
+                            $holidayOverridesByGroupId[$gid] = HolidayCalendarService::overridesFor((string) $tg['holiday_calendar_ids']);
+                        }
+                    }
+                }
+            }
+            return self::evaluatePbxTimeConditionRecord($tc, $timeGroupsById, $holidayOverridesByGroupId, $nowTs);
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Pure evaluator matching core `SyncTimeConditions` semantics:
+     * `override_mode` (`force_open` / `force_closed`) -> `timezone` ->
+     * open make-up workdays > closed holidays > `pbx_time_groups` weekday/date/time masks.
+     *
+     * @param array<string, mixed> $tc
+     * @param array<int, array<string, mixed>> $timeGroupsById
+     * @param array<int, array{closed?: list<string>, open?: list<string>}> $holidayOverridesByGroupId
+     */
+    public static function evaluatePbxTimeConditionRecord(
+        array $tc,
+        array $timeGroupsById,
+        array $holidayOverridesByGroupId = [],
+        ?int $nowTs = null
+    ): bool {
+        $override = strtolower(trim((string) ($tc['override_mode'] ?? $tc['manual_override'] ?? 'auto')));
+        if ($override === 'force_open' || $override === 'force_match') {
+            return true;
+        }
+        if ($override === 'force_closed' || $override === 'force_nomatch') {
+            return false;
+        }
+
+        $tz = trim((string) ($tc['timezone'] ?? ''));
+        if ($tz === '' || !in_array($tz, \DateTimeZone::listIdentifiers(), true)) {
+            $tz = date_default_timezone_get() ?: 'UTC';
+        }
+        $dt = (new \DateTimeImmutable('@' . ($nowTs ?? time())))->setTimezone(new \DateTimeZone($tz));
+        $today = $dt->format('Y-m-d');
+        $hhmm = $dt->format('H:i');
+        $dowNum = (int) $dt->format('N'); // 1 (Mon) .. 7 (Sun)
+        $dom = (int) $dt->format('j');    // 1 .. 31
+        $monNum = (int) $dt->format('n'); // 1 .. 12
+
+        $ruleGroupIds = [];
+        $decoded = json_decode((string) ($tc['rules_json'] ?? ''), true);
+        if (is_array($decoded)) {
+            foreach ($decoded as $er) {
+                if (is_array($er) && !empty($er['time_group_id'])) {
+                    $ruleGroupIds[] = (int) $er['time_group_id'];
+                }
+            }
+        }
+        if ($ruleGroupIds === [] && (int) ($tc['time_group_id'] ?? 0) > 0) {
+            $ruleGroupIds[] = (int) $tc['time_group_id'];
+        }
+        if ($ruleGroupIds === []) {
+            return false;
+        }
+
+        $resolved = [];
+        $globalClosed = [];
+        $globalOpen = [];
+        foreach ($ruleGroupIds as $gid) {
+            $tg = $timeGroupsById[$gid] ?? null;
+            if (!is_array($tg)) {
+                continue;
+            }
+            $tStart = substr(trim((string) ($tg['time_start'] ?? '08:30:00')), 0, 5);
+            $tEnd = substr(trim((string) ($tg['time_end'] ?? '17:30:00')), 0, 5);
+            if (preg_match('/^([01]\d|2[0-3]):[0-5]\d$/D', $tStart) !== 1) {
+                $tStart = '08:30';
+            }
+            if (preg_match('/^([01]\d|2[0-3]):[0-5]\d$/D', $tEnd) !== 1) {
+                $tEnd = '17:30';
+            }
+
+            $ruleClosed = [];
+            $ruleOpen = [];
+            foreach ((array) json_decode((string) ($tg['holidays_json'] ?? '[]'), true) as $h) {
+                $h = trim((string) $h);
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $h) === 1) {
+                    $ruleClosed[$h] = true;
+                }
+            }
+            $ov = $holidayOverridesByGroupId[$gid] ?? [];
+            foreach ((array) ($ov['closed'] ?? []) as $h) {
+                $h = trim((string) $h);
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $h) === 1) {
+                    $ruleClosed[$h] = true;
+                }
+            }
+            foreach ((array) ($ov['open'] ?? []) as $od) {
+                $od = trim((string) $od);
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $od) === 1) {
+                    $ruleOpen[$od] = true;
+                    $globalOpen[$od] = true;
+                }
+            }
+            foreach (array_keys($ruleOpen) as $od) {
+                unset($ruleClosed[$od]);
+            }
+            foreach (array_keys($ruleClosed) as $h) {
+                $globalClosed[$h] = true;
+            }
+
+            $resolved[] = [
+                'start' => $tStart,
+                'end' => $tEnd,
+                'days_of_week' => (string) ($tg['days_of_week'] ?? '1,2,3,4,5'),
+                'days_of_month' => (string) ($tg['days_of_month'] ?? ''),
+                'months' => (string) ($tg['months'] ?? ''),
+                'closed' => $ruleClosed,
+                'open' => $ruleOpen,
+            ];
+        }
+        if ($resolved === []) {
+            return false;
+        }
+
+        // Priority: open make-up workday > closed holiday > standard weekday/date mask.
+        if (isset($globalOpen[$today])) {
+            foreach ($resolved as $r) {
+                if (isset($r['open'][$today])) {
+                    if (self::inTimeRange($hhmm, $r['start'], $r['end'])) {
+                        return true;
+                    }
+                } elseif (!isset($r['closed'][$today])) {
+                    if (self::timeGroupMatches($r, $hhmm, $dowNum, $dom, $monNum)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        $effectiveHolidays = array_diff_key($globalClosed, $globalOpen);
+        if (isset($effectiveHolidays[$today])) {
+            return false;
+        }
+
+        foreach ($resolved as $r) {
+            if (self::timeGroupMatches($r, $hhmm, $dowNum, $dom, $monNum)) {
                 return true;
             }
-            if ($override === 'force_nomatch') {
-                return false;
-            }
-            $now = time();
-            $hhmm = date('H:i', $now);
-            $dow = strtolower(date('D', $now)); // mon..sun
-            $dowMap = ['mon' => 1, 'tue' => 2, 'wed' => 3, 'thu' => 4, 'fri' => 5, 'sat' => 6, 'sun' => 7];
-            $dowNum = $dowMap[$dow] ?? 1;
-            $dom = (int) date('j', $now);
-            $mon = strtolower(date('M', $now));
-
-            $rules = json_decode((string) ($tc['rules_json'] ?? ''), true);
-            if (!is_array($rules) || $rules === []) {
-                // Legacy single-rule columns fallback
-                $rules = [[
-                    'time_start' => $tc['time_start'] ?? '09:00',
-                    'time_end' => $tc['time_end'] ?? '18:00',
-                    'dow' => $tc['day_of_week'] ?? 'mon-fri',
-                ]];
-            }
-            foreach ($rules as $r) {
-                if (!is_array($r)) {
-                    continue;
-                }
-                if (self::ruleMatchesNow($r, $hhmm, $dowNum, $dom, $mon, $dowMap)) {
-                    return true;
-                }
-            }
-        } catch (\Throwable $e) {
         }
         return false;
     }
 
-    /**
-     * @param array<string, mixed> $r
-     * @param array<string, int> $dowMap
-     */
-    private static function ruleMatchesNow(array $r, string $hhmm, int $dowNum, int $dom, string $mon, array $dowMap): bool
+    private static function inTimeRange(string $hhmm, string $start, string $end): bool
     {
-        $ts = trim((string) ($r['time_start'] ?? '00:00'));
-        $te = trim((string) ($r['time_end'] ?? '23:59'));
-        if ($ts !== '' && $te !== '') {
-            $inTime = $ts <= $te
-                ? ($hhmm >= $ts && $hhmm <= $te)
-                : ($hhmm >= $ts || $hhmm <= $te);
-            if (!$inTime) {
-                return false;
-            }
+        return $start <= $end
+            ? ($hhmm >= $start && $hhmm <= $end)
+            : ($hhmm >= $start || $hhmm <= $end);
+    }
+
+    /** @param array{start: string, end: string, days_of_week: string, days_of_month: string, months: string} $r */
+    private static function timeGroupMatches(array $r, string $hhmm, int $dowNum, int $dom, int $monNum): bool
+    {
+        if (!self::inTimeRange($hhmm, $r['start'], $r['end'])) {
+            return false;
         }
-        $dowSpec = strtolower(trim((string) ($r['dow'] ?? $r['days'] ?? '*')));
+        $dowMap = ['mon' => 1, 'tue' => 2, 'wed' => 3, 'thu' => 4, 'fri' => 5, 'sat' => 6, 'sun' => 7];
+        $dowSpec = strtolower(trim($r['days_of_week']));
         if ($dowSpec !== '' && $dowSpec !== '*') {
             $okDow = false;
-            foreach (explode(',', $dowSpec) as $part) {
+            foreach (preg_split('/[,&]/', $dowSpec) ?: [] as $part) {
                 $part = trim($part);
+                if ($part === '') {
+                    continue;
+                }
                 if (str_contains($part, '-')) {
                     [$a, $b] = explode('-', $part, 2);
                     $ai = $dowMap[trim($a)] ?? (int) $a;
                     $bi = $dowMap[trim($b)] ?? (int) $b;
-                    if ($ai <= $bi ? ($dowNum >= $ai && $dowNum <= $bi) : ($dowNum >= $ai || $dowNum <= $bi)) {
+                    if ($ai >= 1 && $bi >= 1 && ($ai <= $bi ? ($dowNum >= $ai && $dowNum <= $bi) : ($dowNum >= $ai || $dowNum <= $bi))) {
                         $okDow = true;
                     }
                 } else {
@@ -276,10 +420,11 @@ final class VisualIvrFlowRuntime
                 return false;
             }
         }
-        $domSpec = trim((string) ($r['dom'] ?? '*'));
+        $domSpec = trim($r['days_of_month']);
         if ($domSpec !== '' && $domSpec !== '*') {
             $okDom = false;
-            foreach (explode(',', $domSpec) as $part) {
+            foreach (preg_split('/[,&]/', $domSpec) ?: [] as $part) {
+                $part = trim($part);
                 if (str_contains($part, '-')) {
                     [$a, $b] = explode('-', $part, 2);
                     if ($dom >= (int) $a && $dom <= (int) $b) {
@@ -293,9 +438,29 @@ final class VisualIvrFlowRuntime
                 return false;
             }
         }
-        $monSpec = strtolower(trim((string) ($r['month'] ?? '*')));
-        if ($monSpec !== '' && $monSpec !== '*' && !str_contains($monSpec, $mon)) {
-            return false;
+        $monMap = ['jan' => 1, 'feb' => 2, 'mar' => 3, 'apr' => 4, 'may' => 5, 'jun' => 6, 'jul' => 7, 'aug' => 8, 'sep' => 9, 'oct' => 10, 'nov' => 11, 'dec' => 12];
+        $monSpec = strtolower(trim($r['months']));
+        if ($monSpec !== '' && $monSpec !== '*') {
+            $okMon = false;
+            foreach (preg_split('/[,&]/', $monSpec) ?: [] as $part) {
+                $part = trim($part);
+                if (str_contains($part, '-')) {
+                    [$a, $b] = explode('-', $part, 2);
+                    $ai = $monMap[trim($a)] ?? (int) $a;
+                    $bi = $monMap[trim($b)] ?? (int) $b;
+                    if ($ai >= 1 && $bi >= 1 && ($ai <= $bi ? ($monNum >= $ai && $monNum <= $bi) : ($monNum >= $ai || $monNum <= $bi))) {
+                        $okMon = true;
+                    }
+                } else {
+                    $pi = $monMap[$part] ?? (int) $part;
+                    if ($pi === $monNum) {
+                        $okMon = true;
+                    }
+                }
+            }
+            if (!$okMon) {
+                return false;
+            }
         }
         return true;
     }

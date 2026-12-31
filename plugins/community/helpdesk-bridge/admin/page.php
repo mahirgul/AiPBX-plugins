@@ -60,7 +60,7 @@ $fieldsFor = [
 <script>
 (function () {
     var fieldsFor = <?= json_encode($fieldsFor, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
-    var always = ['connector', 'enabled'];
+    var always = ['connector', 'enabled', 'chat_notices'];
     var optionLabels = <?= json_encode(['custom' => $w['opt_custom'], 'email' => $w['opt_email']], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     function setup() {
         var form = document.querySelector('#plugin-settings form, form input[name="save_plugin_settings"]');

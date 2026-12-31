@@ -256,6 +256,7 @@ final class TelegramInbox
             throw new TelegramError('Enter a valid message or a caption of up to 1024 characters.');
         }
         $tempUploadPath = null;
+        try {
         if ($upload && str_starts_with((string) ($upload['mime'] ?? ''), 'audio/') && is_string($upload['path'] ?? null)) {
             // Fast unlocked ownership/duplicate pre-check before spawning ffmpeg.
             $this->requireAgent($user);
@@ -288,7 +289,6 @@ final class TelegramInbox
             $upload['mime'] = (string) $prepared['mime'];
             $upload['name'] = TelegramClient::fileName((string) ($upload['name'] ?? 'voice'), (string) $prepared['extension']);
         }
-        try {
             $job = $this->transaction(function () use ($bot, $user, $id, $nonce, $text, $upload): ?array {
                 $this->requireAgent($user, true);
                 $thread = $this->thread($bot, $id, true);

@@ -388,6 +388,7 @@ final class MessengerInbox
         $filename = '';
         $uploadPath = '';
         $tempUploadPath = null;
+        try {
         if ($type === 'text' && ($text === '' || mb_strlen($text) > 2000)) {
             throw new MessengerError('Enter a message of up to 2000 characters.');
         }
@@ -457,7 +458,6 @@ final class MessengerInbox
             throw new MessengerError('Unsupported message type.');
         }
 
-        try {
             $job = $this->transaction(function () use ($user, $conversation, $request, $type, $text, $media, $mediaData, $filename, $tag): array {
                 $prior = $this->row('SELECT conversation_id,sender_user_id FROM plg_msg_messages WHERE request_id=?', [$request]);
                 if ($prior) {

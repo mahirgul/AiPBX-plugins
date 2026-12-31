@@ -74,27 +74,32 @@ final class VisualIvrHttpClient
         }
 
         // Auth secret injected strictly from encrypted vault — never stored in flow JSON.
+        // Fail closed whenever authentication is configured but the secret is missing/undecryptable.
         $authType = (string) ($nodeData['authType'] ?? 'none');
         $secretId = (int) ($nodeData['secretId'] ?? 0);
         $usedSecrets = [];
-        if ($authType !== 'none' && $secretId > 0) {
+        if ($authType !== 'none') {
+            if ($secretId <= 0) {
+                throw new \RuntimeException("API node requires an encrypted secret for '{$authType}' authentication.");
+            }
             $loader = $secretLoader ?? [VisualIvrSecretVault::class, 'decryptById'];
             $secret = $loader($secretId);
-            if (is_string($secret) && $secret !== '') {
-                $usedSecrets[] = $secret;
-                if ($authType === 'bearer') {
-                    $headers['Authorization'] = 'Bearer ' . $secret;
-                } elseif ($authType === 'basic') {
-                    $encoded = str_contains($secret, ':') ? base64_encode($secret) : $secret;
-                    $usedSecrets[] = $encoded;
-                    $headers['Authorization'] = 'Basic ' . $encoded;
-                } elseif ($authType === 'header') {
-                    $hdrName = trim((string) ($nodeData['authHeader'] ?? 'X-Api-Key'));
-                    if (preg_match('/^[A-Za-z0-9-]{1,64}$/', $hdrName) !== 1) {
-                        $hdrName = 'X-Api-Key';
-                    }
-                    $headers[$hdrName] = $secret;
+            if (!is_string($secret) || $secret === '') {
+                throw new \RuntimeException("Encrypted secret #{$secretId} was not found or could not be decrypted.");
+            }
+            $usedSecrets[] = $secret;
+            if ($authType === 'bearer') {
+                $headers['Authorization'] = 'Bearer ' . $secret;
+            } elseif ($authType === 'basic') {
+                $encoded = str_contains($secret, ':') ? base64_encode($secret) : $secret;
+                $usedSecrets[] = $encoded;
+                $headers['Authorization'] = 'Basic ' . $encoded;
+            } elseif ($authType === 'header') {
+                $hdrName = trim((string) ($nodeData['authHeader'] ?? 'X-Api-Key'));
+                if (preg_match('/^[A-Za-z0-9-]{1,64}$/', $hdrName) !== 1) {
+                    $hdrName = 'X-Api-Key';
                 }
+                $headers[$hdrName] = $secret;
             }
         }
 

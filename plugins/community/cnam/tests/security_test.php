@@ -126,9 +126,19 @@ foreach ([
 check(CnamProvider::sanitizeName("Acme <Corp>\x00\x07;\"Inc") === 'Acme CorpInc', 'sanitizeName strips control chars, angle brackets, quotes, and semicolons');
 check(str_contains($conf, 'URIENCODE(${LOCAL(cnum)})'), 'Sync dialplan URL-encodes caller number');
 $cnamValidator = require dirname(__DIR__) . '/admin/validate-settings.php';
-check($cnamValidator('cnam', ['provider' => 'custom', 'custom_url' => 'http://93.184.215.14/cnam']) !== null, 'validate-settings rejects plain HTTP public custom URL');
-check($cnamValidator('cnam', ['provider' => 'custom', 'custom_url' => 'http://192.168.1.50/cnam?n={number}']) === null, 'validate-settings allows LAN HTTP custom URL');
-check($cnamValidator('cnam', ['provider' => 'custom', 'custom_url' => 'https://[fd00:ec2::254]/latest']) !== null, 'validate-settings rejects AWS IPv6 IMDS');
+$expectValidatorReject = static function (array $cfg, string $msg) use ($cnamValidator): void {
+    $threw = false;
+    try {
+        $cnamValidator($cfg);
+    } catch (InvalidArgumentException) {
+        $threw = true;
+    }
+    check($threw, $msg);
+};
+$expectValidatorReject(['provider' => 'custom', 'custom_url' => 'http://93.184.215.14/cnam'], 'validate-settings rejects plain HTTP public custom URL');
+$cnamValidator(['provider' => 'custom', 'custom_url' => 'http://192.168.1.50/cnam?n={number}']);
+check(true, 'validate-settings allows LAN HTTP custom URL');
+$expectValidatorReject(['provider' => 'custom', 'custom_url' => 'https://[fd00:ec2::254]/latest'], 'validate-settings rejects AWS IPv6 IMDS');
 foreach (['10.0.0.5', '172.16.0.10', '192.168.1.50', '93.184.215.14'] as $allowedIp) {
     check(!CnamProvider::isBlockedIp($allowedIp), "RFC1918/public IP unexpectedly blocked for Custom CNAM: {$allowedIp}");
 }

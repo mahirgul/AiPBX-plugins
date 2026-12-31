@@ -90,6 +90,28 @@ final class HelpdeskRequester
      * @param array<string, mixed> $agent the signed-in user
      * @return array{id: int, username: string, full_name: string, email: string, extension: string}|null
      */
+    /** Normalized roles of an agent (merges session secondary roles when $agent is the signed-in user). */
+    private static function rolesOf(array $agent): array
+    {
+        $raw = array_merge(
+            [(string) ($agent['role'] ?? '')],
+            (array) ($agent['roles'] ?? [])
+        );
+        if (function_exists('userRoles')
+            && (int) ($agent['id'] ?? 0) > 0
+            && (int) ($agent['id'] ?? 0) === (int) ($_SESSION['user_id'] ?? -1)) {
+            $raw = array_merge($raw, userRoles());
+        }
+        $out = [];
+        foreach ($raw as $r) {
+            $r = strtolower(trim((string) $r));
+            if ($r !== '') {
+                $out[$r] = true;
+            }
+        }
+        return array_keys($out);
+    }
+
     public static function colleague(PDO $db, array $agent, string $source, string $reference, string $number = ''): ?array
     {
         $agentExt = (string) ($agent['extension'] ?? '');
@@ -97,9 +119,9 @@ final class HelpdeskRequester
             $msg = self::chatMessage($db, $agent, $reference);
             $ext = $msg['sender_ext'] ?? '';
         } elseif ($source === 'call') {
-            $role = strtolower(trim((string) ($agent['role'] ?? '')));
+            $roles = self::rolesOf($agent);
             $number = trim($number);
-            $ext = in_array($role, self::SUPPORT_ROLES, true) && preg_match('/^[0-9]{2,8}$/D', $number) === 1
+            $ext = array_intersect($roles, self::SUPPORT_ROLES) !== [] && preg_match('/^[0-9]{2,8}$/D', $number) === 1
                 && $number !== $agentExt && self::callBetween($db, $agent, $reference, $number) ? $number : '';
         } else {
             return null;
@@ -126,8 +148,7 @@ final class HelpdeskRequester
         if (preg_match('/^call-([A-Za-z0-9._:-]{1,64})$/D', $reference, $m) !== 1) {
             return false;
         }
-        $role = strtolower(trim((string) ($agent['role'] ?? '')));
-        $seesAll = $role === 'admin' || !empty($agent['can_view_all_cdrs']);
+        $seesAll = in_array('admin', self::rolesOf($agent), true) || !empty($agent['can_view_all_cdrs']);
         if ($agentExt === '' && !$seesAll) {
             return false;
         }

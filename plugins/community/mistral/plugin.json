@@ -6,18 +6,18 @@
         "tr": "Mistral AI",
         "de": "Mistral AI"
     },
-    "version": "1.0.0",
+    "version": "1.0.1",
     "requires_aipbx": "1.87.0",
     "author": "AiPBX Official Team",
     "author_url": "https://mistral.ai",
     "type": "community",
     "category": "ai",
     "icon": "fas fa-wind u-warning",
-    "description": "Adds Mistral AI as an OpenAI-compatible Cloud AI language model and embeddings provider under AI -> Cloud services.",
+    "description": "Adds Mistral AI as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services.",
     "description_i18n": {
-        "en": "Adds Mistral AI as an OpenAI-compatible Cloud AI language model and embeddings provider under AI -> Cloud services.",
-        "tr": "Mistral AI'ı AI -> Bulut servisleri altına OpenAI uyumlu dil modeli ve embedding sağlayıcısı olarak ekler.",
-        "de": "Fügt Mistral AI als OpenAI-kompatiblen Cloud-AI-Sprachmodell- und Embedding-Anbieter unter AI -> Cloud-Dienste hinzu."
+        "en": "Adds Mistral AI as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services.",
+        "tr": "Mistral AI'ı AI -> Bulut servisleri altına OpenAI uyumlu dil modeli sağlayıcısı olarak ekler.",
+        "de": "Fügt Mistral AI als OpenAI-kompatiblen Cloud-AI-Sprachmodell-Anbieter unter AI -> Cloud-Dienste hinzu."
     },
     "tables": [],
     "scopes": [],
@@ -28,8 +28,7 @@
             "url": "https://console.mistral.ai/api-keys",
             "free": true,
             "caps": [
-                "llm",
-                "embed"
+                "llm"
             ],
             "llm": {
                 "endpoint": "https://api.mistral.ai/v1/chat/completions",

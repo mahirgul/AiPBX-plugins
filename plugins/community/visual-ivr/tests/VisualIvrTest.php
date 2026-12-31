@@ -255,8 +255,10 @@ assertContains('[aipbx-plg-visual-ivr-7-v2-m-n1]', $conf, 'menu sub-context gene
 assertContains('WaitExten(', $conf, 'menu uses native WaitExten');
 assertContains('Read(VFU_pin,', $conf, 'get_key compiles to Read into isolated VFU_ namespace');
 assertContains('CURLOPT(userpwd)=visualivr:' . str_repeat('a', 64), $conf, 'loopback auth token wired');
-assertContains('DEVICE_STATE(PJSIP/${VFC_DIAL_EXT})', $conf, 'transfer busy pre-check generated');
+assertContains('Set(VFC_STATUS=${FILTER(A-Za-z0-9_-,${CUT(VFC_RAW,|,1)})})', $conf, 'VFC_STATUS filtered before expression eval');
+assertContains('EXTENSION_STATE(${VFC_DIAL_EXT}@from-internal-pbx-ortak)', $conf, 'transfer busy pre-check uses EXTENSION_STATE hint');
 assertContains('Custom:DND${VFC_DIAL_EXT}', $conf, 'transfer DND pre-check generated');
+assertContains('Custom:BREAK${VFC_DIAL_EXT}', $conf, 'transfer BREAK pre-check generated');
 assertContains('Queue(vip_q,tT,,,', $conf, 'queue node compiles cleanly');
 assertContains('QUEUESTATUS', $conf, 'queue overflow branching compiled');
 assertContains('FIELDQTY(VFC_RAW,|)', $conf, 'quote-safe FIELDQTY unpacker used on VFC_RAW');
@@ -316,6 +318,130 @@ assertEq('Ankara', $subSim['finalVariables']['city'] ?? '', 'recursive subflow s
 // Loopback response encoder safety (strips pipes, semicolons, newlines, control chars, and double quotes)
 $enc = VisualIvrFlowRuntime::encodeResult('success', ['name' => "Ali \"VIP\";|Veli\nHack", 'tier' => 'VIP']);
 assertEq("success|name=Ali 'VIP' Veli Hack|tier=VIP", $enc, 'encodeResult sanitizes pipes, semicolons, newlines, and quotes');
+
+// [H-04] PBX time_condition evaluator honors override_mode, timezone, time_groups, closed holidays, and open workdays
+$tcRecord = [
+    'id' => 1,
+    'override_mode' => 'auto',
+    'timezone' => 'Europe/Vienna',
+    'rules_json' => json_encode([['time_group_id' => 10, 'match_dest_type' => 'queue', 'match_dest_id' => 'support']]),
+];
+$tgMap = [
+    10 => [
+        'id' => 10,
+        'time_start' => '09:00:00',
+        'time_end' => '17:00:00',
+        'days_of_week' => '1,2,3,4,5',
+        'days_of_month' => '',
+        'months' => '',
+        'holidays_json' => json_encode(['2026-12-25']),
+    ],
+];
+$overrides = [10 => ['closed' => ['2026-12-31'], 'open' => ['2026-12-26']]];
+assertEq(true, VisualIvrFlowRuntime::evaluatePbxTimeConditionRecord($tcRecord, $tgMap, $overrides, strtotime('2026-12-30 10:00:00 Europe/Vienna')), 'pbx TC open during business hours');
+assertEq(false, VisualIvrFlowRuntime::evaluatePbxTimeConditionRecord($tcRecord, $tgMap, $overrides, strtotime('2026-12-30 20:00:00 Europe/Vienna')), 'pbx TC closed after hours');
+assertEq(false, VisualIvrFlowRuntime::evaluatePbxTimeConditionRecord($tcRecord, $tgMap, $overrides, strtotime('2026-12-25 10:00:00 Europe/Vienna')), 'pbx TC closed on inline holiday');
+assertEq(false, VisualIvrFlowRuntime::evaluatePbxTimeConditionRecord($tcRecord, $tgMap, $overrides, strtotime('2026-12-31 10:00:00 Europe/Vienna')), 'pbx TC closed on calendar holiday');
+assertEq(true, VisualIvrFlowRuntime::evaluatePbxTimeConditionRecord($tcRecord, $tgMap, $overrides, strtotime('2026-12-26 10:00:00 Europe/Vienna')), 'pbx TC open on Saturday make-up workday');
+assertEq(true, VisualIvrFlowRuntime::evaluatePbxTimeConditionRecord(['override_mode' => 'force_open'] + $tcRecord, $tgMap, $overrides, strtotime('2026-12-30 22:00:00 Europe/Vienna')), 'pbx TC force_open overrides');
+assertEq(false, VisualIvrFlowRuntime::evaluatePbxTimeConditionRecord(['override_mode' => 'force_closed'] + $tcRecord, $tgMap, $overrides, strtotime('2026-12-30 10:00:00 Europe/Vienna')), 'pbx TC force_closed overrides');
+
+// [H-06] Simulator enforces global step budget across recursive subflows & advances shared DTMF cursor
+$mutualA = [
+    'nodes' => [
+        ['id' => 'start', 'type' => 'start', 'position' => ['x' => 0, 'y' => 0], 'data' => []],
+        ['id' => 's1', 'type' => 'subflow', 'position' => ['x' => 100, 'y' => 0], 'data' => ['flowId' => 2]],
+        ['id' => 's2', 'type' => 'subflow', 'position' => ['x' => 200, 'y' => 0], 'data' => ['flowId' => 2]],
+        ['id' => 's3', 'type' => 'subflow', 'position' => ['x' => 300, 'y' => 0], 'data' => ['flowId' => 2]],
+        ['id' => 'end', 'type' => 'hangup', 'position' => ['x' => 400, 'y' => 0], 'data' => ['cause' => 'normal']],
+    ],
+    'edges' => [
+        ['id' => 'e1', 'source' => 'start', 'target' => 's1', 'sourceHandle' => 'next'],
+        ['id' => 'e2', 'source' => 's1', 'target' => 's2', 'sourceHandle' => 'return'],
+        ['id' => 'e3', 'source' => 's2', 'target' => 's3', 'sourceHandle' => 'return'],
+        ['id' => 'e4', 'source' => 's3', 'target' => 'end', 'sourceHandle' => 'return'],
+    ],
+];
+$mutualB = [
+    'nodes' => [
+        ['id' => 'start', 'type' => 'start', 'position' => ['x' => 0, 'y' => 0], 'data' => []],
+        ['id' => 's1', 'type' => 'subflow', 'position' => ['x' => 100, 'y' => 0], 'data' => ['flowId' => 1]],
+        ['id' => 's2', 'type' => 'subflow', 'position' => ['x' => 200, 'y' => 0], 'data' => ['flowId' => 1]],
+        ['id' => 'end', 'type' => 'hangup', 'position' => ['x' => 300, 'y' => 0], 'data' => ['cause' => 'normal']],
+    ],
+    'edges' => [
+        ['id' => 'e1', 'source' => 'start', 'target' => 's1', 'sourceHandle' => 'next'],
+        ['id' => 'e2', 'source' => 's1', 'target' => 's2', 'sourceHandle' => 'return'],
+        ['id' => 'e3', 'source' => 's2', 'target' => 'end', 'sourceHandle' => 'return'],
+    ],
+];
+$loadCalls = 0;
+$boundedSim = VisualIvrFlowSimulator::simulate($mutualA, [
+    'maxSteps' => 25,
+    'subflowLoader' => static function (int $id) use (&$loadCalls, $mutualA, $mutualB): ?array {
+        $loadCalls++;
+        return $id === 1 ? $mutualA : ($id === 2 ? $mutualB : null);
+    },
+]);
+assertTrue(str_contains($boundedSim['terminatedReason'], 'Max step limit'), 'mutual subflows halt at global maxSteps budget');
+assertTrue($loadCalls <= 2, 'subflowLoader results memoized per flow id');
+
+$dtmfChild = [
+    'nodes' => [
+        ['id' => 'start', 'type' => 'start', 'position' => ['x' => 0, 'y' => 0], 'data' => []],
+        ['id' => 'k1', 'type' => 'get_key', 'position' => ['x' => 200, 'y' => 0], 'data' => ['name' => 'first', 'minDigits' => 1, 'maxDigits' => 4]],
+        ['id' => 'end', 'type' => 'hangup', 'position' => ['x' => 400, 'y' => 0], 'data' => ['cause' => 'normal']],
+    ],
+    'edges' => [
+        ['id' => 'e1', 'source' => 'start', 'target' => 'k1', 'sourceHandle' => 'next'],
+        ['id' => 'e2', 'source' => 'k1', 'target' => 'end', 'sourceHandle' => 'next'],
+    ],
+];
+$dtmfParent = [
+    'nodes' => [
+        ['id' => 'start', 'type' => 'start', 'position' => ['x' => 0, 'y' => 0], 'data' => []],
+        ['id' => 'sub', 'type' => 'subflow', 'position' => ['x' => 200, 'y' => 0], 'data' => ['flowId' => 55]],
+        ['id' => 'k2', 'type' => 'get_key', 'position' => ['x' => 400, 'y' => 0], 'data' => ['name' => 'second', 'minDigits' => 1, 'maxDigits' => 4]],
+        ['id' => 'end', 'type' => 'hangup', 'position' => ['x' => 600, 'y' => 0], 'data' => ['cause' => 'normal']],
+    ],
+    'edges' => [
+        ['id' => 'e1', 'source' => 'start', 'target' => 'sub', 'sourceHandle' => 'next'],
+        ['id' => 'e2', 'source' => 'sub', 'target' => 'k2', 'sourceHandle' => 'return'],
+        ['id' => 'e3', 'source' => 'k2', 'target' => 'end', 'sourceHandle' => 'next'],
+    ],
+];
+$dtmfSim = VisualIvrFlowSimulator::simulate($dtmfParent, [
+    'dtmfSequence' => ['1111', '2222'],
+    'subflowLoader' => static fn(int $id): ?array => $id === 55 ? $dtmfChild : null,
+]);
+assertEq('1111', $dtmfSim['finalVariables']['first'] ?? '', 'subflow consumed first DTMF input');
+assertEq('2222', $dtmfSim['finalVariables']['second'] ?? '', 'parent advanced to second DTMF input after subflow return');
+
+// [M-10] FlowHttpClient fails closed when authType requires a missing secret
+$missingSecretThrew = false;
+try {
+    VisualIvrHttpClient::buildRequest(
+        ['method' => 'GET', 'url' => 'https://api.example.com/secure', 'authType' => 'bearer', 'secretId' => 999],
+        [],
+        static fn(int $id): ?string => null
+    );
+} catch (RuntimeException) {
+    $missingSecretThrew = true;
+}
+assertTrue($missingSecretThrew, 'FlowHttpClient fails closed when configured secret is missing');
+
+// [L-06] External dynamic {{var}} transfer preserves leading '+' for E.164 dialing
+$extPlusFlow = [
+    'nodes' => [
+        ['id' => 'start', 'type' => 'start', 'position' => ['x' => 0, 'y' => 0], 'data' => []],
+        ['id' => 'tr', 'type' => 'transfer', 'position' => ['x' => 200, 'y' => 0], 'data' => ['destType' => 'external', 'destId' => '{{target_phone}}']],
+    ],
+    'edges' => [
+        ['id' => 'e1', 'source' => 'start', 'target' => 'tr', 'sourceHandle' => 'next'],
+    ],
+];
+$extPlusConf = VisualIvrFlowCompiler::compileFlowVersion(12, 1, 'ExtPlus', $extPlusFlow, ['exec_token' => str_repeat('c', 64)]);
+assertContains('${FILTER(0-9+,${VFU_target_phone})}', $extPlusConf, 'external dynamic transfer preserves + in FILTER');
 
 echo "VisualIvrTest: {$passed} passed, {$failed} failed\n";
 exit($failed > 0 ? 1 : 0);

@@ -171,17 +171,21 @@ return static function (string $slug, array $settings): array {
             case 'publish_flow': {
                 $id = (int) ($payload['id'] ?? 0);
                 $note = (string) ($payload['note'] ?? '');
+                $beforeFlow = VisualIvrFlowRepository::findById($id);
+                $hadNum = !empty($beforeFlow['internal_number']);
+                $numChanged = false;
                 // Save latest canvas state first if included in request.
                 if (array_key_exists('flow', $payload) || array_key_exists('name', $payload)) {
                     $draftRaw = $payload['flow'] ?? null;
                     $draftArr = is_string($draftRaw) ? json_decode($draftRaw, true) : (is_array($draftRaw) ? $draftRaw : null);
-                    VisualIvrFlowRepository::saveDraft(
+                    $savedDraft = VisualIvrFlowRepository::saveDraft(
                         $id,
                         array_key_exists('name', $payload) ? (string) $payload['name'] : null,
                         array_key_exists('description', $payload) ? (string) $payload['description'] : null,
                         array_key_exists('internal_number', $payload) ? (string) $payload['internal_number'] : null,
                         $draftArr
                     );
+                    $numChanged = !empty($savedDraft['internal_number_changed']);
                 }
 
                 $pub = VisualIvrFlowRepository::publish($id, $note, $userId);
@@ -195,7 +199,7 @@ return static function (string $slug, array $settings): array {
 
                 $flow = VisualIvrFlowRepository::findById($id);
                 $hasNum = !empty($flow['internal_number']);
-                $syncErr = $syncFlowDialplan($hasNum);
+                $syncErr = $syncFlowDialplan($hasNum || $hadNum || $numChanged);
                 writeAuditLog('plugins', 'visual_ivr_flow', (string) $id, "Published Visual IVR #{$id} v{$pub['version_num']}", 'update', $userId);
 
                 return ['json' => [
@@ -210,12 +214,14 @@ return static function (string $slug, array $settings): array {
             case 'rollback_flow': {
                 $id = (int) ($payload['id'] ?? 0);
                 $versionId = (int) ($payload['version_id'] ?? 0);
+                $beforeFlow = VisualIvrFlowRepository::findById($id);
+                $hadNum = !empty($beforeFlow['internal_number']);
                 $res = VisualIvrFlowRepository::rollback($id, $versionId);
                 if (!$res['ok']) {
                     return ['json' => ['success' => false, 'error' => $res['error'] ?? 'Rollback failed']];
                 }
                 $flow = VisualIvrFlowRepository::findById($id);
-                $syncErr = $syncFlowDialplan(!empty($flow['internal_number']));
+                $syncErr = $syncFlowDialplan(!empty($flow['internal_number']) || $hadNum);
                 writeAuditLog('plugins', 'visual_ivr_flow', (string) $id, "Rolled back Visual IVR #{$id} to v{$res['version_num']}", 'update', $userId);
                 return ['json' => [
                     'success' => true,

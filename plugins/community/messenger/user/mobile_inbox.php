@@ -126,10 +126,12 @@ return static function (
             }
             $reqId = PluginMobileInboxHelper::ensureRequestId($params['request_id'] ?? '');
             $hasUpload = is_array($upload) && ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+            $tag = trim((string) ($params['tag'] ?? ''));
             $input = [
                 'request_id' => $reqId,
-                'type'       => $hasUpload ? 'media' : 'text',
+                'type'       => $hasUpload ? 'media' : ($tag !== '' ? 'tag' : 'text'),
                 'text'       => (string) ($params['text'] ?? ''),
+                'tag'        => $tag,
             ];
             $convId = $inbox->send($userId, (int) ($params['thread_id'] ?? 0), $input, $hasUpload ? $upload : null, $client);
             return ['success' => true, 'thread_id' => (string) $convId];

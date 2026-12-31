@@ -1466,9 +1466,13 @@ function adCloseDetailModal() {
     modal.classList.remove('is-open');
 }
 
-document.addEventListener('keydown', (e) => {
+if (window._adKeydownHandler) {
+    document.removeEventListener('keydown', window._adKeydownHandler);
+}
+window._adKeydownHandler = (e) => {
     if (e.key === 'Escape') adCloseDetailModal();
-});
+};
+document.addEventListener('keydown', window._adKeydownHandler);
 
 document.addEventListener('DOMContentLoaded', () => {
     updateAutoDialDestOptions();

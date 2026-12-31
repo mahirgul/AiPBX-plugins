@@ -76,9 +76,10 @@ final class VisualIvrTtsCache
                 return '';
             }
 
-            $cls = AiTtsService::providerClass($providerId);
-            $cfg = AiTtsService::providerConfig($providerId);
-            $mp3Bytes = $cls::synthesize($text, $voiceId, $lang, 1.0, $cfg);
+            // Enforce ailocal/aicloud enabled + privacy_block_cloud_ai policy via AiTtsService::resolveProvider().
+            $providerId = AiTtsService::resolveProvider($providerId, $lang);
+            $client = AiTtsService::client($providerId);
+            $mp3Bytes = $client->synthesize($text, $voiceId, $lang, 1.0);
             if (!is_string($mp3Bytes) || strlen($mp3Bytes) < 32) {
                 return '';
             }
@@ -143,13 +144,12 @@ final class VisualIvrTtsCache
         } catch (\Throwable $e) {
         }
 
-        // Fall back to first available voice from AiTtsService (local preferred, then configured cloud).
-        foreach (['local', 'openai', 'elevenlabs', 'google', 'azure', 'polly'] as $pid) {
+        // Fall back to first available voice from configured & policy-allowed providers (local preferred).
+        $configured = method_exists('AiTtsService', 'configuredProviders') ? AiTtsService::configuredProviders() : ['local'];
+        foreach ($configured as $pid) {
             try {
-                if (!AiTtsService::isConfigured($pid)) {
-                    continue;
-                }
-                $voices = AiTtsService::voices($pid);
+                $resolvedPid = AiTtsService::resolveProvider((string) $pid, $lang);
+                $voices = AiTtsService::voices($resolvedPid);
                 if (!is_array($voices) || $voices === []) {
                     continue;
                 }
@@ -159,12 +159,12 @@ final class VisualIvrTtsCache
                     $vid = (string) ($v['id'] ?? '');
                     $vlang = strtolower((string) ($v['language'] ?? $v['lang'] ?? ''));
                     if ($vid !== '' && ($vlang === $langLow || str_starts_with($vlang, $langLow . '-') || str_starts_with($vlang, $langLow . '_'))) {
-                        return [$pid, $vid];
+                        return [$resolvedPid, $vid];
                     }
                 }
                 $firstId = (string) ($voices[0]['id'] ?? '');
                 if ($firstId !== '') {
-                    return [$pid, $firstId];
+                    return [$resolvedPid, $firstId];
                 }
             } catch (\Throwable $e) {
             }

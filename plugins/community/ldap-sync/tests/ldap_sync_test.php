@@ -102,8 +102,15 @@ foreach ([
 }
 
 $validator = require dirname(__DIR__) . '/admin/validate-settings.php';
-$assert($validator('ldap-sync', ['host' => '192.168.1.10', 'security' => 'ldaps', 'bind_dn' => 'cn=read', 'bind_password' => '']) !== null, 'validate-settings rejects bind_dn without bind_password');
-$assert($validator('ldap-sync', ['host' => '192.168.1.10', 'security' => 'ldaps', 'bind_dn' => 'cn=read', 'bind_password' => 'secret']) === null, 'validate-settings accepts valid LAN LDAPS config');
+$rejected = false;
+try {
+    $validator(['host' => '192.168.1.10', 'security' => 'ldaps', 'bind_dn' => 'cn=read', 'bind_password' => '']);
+} catch (InvalidArgumentException) {
+    $rejected = true;
+}
+$assert($rejected, 'validate-settings rejects bind_dn without bind_password');
+$validator(['host' => '192.168.1.10', 'security' => 'ldaps', 'bind_dn' => 'cn=read', 'bind_password' => 'secret']);
+$assert(true, 'validate-settings accepts valid LAN LDAPS config');
 
 // Two directories (two Active Directory domains of one company)
 $assert(count(LdapSync::directories($defaults)) === 1, 'one directory unless the second is turned on');
@@ -147,11 +154,19 @@ $assert(LdapSync::sourceFingerprint(['second_directory' => '0', 'host_2' => 'dc1
 $assert(LdapSync::sourceFingerprint($two) !== LdapSync::sourceFingerprint(['second_directory' => '0'] + $two), 'adding a second directory requires a preview');
 
 $validate = require dirname(__DIR__) . '/admin/validate-settings.php';
-$assert($validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '']) !== null, 'a second directory without a server is refused');
-$assert(str_starts_with((string) $validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '127.0.0.1']), 'Second directory:'), 'an unsafe second server is refused');
-$assert(str_starts_with((string) $validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '93.184.215.14', 'security_2' => 'none']), 'Second directory:'), 'plaintext to a public second server is refused');
-$assert($validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '192.168.2.10', 'bind_dn_2' => 'cn=r']) !== null, 'a second bind DN without password is refused');
-$assert($validate('ldap-sync', ['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '192.168.2.10', 'bind_dn_2' => 'cn=r', 'bind_password_2' => 'x']) === null, 'a valid second directory is accepted');
+$validateErr = static function (array $cfg) use ($validate): ?string {
+    try {
+        $validate($cfg);
+        return null;
+    } catch (Throwable $e) {
+        return $e->getMessage();
+    }
+};
+$assert($validateErr(['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '']) !== null, 'a second directory without a server is refused');
+$assert(str_starts_with((string) $validateErr(['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '127.0.0.1']), 'Second directory:'), 'an unsafe second server is refused');
+$assert(str_starts_with((string) $validateErr(['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '93.184.215.14', 'security_2' => 'none']), 'Second directory:'), 'plaintext to a public second server is refused');
+$assert($validateErr(['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '192.168.2.10', 'bind_dn_2' => 'cn=r']) !== null, 'a second bind DN without password is refused');
+$assert($validateErr(['host' => '192.168.1.10', 'second_directory' => '1', 'host_2' => '192.168.2.10', 'bind_dn_2' => 'cn=r', 'bind_password_2' => 'x']) === null, 'a valid second directory is accepted');
 
 // Every language has every text, with the same placeholders.
 $langDir = dirname(__DIR__) . '/lang';

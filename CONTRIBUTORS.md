@@ -11,9 +11,13 @@ We thank all the developers and contributors who have built and extended plugins
 
 ### Plugin Contributors
 
-- **[@soymgomez](https://github.com/soymgomez)** — Zammad CTI (`zammad`) community plugin
+- **[@soymgomez](https://github.com/soymgomez)** — Zammad CTI (`zammad`) and Operator Panel (`operator-panel`) community plugins
 - **[@hackywacky2](https://github.com/hackywacky2)** — Helpdesk Bridge (`helpdesk-bridge`) community plugin
 - **[@phb911](https://github.com/phb911)** — Call Mail Notification (`call-mail-notification`) community plugin
+- **[@shido6](https://github.com/shido6)** — AI VoIP Engineer (`ai-engineer`) community plugin
+- **[@deepa-wagent](https://github.com/deepa-wagent)** — AI API (`aiapi-network`) community plugin
+- **Joseph Perla** — TrustedRouter (`trustedrouter`) community plugin
+- **AL Global** — MartLLM (`martllm`) community plugin
 
 ---
 

@@ -1,0 +1,4 @@
+{
+    "name": "AI API (aiapi.network)",
+    "description": "Adds AI API (aiapi.network) as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with model discovery and a prepaid balance check."
+}

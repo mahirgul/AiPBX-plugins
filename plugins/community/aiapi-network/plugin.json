@@ -1,0 +1,53 @@
+{
+    "slug": "aiapi-network",
+    "name": "AI API (aiapi.network)",
+    "name_i18n": {
+        "en": "AI API (aiapi.network)",
+        "tr": "AI API (aiapi.network)",
+        "de": "AI API (aiapi.network)"
+    },
+    "version": "1.0.0",
+    "requires_aipbx": "1.87.0",
+    "author": "AI API",
+    "author_url": "https://aiapi.network",
+    "type": "community",
+    "category": "ai",
+    "icon": "fas fa-microchip u-primary",
+    "description": "Adds AI API (aiapi.network) as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with model discovery and a prepaid balance check.",
+    "description_i18n": {
+        "en": "Adds AI API (aiapi.network) as an OpenAI-compatible Cloud AI language model provider under AI -> Cloud services with model discovery and a prepaid balance check.",
+        "tr": "AI API (aiapi.network) hizmetini model keşfi ve ön ödemeli bakiye kontrolü ile AI -> Bulut servisleri altına OpenAI uyumlu dil modeli sağlayıcısı olarak ekler.",
+        "de": "Fügt AI API (aiapi.network) als OpenAI-kompatiblen Cloud-AI-Sprachmodellanbieter unter AI -> Cloud-Dienste mit Modellliste und Guthabenprüfung hinzu."
+    },
+    "tables": [],
+    "scopes": [],
+    "hooks": {
+        "ai_provider": {
+            "id": "aiapi_network",
+            "title": "AI API (aiapi.network)",
+            "url": "https://aiapi.network/keys",
+            "free": false,
+            "llm": {
+                "endpoint": "https://api.aiapi.network/v1/chat/completions",
+                "model": "deepseek-v4.1-flash",
+                "headers": {
+                    "X-Title": "AiPBX"
+                }
+            },
+            "models": {
+                "llm": [
+                    "deepseek-v4.1-flash",
+                    "glm-5.3-flash",
+                    "gpt-6.1-terra"
+                ]
+            },
+            "test": {
+                "url": "https://api.aiapi.network/v1/credits",
+                "display_field": "balance_usd",
+                "display_prefix": "$",
+                "display_decimals": 2
+            }
+        }
+    },
+    "settings_schema": []
+}

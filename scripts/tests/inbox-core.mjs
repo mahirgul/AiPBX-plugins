@@ -211,4 +211,12 @@ assert.equal(popover.hidden, true);
 picker.destroy();
 assert.equal(popover.removed, true);
 
+// Highlighted transfer / handoff note element (accessible icon + note text)
+const noteEl = browser.window.AiPBXInboxCore.eventNote('Vedi se riesci');
+assert.equal(noteEl.tagName, 'P');
+assert.equal(noteEl.className, 'inbox-event-note');
+assert.equal(noteEl.children.length, 2);
+assert.equal(noteEl.children[0].getAttribute('aria-hidden'), 'true');
+assert.equal(noteEl.children[1].textContent, 'Vedi se riesci');
+
 console.log('Inbox transport, media cache, timeline ordering, composer helpers and refresh lifecycle tests passed.');

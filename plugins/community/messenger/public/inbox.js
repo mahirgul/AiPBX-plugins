@@ -266,7 +266,7 @@
             transferred: 'transferred the conversation to ' + (item.target || 'an agent'),
         };
         line.append(node('small', null, clock(item.created_at) + ' · ' + (item.actor || 'System') + ' ' + actions[item.event_type]));
-        if (item.note) line.append(node('p', 'msg-event-note', item.note));
+        if (item.note) line.append(core.eventNote(item.note));
         return line;
     }
 

@@ -156,9 +156,8 @@
     flex-wrap: wrap;
 }
 
-.tg-event { text-align: center; }
+.tg-event { display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
 .tg-event small { color: var(--text-muted); font-size: 0.7857rem; background: var(--bg-subtle, var(--bg-input)); padding: 3px 10px; border-radius: 10px; }
-.tg-event p { margin: 3px 0 0; font-size: 0.8571rem; color: var(--text-muted); }
 
 .tg-empty {
     margin: auto;

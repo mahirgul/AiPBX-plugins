@@ -195,9 +195,8 @@
 .msg-meta .msg-receipt-read { color: var(--primary); font-weight: 600; }
 .msg-meta .msg-receipt-failed { color: var(--danger); font-weight: 600; }
 
-.msg-event { text-align: center; }
+.msg-event { display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
 .msg-event small { color: var(--text-muted); font-size: 0.7857rem; background: var(--bg-subtle, var(--bg-input)); padding: 3px 10px; border-radius: 10px; }
-.msg-event .msg-event-note { margin: 2px 0 0; font-size: 0.8571rem; color: var(--text-muted); }
 
 .msg-error-note { font-size: 0.7857rem; color: var(--danger); margin: 2px 0 0; }
 

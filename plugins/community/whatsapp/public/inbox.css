@@ -198,9 +198,8 @@
 .wa-meta .wa-receipt-read { color: var(--primary); font-weight: 600; }
 .wa-meta .wa-receipt-failed { color: var(--danger); font-weight: 600; }
 
-.wa-event { text-align: center; }
+.wa-event { display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
 .wa-event small { color: var(--text-muted); font-size: 0.7857rem; background: var(--bg-subtle, var(--bg-input)); padding: 3px 10px; border-radius: 10px; }
-.wa-event .wa-event-note { margin: 2px 0 0; font-size: 0.8571rem; color: var(--text-muted); }
 
 .wa-error-note { font-size: 0.7857rem; color: var(--danger); margin: 2px 0 0; }
 

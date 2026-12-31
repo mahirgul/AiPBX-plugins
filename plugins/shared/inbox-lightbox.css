@@ -367,8 +367,46 @@
     outline-offset: -1px;
 }
 
+/* Highlighted internal agent transfer / handoff note in external inbox timelines */
+.inbox-event-note {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 7px;
+    margin: 0;
+    padding: 6px 12px;
+    max-width: min(76%, 460px);
+    border-radius: 8px;
+    border: 1px solid color-mix(in oklab, var(--warning) 36%, var(--border-color));
+    border-inline-start: 3px solid var(--warning);
+    background: color-mix(in oklab, var(--warning) 13%, var(--bg-card));
+    color: var(--text-main);
+    font-size: 0.8571rem;
+    line-height: 1.4;
+    text-align: start;
+    white-space: pre-wrap;
+    word-break: break-word;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+
+.inbox-event-note i {
+    color: var(--warning);
+    margin-top: 2px;
+    flex-shrink: 0;
+    font-size: 0.82rem;
+}
+
+@media (forced-colors: active) {
+    .inbox-event-note {
+        border: 1px solid CanvasText;
+        border-inline-start: 3px solid Highlight;
+    }
+}
+
 @media (max-width: 900px) {
     .inbox-composer-input {
         font-size: max(16px, 1rem);
+    }
+    .inbox-event-note {
+        max-width: 88%;
     }
 }

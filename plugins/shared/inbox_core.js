@@ -121,6 +121,14 @@ window.AiPBXInboxCore = {
         return element;
     },
 
+    eventNote(note) {
+        const box = this.node('p', 'inbox-event-note');
+        const icon = this.node('i', 'fas fa-sticky-note');
+        icon.setAttribute('aria-hidden', 'true');
+        box.append(icon, this.node('span', null, String(note)));
+        return box;
+    },
+
     clock(stamp) {
         if (!stamp) return '';
         const date = new Date(String(stamp).replace(' ', 'T') + 'Z');

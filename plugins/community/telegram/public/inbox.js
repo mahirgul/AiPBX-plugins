@@ -232,7 +232,7 @@
                 const actions = {claimed:'claimed', released:'released', resolved:'resolved', reopened:'reopened', transferred:'handed off'};
                 line.append(text('small', clock(row.created_at) + ' · ' + (row.actor || 'System') + ' ' + actions[row.action]
                     + ' the conversation' + (row.target && row.action === 'transferred' ? ' to ' + row.target : '')));
-                if (row.note) line.append(text('p', row.note));
+                if (row.note) line.append(core.eventNote(row.note));
             } else {
                 line.className = 'tg-msg ' + (row.direction === 'out' ? 'tg-msg-out' : 'tg-msg-in');
                 line.dataset.id = String(row.id);
